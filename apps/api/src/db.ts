@@ -1,0 +1,89 @@
+import { PGlite } from "@electric-sql/pglite";
+import pg from "pg";
+import { readFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { config, root } from "./config.js";
+export interface Sql {
+  query<T = any>(sql: string, params?: any[]): Promise<{ rows: T[] }>;
+}
+export interface Database extends Sql {
+  mode: "postgres" | "embedded";
+  transaction<T>(fn: (tx: Sql) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+export async function openDb(
+  memory = false,
+  dataDir = config.dataDir,
+): Promise<Database> {
+  if (config.mode === "postgres" && !memory && dataDir === config.dataDir) {
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    return {
+      mode: "postgres",
+      query: async (s, p) => (await pool.query(s, p)) as any,
+      transaction: async (fn) => {
+        const c = await pool.connect();
+        try {
+          await c.query("BEGIN");
+          const r = await fn(c);
+          await c.query("COMMIT");
+          return r;
+        } catch (e) {
+          await c.query("ROLLBACK");
+          throw e;
+        } finally {
+          c.release();
+        }
+      },
+      close: () => pool.end(),
+    };
+  }
+  await mkdir(dataDir, { recursive: true });
+  const p = new PGlite(memory ? "memory://" : path.join(dataDir, "postgres"));
+  return {
+    mode: "embedded",
+    query: async (s, v) => p.query(s, v),
+    transaction: async (fn) => p.transaction((tx) => fn(tx)),
+    close: () => p.close(),
+  };
+}
+export async function migrate(db: Database) {
+  await db.transaction(async (tx) => {
+    if (db.mode === "postgres")
+      await tx.query("SELECT pg_advisory_xact_lock(724020)");
+    await tx.query(
+      "CREATE TABLE IF NOT EXISTS migrations (name text PRIMARY KEY)",
+    );
+    for (const name of [
+      "001_foundation",
+      "002_operational",
+      "003_record_versions",
+      "004_search",
+      "005_search_intake",
+    ]) {
+      if (
+        !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))
+          .rows.length
+      ) {
+        const sql = await readFile(
+          path.join(root, `apps/api/migrations/${name}.sql`),
+          "utf8",
+        ); // migration contains function bodies; execute through backend adapter
+        if ("exec" in tx) await (tx as any).exec(sql);
+        else await tx.query(sql);
+        await tx.query("INSERT INTO migrations(name) VALUES($1)", [name]);
+      }
+    }
+  });
+}
+export async function audit(
+  tx: Sql,
+  actor: string,
+  action: string,
+  id: string,
+  detail: string,
+) {
+  await tx.query(
+    "INSERT INTO activity(actor,action,entity_id,detail) VALUES($1,$2,$3,$4)",
+    [actor, action, id, detail],
+  );
+}

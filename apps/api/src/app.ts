@@ -1,0 +1,851 @@
+import express from "express";
+import { searchRoutes, access as mandateAccess } from "./search.js";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import multer from "multer";
+import { randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { auth, tokenHash, verifyPassword, requireRole } from "./auth.js";
+import { audit, type Database } from "./db.js";
+import { config } from "./config.js";
+import { readFile, unlink } from "node:fs/promises";
+import path from "node:path";
+import { hashPassword } from "./auth.js";
+import {
+  readWorkbook,
+  saveRecords,
+  schema,
+  spreadsheetId,
+  csv,
+} from "./sheets.js";
+import { createTask, approve, assertTransition } from "./workflow.js";
+import { LocalResumeStorage, validateUpload } from "./storage.js";
+import {
+  greenhouse,
+  importJob,
+  matchEvidence,
+  contactSchema,
+  createRecruitmentDraft,
+} from "./recruitment.js";
+export function createApp(db: Database) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(helmet());
+  app.use(express.json({ limit: "2mb" }));
+  app.use("/api", (req, res, next) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      const origin = req.headers.origin;
+      if (
+        origin &&
+        ![
+          "http://127.0.0.1:5173",
+          "http://localhost:5173",
+          `http://127.0.0.1:${config.port}`,
+          `http://localhost:${config.port}`,
+          ...(process.env.APP_ORIGIN ? [process.env.APP_ORIGIN] : []),
+        ].includes(origin)
+      )
+        return res.status(403).json({ error: "Origin not permitted" });
+      if (req.headers["sec-fetch-site"] === "cross-site")
+        return res.status(403).json({ error: "Cross-site request denied" });
+    }
+    next();
+  });
+  app.get("/api/health", (_req, res) => res.json({ ok: true }));
+  app.get("/api/setup", async (_req, res) =>
+    res.json({
+      required: !(
+        await db.query(
+          "SELECT id FROM users WHERE password_hash <> 'disabled' LIMIT 1",
+        )
+      ).rows.length,
+    }),
+  );
+  app.post(
+    "/api/setup",
+    rateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }),
+    async (req, res) => {
+      const i = z
+        .object({
+          token: z.string().min(20).max(100),
+          name: z.string().min(2).max(160),
+          email: z.email(),
+          password: z.string().min(14).max(200),
+        })
+        .parse(req.body);
+      let expected = "";
+      try {
+        expected = (
+          await readFile(path.join(config.dataDir, "setup-token.txt"), "utf8")
+        ).trim();
+      } catch {}
+      if (!expected || tokenHash(i.token) !== tokenHash(expected))
+        return res.status(403).json({ error: "Setup token is invalid" });
+      await db.transaction(async (tx) => {
+        if (db.mode === "postgres")
+          await tx.query("SELECT pg_advisory_xact_lock(724022)");
+        if (
+          (
+            await tx.query(
+              "SELECT id FROM users WHERE password_hash <> 'disabled' LIMIT 1",
+            )
+          ).rows.length
+        )
+          throw Object.assign(new Error("Workspace already configured"), {
+            status: 409,
+          });
+        const id = randomUUID();
+        await tx.query(
+          "INSERT INTO users(id,name,email,password_hash,role) VALUES($1,$2,$3,$4,'admin')",
+          [id, i.name, i.email.toLowerCase(), hashPassword(i.password)],
+        );
+        await audit(
+          tx,
+          id,
+          "workspace.configured",
+          "workspace",
+          "Administrator created; development accounts disabled.",
+        );
+      });
+      await unlink(path.join(config.dataDir, "setup-token.txt")).catch(
+        () => {},
+      );
+      res.status(201).json({ ok: true });
+    },
+  );
+  app.post(
+    "/api/login",
+    rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }),
+    async (req, res) => {
+      const input = z
+        .object({ email: z.email(), password: z.string().min(1).max(200) })
+        .parse(req.body);
+      const u = (
+        await db.query("SELECT * FROM users WHERE email=$1", [
+          input.email.toLowerCase(),
+        ])
+      ).rows[0];
+      if (
+        !u ||
+        u.password_hash === "disabled" ||
+        !verifyPassword(input.password, u.password_hash)
+      )
+        return res
+          .status(401)
+          .json({ error: "Email or password is incorrect" });
+      const token = randomBytes(32).toString("hex");
+      await db.transaction(async (tx) => {
+        await tx.query(
+          "INSERT INTO sessions VALUES($1,$2,now()+interval '12 hours')",
+          [tokenHash(token), u.id],
+        );
+        await audit(tx, u.id, "session.login", u.id, "Local sign-in");
+      });
+      res.cookie("talentor_session", token, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: process.env.COOKIE_SECURE === "true",
+        maxAge: 12 * 60 * 60 * 1000,
+        path: "/",
+      });
+      res.json({ id: u.id, name: u.name, role: u.role });
+    },
+  );
+  // Primary intake is public only for confirmed jobs with a service agreement. PII is never relabelled synthetic.
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 6 },
+  });
+  app.get("/api/public/jobs/:id", async (req, res) => {
+    const j = (
+      await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [
+        req.params.id,
+      ])
+    ).rows[0]?.data;
+    if (!j || !j.vacancyConfirmed || !j.serviceAgreed)
+      return res
+        .status(404)
+        .json({ error: "Applications are not open for this vacancy" });
+    res.json({
+      title: j.title,
+      company: j.company,
+      location: j.location,
+      requirements: j.requirements,
+      synthetic: j.synthetic,
+    });
+  });
+  app.post(
+    "/api/public/jobs/:id/apply",
+    rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }),
+    upload.single("resume"),
+    async (req, res) => {
+      const input = z
+        .object({
+          name: z.string().min(2).max(160),
+          email: z.email(),
+          consent: z.literal("true"),
+        })
+        .parse(req.body);
+      const j = (
+        await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [
+          req.params.id,
+        ])
+      ).rows[0]?.data;
+      if (!j || !j.vacancyConfirmed || !j.serviceAgreed)
+        return res.status(404).json({ error: "Applications are not open" });
+      if (!req.file) return res.status(400).json({ error: "Resume required" });
+      const type = validateUpload(req.file);
+      const resumeId = randomUUID(),
+        candidateId = randomUUID();
+      await new LocalResumeStorage().put(resumeId, req.file.buffer);
+      const experience =
+        type === "txt" ? req.file.buffer.toString("utf8").slice(0, 30000) : "";
+      await db.transaction(async (tx) => {
+        await tx.query("INSERT INTO records(id,kind,data) VALUES($1,$2,$3)", [
+          resumeId,
+          "resume",
+          JSON.stringify({
+            candidateId,
+            type,
+            size: req.file!.size,
+            classification: "confidential",
+            extractionStatus:
+              type === "txt"
+                ? "Text available locally"
+                : "PDF extraction requires implementation",
+          }),
+        ]);
+        await tx.query("INSERT INTO records(id,kind,data) VALUES($1,$2,$3)", [
+          candidateId,
+          "candidate",
+          JSON.stringify({
+            ...input,
+            jobId: req.params.id,
+            resumeId,
+            experience,
+            synthetic: false,
+            classification: "confidential",
+            status: "Needs recruiter review",
+          }),
+        ]);
+        await audit(
+          tx,
+          "applicant",
+          "application.received",
+          candidateId,
+          "Consented application and private resume received; content excluded from activity logs and Gemini.",
+        );
+      });
+      res
+        .status(201)
+        .json({ message: "Application received", reference: candidateId });
+    },
+  );
+  app.use("/api", auth(db));
+  app.get("/api/me", (_req, res) => res.json(res.locals.user));
+  app.post("/api/logout", async (req, res) => {
+    const token = req.headers.cookie
+      ?.split(";")
+      .map((x) => x.trim())
+      .find((x) => x.startsWith("talentor_session="))
+      ?.slice(17);
+    if (token)
+      await db.query("DELETE FROM sessions WHERE token_hash=$1", [
+        tokenHash(token),
+      ]);
+    res.clearCookie("talentor_session", { path: "/" });
+    res.json({ ok: true });
+  });
+  searchRoutes(app, db);
+  // Client sessions cannot reach legacy workspace, candidate/resume, agents, tasks or export APIs.
+  app.use("/api", (_req, res, next) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    next();
+  });
+  app.use("/api/tasks/:id", async (req, res, next) => {
+    const t = (
+      await db.query("SELECT mandate_id FROM tasks WHERE id=$1", [
+        req.params.id,
+      ])
+    ).rows[0];
+    if (t?.mandate_id)
+      await mandateAccess(db, t.mandate_id, res.locals.user, true);
+    next();
+  });
+  app.use("/api/approvals/:id", async (req, res, next) => {
+    const t = (
+      await db.query(
+        "SELECT t.mandate_id FROM approvals a JOIN tasks t ON t.id=a.task_id WHERE a.id=$1",
+        [req.params.id],
+      )
+    ).rows[0];
+    if (t?.mandate_id)
+      await mandateAccess(db, t.mandate_id, res.locals.user, true);
+    next();
+  });
+  app.get("/api/workspace", async (_req, res) => {
+    const [records, agents, tasks, approvals, activity, usage] =
+      await Promise.all(
+        ["records", "agents", "tasks", "approvals", "activity", "usage"].map(
+          (table) =>
+            db.query(
+              `SELECT * FROM ${table} ${table === "activity" ? "ORDER BY id DESC LIMIT 100" : table === "usage" ? "ORDER BY created_at DESC LIMIT 1000" : ""}`,
+            ),
+        ),
+      );
+    const retired = new Set(
+      (await db.query("SELECT id FROM retired_demo_entities")).rows.map(
+        (r) => r.id,
+      ),
+    );
+    const versions = (await db.query("SELECT id,version FROM record_versions"))
+      .rows;
+    const user = res.locals.user;
+    const visibleMandates = new Set(
+      (
+        await db.query(
+          "SELECT id FROM search_mandates m WHERE $1='admin' OR EXISTS(SELECT 1 FROM search_members mm WHERE mm.mandate_id=m.id AND mm.user_id=$2)",
+          [user.role, user.id],
+        )
+      ).rows.map((m) => m.id),
+    );
+    const allMandates = new Set(
+      (await db.query("SELECT id FROM search_mandates")).rows.map((m) => m.id),
+    );
+    const visibleTasks = tasks.rows.filter(
+      (t) => !t.mandate_id || visibleMandates.has(t.mandate_id),
+    );
+    const hiddenTasks = new Set(
+      tasks.rows
+        .filter((t) => t.mandate_id && !visibleMandates.has(t.mandate_id))
+        .map((t) => t.id),
+    );
+    const hiddenApprovals = new Set(
+      approvals.rows.filter((a) => hiddenTasks.has(a.task_id)).map((a) => a.id),
+    );
+    const allPeople = new Set(
+      (await db.query("SELECT id FROM search_people")).rows.map((p) => p.id),
+    );
+    const visiblePeople = new Set(
+      (
+        await db.query(
+          "SELECT p.id FROM search_people p WHERE $1='admin' OR p.owner_id=$2 OR EXISTS(SELECT 1 FROM search_applications a JOIN search_members mm ON mm.mandate_id=a.mandate_id WHERE a.person_id=p.id AND mm.user_id=$2)",
+          [user.role, user.id],
+        )
+      ).rows.map((p) => p.id),
+    );
+    const safeRecords = records.rows
+      .map((r) => ({
+        ...r,
+        version: versions.find((v) => v.id === r.id)?.version || 1,
+      }))
+      .map((r) =>
+        r.kind === "candidate"
+          ? { ...r, data: { ...r.data, experience: undefined } }
+          : r,
+      );
+    res.json({
+      records: safeRecords,
+      agents: agents.rows,
+      tasks: visibleTasks,
+      approvals: approvals.rows.filter((a) => !hiddenTasks.has(a.task_id)),
+      activity: activity.rows.filter(
+        (a) =>
+          !["workspace.seeded"].includes(a.action) &&
+          !retired.has(a.entity_id) &&
+          (!allMandates.has(a.entity_id) || visibleMandates.has(a.entity_id)) &&
+          !hiddenTasks.has(a.entity_id) &&
+          !hiddenApprovals.has(a.entity_id) &&
+          (!allPeople.has(a.entity_id) || visiblePeople.has(a.entity_id)),
+      ),
+      usage: usage.rows.filter((u) => !hiddenTasks.has(u.task_id)),
+      connections: {
+        provider: "Local templates",
+        aiConfigured:
+          config.provider === "gemini" && !!process.env.GEMINI_API_KEY,
+        sheets: {
+          id: spreadsheetId,
+          url:
+            "https://docs.google.com/spreadsheets/d/" + spreadsheetId + "/edit",
+          configured: !!process.env.GOOGLE_SERVICE_ACCOUNT_FILE,
+          lastImport:
+            (
+              await db.query(
+                "SELECT counts,created_at FROM sheet_imports ORDER BY created_at DESC LIMIT 1",
+              )
+            ).rows[0] || null,
+        },
+        model: "No model calls for operational records",
+        keyConfigured: !!process.env.GEMINI_API_KEY,
+        database: config.mode,
+        externalDelivery: false,
+      },
+      limits: {
+        concurrency: 1,
+        maxModelCalls: config.maxCalls,
+        retryLimit: 3,
+        remainingQuota: null,
+        cost: null,
+      },
+    });
+  });
+  app.post("/api/tasks", async (req, res) => {
+    const { title, jobId } = z
+      .object({
+        title: z.string().min(5).max(500),
+        jobId: z.string().min(1).max(100),
+      })
+      .parse(req.body);
+    const id = await createTask(db, title, res.locals.user.id, jobId);
+    res.status(201).json({ id });
+  });
+  app.post("/api/tasks/:id/action", async (req, res) => {
+    const { action } = z
+      .object({ action: z.enum(["cancel", "retry"]) })
+      .parse(req.body);
+    await db.transaction(async (tx) => {
+      const t = (
+        await tx.query("SELECT * FROM tasks WHERE id=$1 FOR UPDATE", [
+          req.params.id,
+        ])
+      ).rows[0];
+      if (!t) throw Object.assign(new Error("Task not found"), { status: 404 });
+      const next = action === "cancel" ? "cancelled" : "queued";
+      if (action === "retry" && !["blocked", "failed"].includes(t.status))
+        throw Object.assign(
+          new Error("Only blocked or failed tasks can be retried"),
+          { status: 409 },
+        );
+      assertTransition(t.status, next);
+      if (action === "retry" && t.model_calls >= config.maxCalls)
+        throw Object.assign(
+          new Error("Task model budget exhausted; create a new bounded task"),
+          { status: 409 },
+        );
+      await tx.query(
+        "UPDATE tasks SET status=$2,error=NULL,attempts=0,lease_token=NULL,lease_until=NULL,available_at=now(),updated_at=now() WHERE id=$1",
+        [t.id, next],
+      );
+      if (action === "cancel") {
+        await tx.query(
+          "UPDATE tasks SET status='cancelled',lease_token=NULL,lease_until=NULL WHERE parent_id=$1 AND status NOT IN ('completed','failed','cancelled')",
+          [t.id],
+        );
+        await tx.query(
+          "UPDATE approvals SET status='rejected',reviewed_by=$2,reviewed_at=now(),review_notes='Task cancelled' WHERE task_id=$1 AND status='pending'",
+          [t.id, res.locals.user.id],
+        );
+      }
+      await audit(
+        tx,
+        res.locals.user.id,
+        `task.${action}`,
+        t.id,
+        "Recruiter requested task action",
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/approvals/:id/review", async (req, res) => {
+    const i = z
+      .object({
+        decision: z.enum(["approved", "rejected"]),
+        draft: z.string().min(20).max(6000),
+        notes: z.string().max(2000).default(""),
+      })
+      .parse(req.body);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    await approve(
+      db,
+      req.params.id as string,
+      res.locals.user.id,
+      i.decision,
+      i.draft,
+      i.notes,
+    );
+    res.json({ ok: true });
+  });
+  app.post("/api/approvals/:id/execute", (_req, res) =>
+    res.status(403).json({
+      error:
+        "External delivery is disabled. Approval saves an internal draft only.",
+    }),
+  );
+  app.patch("/api/agents/:id", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin"]);
+    const input = z
+      .object({
+        paused: z.boolean().optional(),
+        instructions: z.string().min(10).max(4000).optional(),
+        max_calls: z.number().int().min(0).max(3).optional(),
+      })
+      .parse(req.body);
+    await db.transaction(async (tx) => {
+      const old = (
+        await tx.query("SELECT * FROM agents WHERE id=$1 FOR UPDATE", [
+          req.params.id,
+        ])
+      ).rows[0];
+      if (!old)
+        throw Object.assign(new Error("Agent not found"), { status: 404 });
+      await tx.query(
+        "UPDATE agents SET paused=$2,instructions=$3,max_calls=$4 WHERE id=$1",
+        [
+          req.params.id,
+          input.paused ?? old.paused,
+          input.instructions ?? old.instructions,
+          input.max_calls ?? old.max_calls,
+        ],
+      );
+      await audit(
+        tx,
+        res.locals.user.id,
+        "agent.updated",
+        old.id,
+        "Agent configuration updated",
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/sheets/import", async (_req, res) => {
+    requireRole(res.locals.user.role, ["admin"]);
+    const entries = await readWorkbook();
+    res.json(
+      await saveRecords(db, entries, res.locals.user.id, "google-sheets"),
+    );
+  });
+  app.get("/api/records/export/:tab", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const tab = String(req.params.tab),
+      headers = schema[tab];
+    if (!headers) return res.status(404).json({ error: "Unknown table" });
+    const kind = (
+      {
+        Clients: "client",
+        Jobs: "job",
+        Candidates: "candidate",
+        Placements: "placement",
+      } as Record<string, string>
+    )[tab];
+    const rows = (
+      await db.query(
+        "SELECT id,data FROM records WHERE kind=$1 ORDER BY created_at",
+        [kind],
+      )
+    ).rows;
+    await audit(
+      db,
+      res.locals.user.id,
+      "records.exported",
+      tab,
+      "Recruitment CSV exported; personal details excluded from activity.",
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.type("text/csv");
+    res.attachment(tab + ".csv");
+    res.send(
+      csv(
+        headers,
+        rows.map((r) => ({ ...r.data, id: r.id })),
+      ),
+    );
+  });
+  app.get("/api/records/:id", async (req, res) => {
+    const record = (
+      await db.query(
+        "SELECT r.*,COALESCE(v.version,1) AS version FROM records r LEFT JOIN record_versions v ON v.id=r.id WHERE r.id=$1",
+        [req.params.id],
+      )
+    ).rows[0];
+    if (!record) return res.status(404).json({ error: "Record not found" });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(record);
+  });
+  app.post("/api/records", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const i = z
+      .object({
+        kind: z.enum(["client", "job", "candidate", "placement"]),
+        data: z.record(z.string(), z.unknown()),
+      })
+      .parse(req.body);
+    const exists = (
+      await db.query("SELECT id FROM records WHERE id=$1", [i.data.id])
+    ).rows.length;
+    if (exists)
+      return res
+        .status(409)
+        .json({ error: "Record ID already exists; use Edit" });
+    res
+      .status(201)
+      .json(await saveRecords(db, [i], res.locals.user.id, "dashboard"));
+  });
+  app.patch("/api/records/:id", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const i = z
+      .object({
+        kind: z.enum(["client", "job", "candidate", "placement"]),
+        data: z.record(z.string(), z.unknown()),
+        version: z.number().int().positive(),
+      })
+      .parse(req.body);
+    if (i.data.id !== req.params.id)
+      return res.status(400).json({ error: "Record ID cannot be changed" });
+    if (
+      !(await db.query("SELECT id FROM records WHERE id=$1", [req.params.id]))
+        .rows.length
+    )
+      return res.status(404).json({ error: "Record not found" });
+    res.json(
+      await saveRecords(db, [i], res.locals.user.id, "dashboard", i.version),
+    );
+  });
+  app.post("/api/users", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin"]);
+    const i = z
+      .object({
+        name: z.string().min(2).max(160),
+        email: z.email(),
+        password: z.string().min(14).max(200),
+        role: z.enum(["admin", "recruiter", "client"]),
+        clientId: z.string().max(100).optional(),
+      })
+      .parse(req.body);
+    if (
+      (
+        await db.query("SELECT id FROM users WHERE email=$1", [
+          i.email.toLowerCase(),
+        ])
+      ).rows.length
+    )
+      return res.status(409).json({ error: "Email already registered" });
+    if (
+      i.role === "client" &&
+      (!i.clientId ||
+        !(
+          await db.query(
+            "SELECT id FROM records WHERE id=$1 AND kind='client'",
+            [i.clientId],
+          )
+        ).rows.length)
+    )
+      return res
+        .status(400)
+        .json({ error: "Client accounts require a valid client record" });
+    const id = randomUUID();
+    await db.transaction(async (tx) => {
+      await tx.query(
+        "INSERT INTO users(id,name,email,password_hash,role,client_record_id) VALUES($1,$2,$3,$4,$5,$6)",
+        [
+          id,
+          i.name,
+          i.email.toLowerCase(),
+          hashPassword(i.password),
+          i.role,
+          i.role === "client" ? i.clientId : null,
+        ],
+      );
+      await audit(
+        tx,
+        res.locals.user.id,
+        "user.created",
+        id,
+        "Workspace account created",
+      );
+    });
+    res.status(201).json({ id });
+  });
+  app.post("/api/jobs/import", async (req, res) =>
+    res.json(await importJob(db, req.body, res.locals.user.id)),
+  );
+  app.post("/api/sources/greenhouse", async (req, res) => {
+    const { board } = z
+      .object({ board: z.string().min(1).max(80) })
+      .parse(req.body);
+    res.json(await greenhouse(db, board, res.locals.user.id));
+  });
+  app.patch("/api/jobs/:id/contact", async (req, res) => {
+    const input = contactSchema.parse(req.body);
+    await db.transaction(async (tx) => {
+      const r = (
+        await tx.query(
+          "SELECT * FROM records WHERE id=$1 AND kind='job' FOR UPDATE",
+          [req.params.id],
+        )
+      ).rows[0];
+      if (!r) throw Object.assign(new Error("Job not found"), { status: 404 });
+      await tx.query("UPDATE records SET data=$2 WHERE id=$1", [
+        r.id,
+        JSON.stringify({
+          ...r.data,
+          ...input,
+          contactVerifiedBy: res.locals.user.id,
+          contactVerifiedAt: new Date().toISOString(),
+        }),
+      ]);
+      await tx.query(
+        "UPDATE records SET data=data || $2::jsonb WHERE kind='client' AND lower(data->>'name')=lower($1)",
+        [
+          r.data.company,
+          JSON.stringify({
+            ...input,
+            contactVerifiedBy: res.locals.user.id,
+            contactVerifiedAt: new Date().toISOString(),
+          }),
+        ],
+      );
+      await audit(
+        tx,
+        res.locals.user.id,
+        "contact.evidence_recorded",
+        r.id,
+        "Published contact evidence and recruiter verification notes recorded; no automated verification asserted.",
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/jobs/:id/draft", async (req, res) => {
+    const { kind } = z
+      .object({ kind: z.enum(["client_email_draft", "recruitment_post"]) })
+      .parse(req.body);
+    res
+      .status(201)
+      .json(
+        await createRecruitmentDraft(
+          db,
+          req.params.id as string,
+          kind,
+          res.locals.user.id,
+        ),
+      );
+  });
+  app.patch("/api/jobs/:id/confirmation", async (req, res) => {
+    const input = z
+      .object({
+        vacancyConfirmed: z.boolean(),
+        serviceAgreed: z.boolean(),
+        confirmationNotes: z.string().min(10).max(2000),
+      })
+      .parse(req.body);
+    await db.transaction(async (tx) => {
+      const r = (
+        await tx.query(
+          "SELECT * FROM records WHERE id=$1 AND kind='job' FOR UPDATE",
+          [req.params.id],
+        )
+      ).rows[0];
+      if (!r) throw Object.assign(new Error("Job not found"), { status: 404 });
+      await tx.query("UPDATE records SET data=$2 WHERE id=$1", [
+        r.id,
+        JSON.stringify({
+          ...r.data,
+          ...input,
+          confirmedBy: res.locals.user.id,
+          confirmedAt: new Date().toISOString(),
+        }),
+      ]);
+      await audit(
+        tx,
+        res.locals.user.id,
+        "vacancy.confirmed",
+        r.id,
+        "Vacancy and service agreement evidence recorded by recruiter",
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.get("/api/resumes/:id", async (req, res) => {
+    const r = (
+      await db.query("SELECT * FROM records WHERE id=$1 AND kind='resume'", [
+        req.params.id,
+      ])
+    ).rows[0];
+    if (!r) return res.status(404).json({ error: "Resume not found" });
+    await audit(
+      db,
+      res.locals.user.id,
+      "resume.accessed",
+      r.id,
+      "Private resume downloaded",
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader(
+      "Content-Type",
+      r.data.type === "pdf" ? "application/pdf" : "text/plain",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="resume.${r.data.type}"`,
+    );
+    res.send(await new LocalResumeStorage().get(r.id));
+  });
+  app.post("/api/matches", async (req, res) => {
+    const { jobId, candidateId } = z
+      .object({ jobId: z.string(), candidateId: z.string() })
+      .parse(req.body);
+    const job = (
+      await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [
+        jobId,
+      ])
+    ).rows[0]?.data;
+    const candidate = (
+      await db.query(
+        "SELECT data FROM records WHERE id=$1 AND kind='candidate'",
+        [candidateId],
+      )
+    ).rows[0]?.data;
+    if (!job || !candidate)
+      return res.status(404).json({ error: "Job or candidate not found" });
+    const criteria = matchEvidence(
+      job.requirements || [],
+      candidate.experience || "",
+    );
+    const id = randomUUID();
+    await db.transaction(async (tx) => {
+      await tx.query("INSERT INTO records(id,kind,data) VALUES($1,$2,$3)", [
+        id,
+        "match",
+        JSON.stringify({
+          jobId,
+          candidateId,
+          criteria,
+          decision: "Human review required",
+          synthetic: !!candidate.synthetic,
+          method: "Local keyword evidence; no AI inference",
+        }),
+      ]);
+      await audit(
+        tx,
+        res.locals.user.id,
+        "match.suggested",
+        id,
+        "Job-related evidence assembled; no selection or rejection performed",
+      );
+    });
+    res.json({ id, criteria });
+  });
+  app.use(
+    (
+      err: any,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      if (err instanceof z.ZodError)
+        return res
+          .status(400)
+          .json({ error: err.issues.map((x) => x.message).join("; ") });
+      if (err instanceof multer.MulterError)
+        return res
+          .status(400)
+          .json({ error: "Invalid upload or file exceeds 5 MB" });
+      res.status(err.status || 500).json({
+        error: err.status
+          ? err.message
+          : "The operation could not be completed. Please try again.",
+      });
+    },
+  );
+  return app;
+}

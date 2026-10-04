@@ -1,0 +1,16 @@
+import dotenv from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+export const root = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../..",
+);
+dotenv.config({ path: path.join(root, ".env"), quiet: true });
+export const config = {
+  port: Number(process.env.PORT || 4100),
+  mode: process.env.DATABASE_MODE || "embedded",
+  dataDir: path.resolve(root, process.env.DATA_DIR || ".data"),
+  provider: process.env.AI_PROVIDER || "disabled",
+  model: process.env.GEMINI_MODEL || "gemini-3.5-flash-lite",
+  maxCalls: Math.max(1, Math.min(3, Number(process.env.MAX_MODEL_CALLS) || 3)),
+};
