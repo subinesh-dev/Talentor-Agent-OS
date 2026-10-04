@@ -935,6 +935,32 @@ dd {
   padding-left: 18px;
   line-height: 1.8;
 }
+.record-description-box {
+  margin: 20px 0;
+  padding: 20px;
+  background: var(--surface-secondary, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  border-radius: 8px;
+}
+.record-description-box h3 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.record-description-content {
+  font-size: 13.5px;
+  line-height: 1.75;
+  max-height: 520px;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+.record-description-content p {
+  margin-bottom: 12px;
+  white-space: pre-wrap;
+}
+.record-description-content p:last-child {
+  margin-bottom: 0;
+}
 .history-row {
   display: flex;
   justify-content: space-between;

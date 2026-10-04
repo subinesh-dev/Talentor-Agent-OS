@@ -31,6 +31,7 @@ import "./theme.css";
 import { ThemeControl } from "./theme";
 import { SearchWorkspace, ClientPortal } from "./SearchWorkspace";
 import { SetupGate, RecordEditor, SheetPanel } from "./OperationalControls";
+import { cleanHtmlText } from "./utils";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
@@ -1906,7 +1907,12 @@ function RecordDetail({
         {Object.entries(d)
           .filter(
             ([k, v]) =>
-              !["requirements", "criteria", "experience"].includes(k) &&
+              ![
+                "requirements",
+                "criteria",
+                "experience",
+                "description",
+              ].includes(k) &&
               typeof v !== "object" &&
               v !== undefined,
           )
@@ -1919,6 +1925,19 @@ function RecordDetail({
             </div>
           ))}
       </dl>
+      {d.description && (
+        <div className="record-description-box">
+          <h3>Role Description</h3>
+          <div className="record-description-content">
+            {cleanHtmlText(d.description)
+              .split("\n\n")
+              .filter(Boolean)
+              .map((para, i) => (
+                <p key={i}>{para}</p>
+              ))}
+          </div>
+        </div>
+      )}
       {r.kind === "job" && (
         <>
           <h3>Requirements</h3>

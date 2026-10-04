@@ -83,6 +83,49 @@ export async function importJob(db: Database, input: unknown, user: string) {
     return { id, duplicate: false };
   });
 }
+export function cleanHtmlText(raw: string): string {
+  if (!raw) return "";
+  let text = raw;
+  // Decode common HTML entities
+  text = text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) =>
+      String.fromCharCode(parseInt(code, 16)),
+    )
+    .replace(/&#([0-9]+);/g, (_, code) =>
+      String.fromCharCode(parseInt(code, 10)),
+    );
+
+  // Replace block and list elements with line breaks and bullets
+  text = text
+    .replace(/<\/(p|div|h[1-6]|tr)>/gi, "\n\n")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ")
+    .replace(/<(br|hr)\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+
+  // Second pass for double-encoded entities
+  text = text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ");
+
+  return text
+    .split("\n")
+    .map((line) => line.trim().replace(/[ \t]+/g, " "))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export async function greenhouse(db: Database, board: string, user: string) {
   if (!/^[a-z0-9_-]{1,80}$/i.test(board))
     throw Object.assign(new Error("Invalid Greenhouse board token"), {
@@ -130,9 +173,7 @@ export async function greenhouse(db: Database, board: string, user: string) {
         category: j.departments?.[0]?.name || "Uncategorised",
         location: j.location.name,
         sourceUrl: j.absolute_url,
-        description: String(j.content || "")
-          .replace(/<[^>]+>/g, " ")
-          .slice(0, 30000),
+        description: cleanHtmlText(String(j.content || "")).slice(0, 30000),
       },
       user,
     );

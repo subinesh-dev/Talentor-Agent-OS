@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ThemeControl } from "./theme";
+import { cleanHtmlText } from "./utils";
 type Row = Record<string, any>;
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
 const fields: Record<string, string[]> = {
@@ -254,9 +255,11 @@ export function RecordEditor({
                 rows={3}
                 maxLength={30000}
                 defaultValue={
-                  Array.isArray(record?.data[h])
-                    ? record?.data[h].join(" | ")
-                    : record?.data[h] || ""
+                  h === "description"
+                    ? cleanHtmlText(record?.data[h] || "")
+                    : Array.isArray(record?.data[h])
+                      ? record?.data[h].join(" | ")
+                      : record?.data[h] || ""
                 }
                 placeholder={
                   h === "experience"
