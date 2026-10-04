@@ -1,3 +1,4 @@
+import { config } from "../src/config.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -77,6 +78,8 @@ test("hosted setup uses private environment token once and never requires filesy
   }
 });
 test("Vercel API mode rejects embedded storage with a configuration response", async () => {
+  const previousMode = config.mode;
+  config.mode = "embedded";
   process.env.TALENTOR_HOSTED_API = "true";
   const server = createServer(proxy);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -88,6 +91,7 @@ test("Vercel API mode rejects embedded storage with a configuration response", a
     assert.match((await r.json()).error, /DATABASE_MODE=postgres/);
   } finally {
     delete process.env.TALENTOR_HOSTED_API;
+    config.mode = previousMode;
     await new Promise<void>((r) => server.close(() => r()));
   }
 });

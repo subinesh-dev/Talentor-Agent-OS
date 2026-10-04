@@ -65,6 +65,9 @@ export async function migrate(db: Database) {
       "004_search",
       "005_search_intake",
       "006_private_storage",
+      "007_backend_only_access",
+      "008_discovery",
+      "009_discovery_visibility",
     ]) {
       if (
         !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))

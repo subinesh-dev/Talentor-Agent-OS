@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { audit, type Database } from "./db.js";
+import { audit, type Database, type Sql } from "./db.js";
 export const jobSchema = z.object({
   title: z.string().min(2).max(200),
   company: z.string().min(2).max(200),
@@ -29,59 +29,61 @@ export function fingerprint(j: z.infer<typeof jobSchema>) {
 }
 export async function importJob(db: Database, input: unknown, user: string) {
   const job = jobSchema.parse(input);
-  return db.transaction(async (tx) => {
-    const fp = fingerprint(job);
-    const id = randomUUID();
-    const result = await tx.query(
-      "INSERT INTO records(id,kind,data,fingerprint) VALUES($1,$2,$3,$4) ON CONFLICT(fingerprint) DO NOTHING RETURNING id",
-      [
-        id,
-        "job",
-        JSON.stringify({
-          ...job,
-          synthetic: false,
-          sourceStatus: "Public import",
-          retrievedAt: new Date().toISOString(),
-          contactVerification: "Missing evidence",
-          companyType: "Unverified",
-          vacancyConfirmed: false,
-          serviceAgreed: false,
-        }),
-        fp,
-      ],
-    );
-    if (!result.rows.length) return { duplicate: true };
-    const clientId =
-      "client-" +
-      createHash("sha256")
-        .update(job.company.trim().toLowerCase())
-        .digest("hex")
-        .slice(0, 24);
-    await tx.query(
-      "INSERT INTO records(id,kind,data) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING",
-      [
-        clientId,
-        "client",
-        JSON.stringify({
-          name: job.company,
-          category: job.category,
-          sourceUrl: job.sourceUrl,
-          companyType: "Unverified",
-          contactVerification: "Missing evidence",
-          synthetic: false,
-          status: "Prospect",
-        }),
-      ],
-    );
-    await audit(
-      tx,
-      user,
-      "job.imported",
+  return db.transaction((tx) => importJobTx(tx, job, user));
+}
+export async function importJobTx(tx: Sql, input: unknown, user: string) {
+  const job = jobSchema.parse(input);
+  const fp = fingerprint(job);
+  const id = randomUUID();
+  const result = await tx.query(
+    "INSERT INTO records(id,kind,data,fingerprint) VALUES($1,$2,$3,$4) ON CONFLICT(fingerprint) DO NOTHING RETURNING id",
+    [
       id,
-      "Public source preserved; contacts require separate verification.",
-    );
-    return { id, duplicate: false };
-  });
+      "job",
+      JSON.stringify({
+        ...job,
+        synthetic: false,
+        sourceStatus: "Public import",
+        retrievedAt: new Date().toISOString(),
+        contactVerification: "Missing evidence",
+        companyType: "Unverified",
+        vacancyConfirmed: false,
+        serviceAgreed: false,
+      }),
+      fp,
+    ],
+  );
+  if (!result.rows.length) return { duplicate: true };
+  const clientId =
+    "client-" +
+    createHash("sha256")
+      .update(job.company.trim().toLowerCase())
+      .digest("hex")
+      .slice(0, 24);
+  await tx.query(
+    "INSERT INTO records(id,kind,data) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING",
+    [
+      clientId,
+      "client",
+      JSON.stringify({
+        name: job.company,
+        category: job.category,
+        sourceUrl: job.sourceUrl,
+        companyType: "Unverified",
+        contactVerification: "Missing evidence",
+        synthetic: false,
+        status: "Prospect",
+      }),
+    ],
+  );
+  await audit(
+    tx,
+    user,
+    "job.imported",
+    id,
+    "Public source preserved; contacts require separate verification.",
+  );
+  return { id, duplicate: false };
 }
 export function cleanHtmlText(raw: string): string {
   if (!raw) return "";

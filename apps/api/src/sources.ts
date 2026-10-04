@@ -6,7 +6,7 @@ import {
   jobSchema,
 } from "./recruitment.js";
 import type { Database } from "./db.js";
-type Input = {
+export type Input = {
   provider: "greenhouse" | "lever" | "ashby";
   board: string;
   companyName: string;
@@ -54,11 +54,7 @@ export async function readPublicJson(url: string) {
     throw fail("Public board returned invalid JSON");
   }
 }
-export async function importPublicBoard(
-  db: Database,
-  input: Input,
-  user: string,
-) {
+export async function fetchPublicBoard(input: Input) {
   z.object({
     provider: z.enum(["greenhouse", "lever", "ashby"]),
     board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
@@ -71,17 +67,21 @@ export async function importPublicBoard(
     input.provider === "greenhouse"
       ? `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`
       : input.provider === "lever"
-        ? `https://api.lever.co/v0/postings/${board}?mode=json&limit=100`
+        ? `https://api.lever.co/v0/postings/${board}?mode=json&limit=5000`
         : `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`;
   const data = await readPublicJson(url);
   const jobs = input.provider === "lever" ? data : data.jobs;
   if (!Array.isArray(jobs)) throw fail("Unexpected public board format");
+  const proposals: any[] = [];
   let imported = 0,
     duplicates = 0,
     skipped = 0,
-    invalid = 0;
-  // One bounded manual request. Lever returns the first 100 posts; other boards are capped here.
-  for (const j of jobs.slice(0, 100)) {
+    invalid = 0,
+    examined = 0;
+  // Bound the global board scan, filtering location before the Singapore result limit.
+  for (const j of jobs.slice(0, 5000)) {
+    if (proposals.length >= 500) break;
+    examined++;
     const locations =
       input.provider === "greenhouse"
         ? [j.location?.name]
@@ -161,17 +161,31 @@ export async function importPublicBoard(
       invalid++;
       continue;
     }
-    const result = await importJob(db, parsed.data, user);
-    result.duplicate ? duplicates++ : imported++;
+    proposals.push(parsed.data);
   }
   return {
+    proposals,
     imported,
     duplicates,
     skipped,
     invalid,
-    examined: Math.min(jobs.length, 100),
-    limit: 100,
+    examined,
+    limit: 500,
     coverage:
-      "One public employer board; up to 100 postings per request. Not all Singapore vacancies.",
+      "One public employer board; up to 5,000 postings checked, with at most 500 Singapore jobs saved per request. Not all Singapore vacancies.",
   };
+}
+
+export async function importPublicBoard(
+  db: Database,
+  input: Input,
+  user: string,
+) {
+  const result = await fetchPublicBoard(input);
+  for (const job of result.proposals) {
+    const r = await importJob(db, job, user);
+    r.duplicate ? result.duplicates++ : result.imported++;
+  }
+  const { proposals, ...summary } = result;
+  return summary;
 }

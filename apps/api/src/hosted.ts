@@ -39,7 +39,7 @@ export async function hostedApi(req: IncomingMessage, res: ServerResponse) {
       app!(req, res);
     });
   } catch (err) {
-    console.error("Hosted database initialization failed:", err);
+    console.error("Hosted database initialization failed. Check database connectivity and migrations.");
     initializing = undefined;
     res.statusCode = 503;
     res.setHeader("Content-Type", "application/json");
@@ -51,3 +51,4 @@ export async function hostedApi(req: IncomingMessage, res: ServerResponse) {
     );
   }
 }
+

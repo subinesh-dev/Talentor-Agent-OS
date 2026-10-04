@@ -1,3 +1,4 @@
+import { discoveryRoutes } from "./discovery.js";
 import express from "express";
 import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
@@ -269,6 +270,7 @@ export function createApp(db: Database) {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     next();
   });
+  discoveryRoutes(app, db);
   app.use("/api/tasks/:id", async (req, res, next) => {
     const t = (
       await db.query("SELECT mandate_id FROM tasks WHERE id=$1", [

@@ -1,3 +1,4 @@
+import { ensureDiscoverySources } from "./discovery.js";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -6,6 +7,7 @@ import { audit, type Database } from "./db.js";
 
 // Operational startup never creates recruitment fixtures or demonstration accounts.
 export async function bootstrap(db: Database) {
+  await ensureDiscoverySources(db);
   await db.transaction(async (tx) => {
     const retired = await tx.query(
       "SELECT id FROM records WHERE data->>'synthetic'='true'",

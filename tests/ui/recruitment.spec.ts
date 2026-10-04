@@ -53,7 +53,9 @@ test("Recruitment sources, settings collapse and glass layouts work at desktop a
   await expect(
     page.getByRole("button", { name: "Usage", exact: true }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Recruitment", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Job Discovery", exact: true })
+    .click();
   await page.locator(".public-sources summary").click();
   await page.getByLabel("Job source", { exact: true }).selectOption("ashby");
   await page
@@ -71,6 +73,7 @@ test("Recruitment sources, settings collapse and glass layouts work at desktop a
     board: "example",
     companyName: "Synthetic Company",
   });
+  await page.getByRole("button", { name: "Recruitment", exact: true }).click();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(

@@ -54,11 +54,11 @@ type Workspace = {
 };
 const primaryNav = [
   ["Dashboard", SquaresFour],
-  ["Recruitment", Briefcase],
-  ["Search Mandates", FileText],
   ["Agent Team", UsersThree],
-  ["Tasks", ListChecks],
-  ["Approvals", CheckSquare],
+  ["Job Discovery", MagnifyingGlass],
+  ["Recruitment", Briefcase],
+  ["Search Mandate", FileText],
+  ["Work Queue", ListChecks],
 ] as const;
 
 const secondaryNav = [
@@ -252,6 +252,7 @@ function App() {
     [tab, setTab] = useState("Discovered jobs"),
     [filter, setFilter] = useState(""),
     [taskFilter, setTaskFilter] = useState("all"),
+    [queueView, setQueueView] = useState("tasks"),
     [busy, setBusy] = useState(false),
     [moreNavOpen, setMoreNavOpen] = useState(false);
   const refresh = async () => {
@@ -292,7 +293,10 @@ function App() {
     }
   };
   const go = (p: string) => {
-    setPage(p);
+    if (p === "Tasks" || p === "Approvals") {
+      setQueueView(p === "Approvals" ? "reviews" : "tasks");
+      setPage("Work Queue");
+    } else setPage(p);
     if (["Connections", "Usage"].includes(p)) setMoreNavOpen(true);
     setDrawer(false);
     setFilter("");
@@ -519,7 +523,7 @@ function App() {
             >
               <Icon size={21} />
               <span>{name}</span>
-              {name === "Approvals" && pending.length > 0 && (
+              {name === "Work Queue" && pending.length > 0 && (
                 <b>{pending.length}</b>
               )}
             </button>
@@ -619,7 +623,7 @@ function App() {
               onClick={() => go("Approvals")}
             >
               <CheckSquare size={19} />{" "}
-              <span>{pending.length} pending reviews</span>
+              <span>{pending.length} task reviews</span>
             </button>
           </div>
         </header>
@@ -638,14 +642,14 @@ function App() {
                         "A clear view of your pipeline, your team, and what needs you next.",
                       Recruitment:
                         "Shared records, source evidence and the people behind each opportunity.",
-                      "Search Mandates":
+                      "Search Mandate":
                         "Run client briefs, sourcing, assessments and reviewed client deliverables.",
                       "Agent Team":
                         "Specialist responsibilities. Shared context. Human oversight.",
-                      Tasks:
-                        "Turn recruitment goals into tracked, reviewable work.",
-                      Approvals:
-                        "Review the evidence, refine the draft, and decide what happens next.",
+                      "Job Discovery":
+                        "Follow automated Singapore job searches, review discoveries and manage public sources.",
+                      "Work Queue":
+                        "Track agent tasks and review proposed actions in one place.",
                       Connections:
                         "Manage the services available to your recruitment team.",
                       Usage:
@@ -655,9 +659,11 @@ function App() {
                 }
               </p>
             </div>
-            <button className="primary" onClick={() => setModal("newtask")}>
-              <Plus size={18} /> New task
-            </button>
+            {page !== "Job Discovery" && (
+              <button className="primary" onClick={() => setModal("newtask")}>
+                <Plus size={18} /> New task
+              </button>
+            )}
           </div>
           {error && (
             <div className="error" role="alert">
@@ -678,7 +684,7 @@ function App() {
               </button>
             </div>
           )}
-          {page === "Search Mandates" && (
+          {page === "Search Mandate" && (
             <SearchWorkspace api={api} user={user} navigate={go} />
           )}
           {page === "Dashboard" && (
@@ -864,7 +870,35 @@ function App() {
               </div>
             </>
           )}
-          {page === "Tasks" && (
+          {page === "Job Discovery" && (
+            <PublicJobSources api={api} saved={refresh} />
+          )}
+          {page === "Work Queue" && (
+            <section className="panel queue-navigation">
+              <div className="tabs" role="group" aria-label="Work queue views">
+                <button
+                  className={queueView === "tasks" ? "selected" : ""}
+                  aria-pressed={queueView === "tasks"}
+                  onClick={() => setQueueView("tasks")}
+                >
+                  All tasks ({data.tasks.length})
+                </button>
+                <button
+                  className={queueView === "reviews" ? "selected" : ""}
+                  aria-pressed={queueView === "reviews"}
+                  onClick={() => setQueueView("reviews")}
+                >
+                  Needs review ({pending.length})
+                </button>
+              </div>
+              <p className="muted">
+                Tasks and their approval decisions share this queue. Discovered
+                vacancies are reviewed in Job Discovery before they enter
+                Recruitment.
+              </p>
+            </section>
+          )}
+          {page === "Work Queue" && queueView === "tasks" && (
             <section className="panel">
               <div className="toolbar">
                 <div className="tabs">
@@ -992,7 +1026,7 @@ function App() {
               </div>
             </>
           )}
-          {page === "Approvals" && (
+          {page === "Work Queue" && queueView === "reviews" && (
             <>
               <div className="notice">
                 <ShieldCheck size={20} />
@@ -1053,7 +1087,6 @@ function App() {
           )}
           {page === "Recruitment" && (
             <>
-              <PublicJobSources api={api} saved={refresh} />
               <section className="panel">
                 <div className="section-heading">
                   <h2>Recruitment records</h2>
@@ -1144,7 +1177,16 @@ function App() {
                 admin={user.role === "admin"}
                 saved={refresh}
               />
-              {data.connections.workerConnectionRequired && <section className="panel"><h2>Background worker connection required</h2><p>Records and approvals are available. Automated tasks stay queued until a persistent worker is connected to this PostgreSQL database.</p></section>}
+              {data.connections.workerConnectionRequired && (
+                <section className="panel">
+                  <h2>Background worker connection required</h2>
+                  <p>
+                    Records and approvals are available. Automated tasks stay
+                    queued until a persistent worker is connected to this
+                    PostgreSQL database.
+                  </p>
+                </section>
+              )}
               <div className="connection-grid">
                 <section className="panel">
                   <div className="section-heading">
@@ -2043,7 +2085,7 @@ function RecordDetail({
                     api("/jobs/" + r.id + "/draft", "POST", {
                       kind: "client_email_draft",
                     }),
-                  "Client enquiry draft added to Approvals",
+                  "Client enquiry draft added to Work Queue",
                 )
               }
             >
@@ -2058,7 +2100,7 @@ function RecordDetail({
                     api("/jobs/" + r.id + "/draft", "POST", {
                       kind: "recruitment_post",
                     }),
-                  "Recruitment post draft added to Approvals",
+                  "Recruitment post draft added to Work Queue",
                 )
               }
             >

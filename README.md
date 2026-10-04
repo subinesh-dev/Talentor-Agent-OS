@@ -63,3 +63,6 @@ git branch -M main
 git remote add origin <YOUR_GITHUB_REPO_URL>
 git push -u origin main
 ```
+
+
+Automatic discovery: see [the discovery guide](docs/DISCOVERY.md) for the toggle, scheduled board scans, review approvals and always-running worker requirements.

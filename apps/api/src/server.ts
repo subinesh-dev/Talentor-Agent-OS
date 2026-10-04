@@ -1,3 +1,4 @@
+import { startDiscoveryWorker } from "./discovery.js";
 import { openDb, migrate } from "./db.js";
 import { bootstrap } from "./bootstrap.js";
 import { config } from "./config.js";
@@ -6,6 +7,8 @@ import { startWorker } from "./workflow.js";
 const db = await openDb();
 await migrate(db);
 await bootstrap(db);
+const stopDiscovery =
+  process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryWorker(db);
 const stop =
   process.env.WORKER_ENABLED === "false" ? () => {} : startWorker(db);
 const server = createApp(db).listen(
@@ -19,6 +22,7 @@ const server = createApp(db).listen(
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     stop();
+    stopDiscovery();
     server.close(() => {
       void db.close().then(() => process.exit(0));
     });
