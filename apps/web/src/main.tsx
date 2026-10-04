@@ -27,6 +27,7 @@ import {
   ArrowUpRight,
   CaretDown,
   CaretUp,
+  Gear,
 } from "@phosphor-icons/react";
 import "./style.css";
 import "./theme.css";
@@ -549,8 +550,8 @@ function App() {
           <div className="nav-dropdown-group">
             <button
               type="button"
-              title="Connections & Usage"
-              aria-label="Connections & Usage"
+              title="Settings"
+              aria-label="Settings"
               className={`nav-dropdown-toggle ${
                 ["Connections", "Usage"].includes(page)
                   ? "has-active-child"
@@ -562,8 +563,8 @@ function App() {
                 )
               }
             >
-              <Plugs size={21} />
-              <span>Connections & Usage</span>
+              <Gear size={21} />
+              <span>Config</span>
               <CaretDown
                 size={14}
                 className={`nav-caret ${
