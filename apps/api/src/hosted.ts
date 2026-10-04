@@ -38,7 +38,8 @@ export async function hostedApi(req: IncomingMessage, res: ServerResponse) {
       res.once("close", resolve);
       app!(req, res);
     });
-  } catch {
+  } catch (err) {
+    console.error("Hosted database initialization failed:", err);
     initializing = undefined;
     res.statusCode = 503;
     res.setHeader("Content-Type", "application/json");

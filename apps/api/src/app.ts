@@ -77,15 +77,16 @@ export function createApp(db: Database) {
           password: z.string().min(14).max(200),
         })
         .parse(req.body);
-      let expected =
-        process.env.VERCEL === "1" ? process.env.SETUP_TOKEN || "" : "";
+      let expected = (
+        process.env.VERCEL === "1" ? process.env.SETUP_TOKEN || "" : ""
+      ).trim();
       try {
         if (process.env.VERCEL !== "1")
           expected = (
             await readFile(path.join(config.dataDir, "setup-token.txt"), "utf8")
           ).trim();
       } catch {}
-      if (!expected || tokenHash(i.token) !== tokenHash(expected))
+      if (!expected || tokenHash(i.token.trim()) !== tokenHash(expected))
         return res.status(403).json({ error: "Setup token is invalid" });
       await db.transaction(async (tx) => {
         if (db.mode === "postgres")
