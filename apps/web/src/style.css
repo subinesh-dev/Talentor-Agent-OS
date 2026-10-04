@@ -1594,3 +1594,7 @@ a:focus-visible {
   gap: 10px;
   margin-top: 10px;
 }
+
+.public-sources summary { flex-wrap: wrap; overflow-wrap: anywhere; }
+.public-sources summary small { font-weight: 400; }
+.public-sources[open] summary { margin-bottom: 18px; }

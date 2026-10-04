@@ -35,6 +35,8 @@ import { ThemeControl } from "./theme";
 import { SearchWorkspace, ClientPortal } from "./SearchWorkspace";
 import { SetupGate, RecordEditor, SheetPanel } from "./OperationalControls";
 import { cleanHtmlText } from "./utils";
+import { api, apiUrl } from "./api";
+import { PublicJobSources } from "./PublicJobSources";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
@@ -50,31 +52,6 @@ type Workspace = {
   connections: Row;
   limits: Row;
 };
-export const API_BASE = (
-  (import.meta.env.VITE_API_URL as string | undefined) ||
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
-  "/api"
-).replace(/\/$/, "");
-
-async function api(path: string, method = "GET", body?: unknown) {
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const url = path.startsWith("http") ? path : `${API_BASE}${normalizedPath}`;
-  const r = await fetch(url, {
-    method,
-    headers:
-      body instanceof FormData ? {} : { "Content-Type": "application/json" },
-    body:
-      body instanceof FormData
-        ? body
-        : body === undefined
-          ? undefined
-          : JSON.stringify(body),
-    credentials: "include",
-  });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error || "Request failed");
-  return data;
-}
 const primaryNav = [
   ["Dashboard", SquaresFour],
   ["Recruitment", Briefcase],
@@ -235,7 +212,7 @@ function Application() {
                 <input name="email" type="email" required />
               </label>
               <label>
-                Resume (PDF or text, up to 5 MB)
+                Resume (PDF or text, up to 3 MB)
                 <input name="resume" type="file" accept=".pdf,.txt" required />
               </label>
               <label className="check-label">
@@ -316,6 +293,7 @@ function App() {
   };
   const go = (p: string) => {
     setPage(p);
+    if (["Connections", "Usage"].includes(p)) setMoreNavOpen(true);
     setDrawer(false);
     setFilter("");
     setSelected(null);
@@ -348,7 +326,7 @@ function App() {
         </div>
         <section className="login-form">
           <ThemeControl />
-          <div className="eyebrow">LOCAL WORKSPACE</div>
+          <div className="eyebrow">WORKSPACE SIGN-IN</div>
           <h2>Welcome to Talentor</h2>
           <p className="muted">Sign in to your recruitment workspace.</p>
           <form
@@ -552,30 +530,23 @@ function App() {
               type="button"
               title="Settings"
               aria-label="Settings"
+              aria-expanded={moreNavOpen}
               className={`nav-dropdown-toggle ${
                 ["Connections", "Usage"].includes(page)
                   ? "has-active-child"
                   : ""
               }`}
-              onClick={() =>
-                setMoreNavOpen(
-                  !(moreNavOpen || ["Connections", "Usage"].includes(page)),
-                )
-              }
+              onClick={() => setMoreNavOpen(!moreNavOpen)}
             >
               <Gear size={21} />
-              <span>Configurations</span>
+              <span>Settings</span>
               <CaretDown
                 size={14}
-                className={`nav-caret ${
-                  moreNavOpen || ["Connections", "Usage"].includes(page)
-                    ? "rotated"
-                    : ""
-                }`}
+                className={`nav-caret ${moreNavOpen ? "rotated" : ""}`}
               />
             </button>
 
-            {(moreNavOpen || ["Connections", "Usage"].includes(page)) && (
+            {moreNavOpen && (
               <div className="nav-dropdown-items">
                 {secondaryNav.map(([name, Icon]) => (
                   <button
@@ -1081,86 +1052,89 @@ function App() {
             </>
           )}
           {page === "Recruitment" && (
-            <section className="panel">
-              <div className="section-heading">
-                <h2>Recruitment records</h2>
-                <button
-                  className="primary"
-                  onClick={() => {
-                    setSelected(null);
-                    setModal("editRecord");
-                  }}
-                >
-                  Add record <Plus size={18} />
-                </button>
-              </div>
-              <div className="toolbar">
-                <div className="tabs">
-                  {[
-                    "Discovered jobs",
-                    "Confirmed jobs",
-                    "Clients",
-                    "Candidates",
-                    "Resumes",
-                    "Placements",
-                    "Suggested matches",
-                  ].map((t) => (
-                    <button
-                      className={tab === t ? "selected" : ""}
-                      key={t}
-                      onClick={() => {
-                        setTab(t);
-                        setFilter("");
-                      }}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-                <div className="search">
-                  <MagnifyingGlass size={18} />
-                  <input
-                    aria-label="Search recruitment records"
-                    placeholder="Search records…"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                  />
-                </div>
-                {tab.includes("jobs") && (
+            <>
+              <PublicJobSources api={api} saved={refresh} />
+              <section className="panel">
+                <div className="section-heading">
+                  <h2>Recruitment records</h2>
                   <button
-                    className="secondary"
-                    onClick={() => setModal("import")}
+                    className="primary"
+                    onClick={() => {
+                      setSelected(null);
+                      setModal("editRecord");
+                    }}
                   >
-                    <Plus /> Import job
+                    Add record <Plus size={18} />
                   </button>
-                )}
-              </div>
-              <RecruitmentTable
-                rows={data.records.filter(
-                  (r) =>
-                    r.kind ===
-                      (
-                        {
-                          "Discovered jobs": "job",
-                          "Confirmed jobs": "job",
-                          Clients: "client",
-                          Candidates: "candidate",
-                          Resumes: "resume",
-                          Placements: "placement",
-                          "Suggested matches": "match",
-                        } as Row
-                      )[tab] &&
-                    (tab !== "Confirmed jobs" || r.data.vacancyConfirmed) &&
-                    JSON.stringify(r.data)
-                      .toLowerCase()
-                      .includes(filter.toLowerCase()),
-                )}
-                open={(r) => {
-                  setSelected(r);
-                  setModal("record");
-                }}
-              />
-            </section>
+                </div>
+                <div className="toolbar">
+                  <div className="tabs">
+                    {[
+                      "Discovered jobs",
+                      "Confirmed jobs",
+                      "Clients",
+                      "Candidates",
+                      "Resumes",
+                      "Placements",
+                      "Suggested matches",
+                    ].map((t) => (
+                      <button
+                        className={tab === t ? "selected" : ""}
+                        key={t}
+                        onClick={() => {
+                          setTab(t);
+                          setFilter("");
+                        }}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="search">
+                    <MagnifyingGlass size={18} />
+                    <input
+                      aria-label="Search recruitment records"
+                      placeholder="Search records…"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                    />
+                  </div>
+                  {tab.includes("jobs") && (
+                    <button
+                      className="secondary"
+                      onClick={() => setModal("import")}
+                    >
+                      <Plus /> Import job
+                    </button>
+                  )}
+                </div>
+                <RecruitmentTable
+                  rows={data.records.filter(
+                    (r) =>
+                      r.kind ===
+                        (
+                          {
+                            "Discovered jobs": "job",
+                            "Confirmed jobs": "job",
+                            Clients: "client",
+                            Candidates: "candidate",
+                            Resumes: "resume",
+                            Placements: "placement",
+                            "Suggested matches": "match",
+                          } as Row
+                        )[tab] &&
+                      (tab !== "Confirmed jobs" || r.data.vacancyConfirmed) &&
+                      JSON.stringify(r.data)
+                        .toLowerCase()
+                        .includes(filter.toLowerCase()),
+                  )}
+                  open={(r) => {
+                    setSelected(r);
+                    setModal("record");
+                  }}
+                />
+              </section>
+            </>
           )}
           {page === "Connections" && (
             <>
@@ -1170,6 +1144,7 @@ function App() {
                 admin={user.role === "admin"}
                 saved={refresh}
               />
+              {data.connections.workerConnectionRequired && <section className="panel"><h2>Background worker connection required</h2><p>Records and approvals are available. Automated tasks stay queued until a persistent worker is connected to this PostgreSQL database.</p></section>}
               <div className="connection-grid">
                 <section className="panel">
                   <div className="section-heading">
@@ -1209,56 +1184,6 @@ function App() {
                     paid fallback. Uploaded applications never enter unpaid
                     Gemini.
                   </p>
-                </section>
-                <section className="panel">
-                  <div className="section-heading">
-                    <div className="agent-icon">
-                      <Briefcase size={27} />
-                    </div>
-                    <Badge status="available" />
-                  </div>
-                  <h2>Greenhouse public job boards</h2>
-                  <p>
-                    Import Singapore vacancies from a company’s public board
-                    using the documented Job Board API. Other locations are
-                    excluded.
-                  </p>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const f = new FormData(e.currentTarget);
-                      act(async () => {
-                        const r = await api("/sources/greenhouse", "POST", {
-                          board: f.get("board"),
-                        });
-                        setNotice(
-                          `${r.imported} jobs imported; ${r.duplicates} duplicates skipped.`,
-                        );
-                      }, "Import finished. Check recruitment records.");
-                    }}
-                  >
-                    <label>
-                      Company board token
-                      <input
-                        name="board"
-                        placeholder="e.g. a company’s board token"
-                        required
-                        pattern="[a-zA-Z0-9_-]+"
-                      />
-                    </label>
-                    <button disabled={busy} className="secondary">
-                      Import public vacancies <ArrowRight />
-                    </button>
-                  </form>
-                  <small>
-                    <a
-                      href="https://docs.greenhouse.io/job-board.html"
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Supported source documentation <ArrowSquareOut />
-                    </a>
-                  </small>
                 </section>
                 {[
                   "Google Forms",
@@ -2240,7 +2165,7 @@ function RecordDetail({
           </form>
           {d.resumeId && (
             <p>
-              <a href={`${API_BASE}/resumes/${d.resumeId}`}>
+              <a href={apiUrl(`/resumes/${d.resumeId}`)}>
                 Download private resume
               </a>
             </p>
@@ -2253,7 +2178,7 @@ function RecordDetail({
       )}
       {r.kind === "resume" && (
         <p>
-          <a href={`${API_BASE}/resumes/${r.id}`}>Download private resume</a>
+          <a href={apiUrl(`/resumes/${r.id}`)}>Download private resume</a>
         </p>
       )}
       {r.kind === "match" && (

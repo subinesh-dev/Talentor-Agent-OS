@@ -10,14 +10,18 @@
     "build": "npm run build --workspaces",
     "build:web": "npm run build -w @talentor/web",
     "build:api": "npm run build -w @talentor/api",
-    "typecheck": "tsc --noEmit -p apps/api && tsc --noEmit -p apps/web",
-    "worker": "npm run worker -w @talentor/api"
+    "typecheck": "tsc --noEmit -p apps/api && tsc --noEmit -p apps/web && tsc -p tsconfig.functions.json",
+    "worker": "npm run worker -w @talentor/api",
+    "test": "tsx --test apps/api/test/*.test.ts",
+    "test:ui": "playwright test",
+    "start": "npm run start -w @talentor/api"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "concurrently": "^9.2.1",
     "prettier": "^3.9.9",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "@playwright/test": "^1.58.2"
   }
 }

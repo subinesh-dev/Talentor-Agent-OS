@@ -111,6 +111,7 @@ export async function bootstrap(db: Database) {
       )
     ).rows.length
   ) {
+    if (process.env.VERCEL === "1") return;
     const file = path.join(config.dataDir, "setup-token.txt");
     try {
       await readFile(file, "utf8");

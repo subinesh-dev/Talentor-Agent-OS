@@ -16,7 +16,12 @@ export async function openDb(
   dataDir = config.dataDir,
 ): Promise<Database> {
   if (config.mode === "postgres" && !memory && dataDir === config.dataDir) {
-    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+    const pool = new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: 3,
+      connectionTimeoutMillis: 10000,
+      idleTimeoutMillis: 10000,
+    });
     return {
       mode: "postgres",
       query: async (s, p) => (await pool.query(s, p)) as any,
@@ -59,6 +64,7 @@ export async function migrate(db: Database) {
       "003_record_versions",
       "004_search",
       "005_search_intake",
+      "006_private_storage",
     ]) {
       if (
         !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))

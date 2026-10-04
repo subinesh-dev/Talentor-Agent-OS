@@ -1,3 +1,4 @@
+import { apiUrl } from "./api";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Plus,
@@ -973,11 +974,11 @@ export function SearchWorkspace({
                     <Pill value="human_review_required" />
                     <a
                       className="secondary"
-                      href={
-                        "/api/search/mandates/" +
-                        selected +
-                        "/comparison?format=csv"
-                      }
+                      href={apiUrl(
+                        "/search/mandates/" +
+                          selected +
+                          "/comparison?format=csv",
+                      )}
                     >
                       Download comparison CSV
                     </a>

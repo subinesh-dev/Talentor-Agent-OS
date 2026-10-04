@@ -40,35 +40,17 @@ On first start, set up your administrator account in the dashboard using the one
 
 ---
 
-## Deploying to Vercel
+## Hosted setup
 
-The frontend (`apps/web`) is configured and ready for 1-click deployment on Vercel.
+Vercel serves the frontend and same-origin API proxy. You must separately host the persistent backend, PostgreSQL and private resume storage. Set server-side `TALENTOR_BACKEND_ORIGIN` in Vercel and deploy from repository root. Leave `VITE_API_URL` unset. Full steps and diagnostics: [Deployment guide](docs/DEPLOYMENT.md). Your local account and records are not automatically copied to a hosted database.
 
-### Option 1: Deploy from Repository Root (Recommended)
-`vercel.json` is configured at the root to automatically build and route `apps/web`:
-1. Import this repository in [Vercel](https://vercel.com).
-2. Leave the **Root Directory** as `./`.
-3. Set the Framework Preset to **Vite**.
-4. In **Environment Variables**, optionally set:
-   - `VITE_API_URL`: URL of your deployed backend API (e.g. `https://api.yourdomain.com/api` or via proxy rewrites).
-5. Click **Deploy**.
+## Recruitment workflow
 
-### Option 2: Deploy with Root Directory set to `apps/web`
-If you configure Vercel's project settings to point directly to `apps/web`:
-1. In Vercel Project Settings > General > Root Directory, select `apps/web`.
-2. Vercel will use `apps/web/vercel.json` with standard SPA rewrites.
-3. Add any environment variables as needed.
+Recruitment includes a public source dropdown for Greenhouse, Lever and Ashby. Imports preserve links, validate Singapore locations and deduplicate. Search Mandates connects client briefs, sourcing, human assessments and restricted client review. See [Search guide](docs/SEARCH_GUIDE.md) and [Sheets guide](docs/GOOGLE_SHEETS.md).
 
----
+## Checks
 
-## Backend Deployment
-
-The backend (`apps/api`) is a persistent Express server that runs SQL migrations and background queue jobs. It can be hosted on platforms such as Railway, Render, Fly.io, Supabase/Neon + Docker, or a VPS:
-
-- **Docker Compose**: Pre-configured `compose.yaml` for PostgreSQL.
-- **Environment**: Set `DATABASE_MODE=postgres`, `DATABASE_URL`, `POSTGRES_PASSWORD`, and `APP_ORIGIN` (set to your Vercel deployment URL).
-
----
+Run `npm test`, `npm run typecheck`, `npm run build`, and `npm run test:ui`. Browser tests need Playwright Chromium: `npx playwright install chromium`. All test data is isolated and synthetic.
 
 ## Git Setup
 

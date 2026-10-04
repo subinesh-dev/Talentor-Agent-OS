@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CaretDown, CaretUp } from "@phosphor-icons/react";
 import { ThemeControl } from "./theme";
 import { cleanHtmlText } from "./utils";
+import { apiUrl } from "./api";
 type Row = Record<string, any>;
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>;
 const fields: Record<string, string[]> = {
@@ -93,15 +94,28 @@ export function SetupGate({
   children: React.ReactNode;
 }) {
   const [required, setRequired] = useState<boolean | null>(null),
+    [hosted, setHosted] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   useEffect(() => {
     api("/setup")
-      .then((r) => setRequired(r.required))
-      .catch(() => setRequired(false));
+      .then((r) => {
+        setRequired(r.required);
+        setHosted(r.tokenLocation === "backend_environment");
+      })
+      .catch((e) => setError(e.message));
   }, []);
   if (required === null)
-    return <div className="loading">Opening workspace…</div>;
+    return (
+      <div className="loading" role={error ? "alert" : "status"}>
+        {error || "Opening workspace…"}
+        {error && (
+          <button className="secondary" onClick={() => location.reload()}>
+            Retry connection
+          </button>
+        )}
+      </div>
+    );
   if (!required) return <>{children}</>;
   return (
     <div className="login">
@@ -125,8 +139,17 @@ export function SetupGate({
         <ThemeControl />
         <h2>Set up Talentor</h2>
         <p className="muted">
-          Use the one-time token saved on this computer in{" "}
-          <code>.data/setup-token.txt</code>. It is removed after setup.
+          {hosted ? (
+            <>
+              Use the private SETUP_TOKEN configured in the backend environment.
+              It cannot create another administrator after setup.
+            </>
+          ) : (
+            <>
+              Use the one-time token saved on this computer in{" "}
+              <code>.data/setup-token.txt</code>. It is removed after setup.
+            </>
+          )}
         </p>
         <form
           onSubmit={async (e) => {
@@ -412,7 +435,10 @@ export function SheetPanel({
               </div>
             )}
             {!sheet.configured && (
-              <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
+              <p
+                className="muted"
+                style={{ fontSize: "12px", marginTop: "8px" }}
+              >
                 Configure a private service-account file on the backend (set{" "}
                 <code>GOOGLE_SERVICE_ACCOUNT_FILE</code> and{" "}
                 <code>GOOGLE_SHEETS_ID</code> in <code>.env</code>) and share
@@ -420,7 +446,10 @@ export function SheetPanel({
               </p>
             )}
             {sheet.lastImport && (
-              <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
+              <p
+                className="muted"
+                style={{ fontSize: "12px", marginTop: "8px" }}
+              >
                 Last import:{" "}
                 {new Date(sheet.lastImport.created_at).toLocaleString()}
               </p>
@@ -439,7 +468,7 @@ export function SheetPanel({
                 {Object.keys(fields).map((t) => (
                   <a
                     key={t}
-                    href={"/api/records/export/" + t}
+                    href={apiUrl("/records/export/" + t)}
                     className="secondary"
                   >
                     {t} CSV ↓
@@ -458,7 +487,11 @@ export function SheetPanel({
               </small>
             </div>
             {message && (
-              <div role="status" className="notice" style={{ marginTop: "14px" }}>
+              <div
+                role="status"
+                className="notice"
+                style={{ marginTop: "14px" }}
+              >
                 {message}
               </div>
             )}

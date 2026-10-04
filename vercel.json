@@ -5,8 +5,18 @@
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "/api/proxy?route=:path*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/proxy.ts": {
+      "includeFiles": "apps/api/migrations/**",
+      "maxDuration": 60
+    }
+  }
 }

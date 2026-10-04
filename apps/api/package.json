@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "worker": "tsx src/worker-main.ts"
+    "worker": "tsx src/worker-main.ts",
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.14",

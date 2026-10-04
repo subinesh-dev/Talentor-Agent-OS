@@ -1,4 +1,5 @@
 import express from "express";
+import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -19,7 +20,7 @@ import {
   csv,
 } from "./sheets.js";
 import { createTask, approve, assertTransition } from "./workflow.js";
-import { LocalResumeStorage, validateUpload } from "./storage.js";
+import { resumeStorage, validateUpload } from "./storage.js";
 import {
   greenhouse,
   importJob,
@@ -55,6 +56,8 @@ export function createApp(db: Database) {
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
   app.get("/api/setup", async (_req, res) =>
     res.json({
+      tokenLocation:
+        process.env.VERCEL === "1" ? "backend_environment" : "local_file",
       required: !(
         await db.query(
           "SELECT id FROM users WHERE password_hash <> 'disabled' LIMIT 1",
@@ -74,11 +77,13 @@ export function createApp(db: Database) {
           password: z.string().min(14).max(200),
         })
         .parse(req.body);
-      let expected = "";
+      let expected =
+        process.env.VERCEL === "1" ? process.env.SETUP_TOKEN || "" : "";
       try {
-        expected = (
-          await readFile(path.join(config.dataDir, "setup-token.txt"), "utf8")
-        ).trim();
+        if (process.env.VERCEL !== "1")
+          expected = (
+            await readFile(path.join(config.dataDir, "setup-token.txt"), "utf8")
+          ).trim();
       } catch {}
       if (!expected || tokenHash(i.token) !== tokenHash(expected))
         return res.status(403).json({ error: "Setup token is invalid" });
@@ -155,7 +160,7 @@ export function createApp(db: Database) {
   // Primary intake is public only for confirmed jobs with a service agreement. PII is never relabelled synthetic.
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 6 },
+    limits: { fileSize: 3 * 1024 * 1024, files: 1, fields: 6 },
   });
   app.get("/api/public/jobs/:id", async (req, res) => {
     const j = (
@@ -198,7 +203,7 @@ export function createApp(db: Database) {
       const type = validateUpload(req.file);
       const resumeId = randomUUID(),
         candidateId = randomUUID();
-      await new LocalResumeStorage().put(resumeId, req.file.buffer);
+      await resumeStorage(db).put(resumeId, req.file.buffer);
       const experience =
         type === "txt" ? req.file.buffer.toString("utf8").slice(0, 30000) : "";
       await db.transaction(async (tx) => {
@@ -361,6 +366,7 @@ export function createApp(db: Database) {
       ),
       usage: usage.rows.filter((u) => !hiddenTasks.has(u.task_id)),
       connections: {
+        workerConnectionRequired: process.env.VERCEL === "1",
         provider: "Local templates",
         aiConfigured:
           config.provider === "gemini" && !!process.env.GEMINI_API_KEY,
@@ -659,6 +665,22 @@ export function createApp(db: Database) {
   app.post("/api/jobs/import", async (req, res) =>
     res.json(await importJob(db, req.body, res.locals.user.id)),
   );
+  app.post(
+    "/api/sources/import",
+    rateLimit({ windowMs: 60000, limit: 6 }),
+    async (req, res) => {
+      requireRole(res.locals.user.role, ["admin", "recruiter"]);
+      const input = z
+        .object({
+          provider: z.enum(["greenhouse", "lever", "ashby"]),
+          board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
+          companyName: z.string().trim().min(2).max(200),
+        })
+        .strict()
+        .parse(req.body);
+      res.json(await importPublicBoard(db, input, res.locals.user.id));
+    },
+  );
   app.post("/api/sources/greenhouse", async (req, res) => {
     const { board } = z
       .object({ board: z.string().min(1).max(80) })
@@ -778,7 +800,7 @@ export function createApp(db: Database) {
       "Content-Disposition",
       `attachment; filename="resume.${r.data.type}"`,
     );
-    res.send(await new LocalResumeStorage().get(r.id));
+    res.send(await resumeStorage(db).get(r.id));
   });
   app.post("/api/matches", async (req, res) => {
     const { jobId, candidateId } = z
@@ -839,7 +861,7 @@ export function createApp(db: Database) {
       if (err instanceof multer.MulterError)
         return res
           .status(400)
-          .json({ error: "Invalid upload or file exceeds 5 MB" });
+          .json({ error: "Invalid upload or file exceeds 3 MB" });
       res.status(err.status || 500).json({
         error: err.status
           ? err.message

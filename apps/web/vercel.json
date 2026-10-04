@@ -1,12 +1,5 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "buildCommand": "npm run build",
-  "outputDirectory": "dist",
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
-    }
-  ]
+  "buildCommand": "node -e \"throw new Error('Deploy from repository root so api/proxy.ts is included. Set Vercel Root Directory to ./')\"",
+  "outputDirectory": "dist"
 }
