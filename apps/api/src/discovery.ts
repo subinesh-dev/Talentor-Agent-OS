@@ -7,9 +7,9 @@ import { fetchPublicBoard, type Input } from "./sources.js";
 import { fingerprint, importJobTx, jobSchema } from "./recruitment.js";
 const sourceSchema = z
   .object({
-    provider: z.enum(["greenhouse", "lever", "ashby"]),
+    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
     board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
-    companyName: z.string().trim().min(2).max(200),
+    companyName: z.string().trim().max(200).optional(),
   })
   .strict();
 const fail = (message: string, status = 409) =>
@@ -48,6 +48,14 @@ export async function addSource(
 ) {
   requireRole(user.role, ["admin", "recruiter"]);
   const v = sourceSchema.parse(input);
+  const companyName =
+    v.companyName && v.companyName.trim().length > 0
+      ? v.companyName.trim()
+      : v.provider === "jsearch"
+        ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
+          ? "Multi-Platform Aggregator"
+          : `Multi-Platform (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
+        : v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   return db.transaction(async (tx) => {
     await tx.query("SELECT id FROM discovery_monitor WHERE id=1 FOR UPDATE");
     const count = (
@@ -58,7 +66,7 @@ export async function addSource(
     const id = randomUUID();
     const r = await tx.query(
       "INSERT INTO discovery_sources(id,provider,board,company_name) VALUES($1,$2,$3,$4) ON CONFLICT(provider,board) DO NOTHING RETURNING id",
-      [id, v.provider, v.board.toLowerCase(), v.companyName],
+      [id, v.provider, v.board.toLowerCase(), companyName],
     );
     if (!r.rows.length) throw fail("This board is already configured.");
     await audit(
@@ -267,18 +275,26 @@ export function discoveryRoutes(app: Express, db: Database) {
         "SELECT id,provider,board,company_name,enabled,next_run_at,last_run_at,last_error,last_summary,failures,lease_until,scan_phase,scan_started_at FROM discovery_sources ORDER BY company_name",
       )
     ).rows;
+    const executiveOnly = req.query.executive === "true";
+    let proposalQuery = "SELECT * FROM discovery_proposals WHERE status='pending'";
+    if (executiveOnly) {
+      proposalQuery +=
+        " AND (data->>'title' ~* '(chief|cxo|ceo|cto|cfo|coo|cpo|cmo|cro|cio|ciso|vp|svp|evp|director|head of|lead|partner|principal|general manager|managing director|president|executive)' OR data->>'category' ~* '(executive|leadership|management)')";
+    }
+    proposalQuery += " ORDER BY retrieved_at DESC LIMIT 100";
     const proposals = statusOnly
       ? []
-      : (
-          await db.query(
-            "SELECT * FROM discovery_proposals WHERE status='pending' ORDER BY retrieved_at DESC LIMIT 100",
-          )
-        ).rows;
+      : (await db.query(proposalQuery)).rows;
     const counts = (
       await db.query(
         "SELECT status,count(*)::int AS count FROM discovery_proposals GROUP BY status",
       )
     ).rows;
+    const executivePending = (
+      await db.query(
+        "SELECT count(*)::int AS count FROM discovery_proposals WHERE status='pending' AND (data->>'title' ~* '(chief|cxo|ceo|cto|cfo|coo|cpo|cmo|cro|cio|ciso|vp|svp|evp|director|head of|lead|partner|principal|general manager|managing director|president|executive)' OR data->>'category' ~* '(executive|leadership|management)')",
+      )
+    ).rows[0]?.count || 0;
     const activity = (
       await db.query(
         "SELECT a.id,a.action,a.detail,a.created_at,s.company_name,s.provider FROM activity a LEFT JOIN discovery_sources s ON s.id=a.entity_id WHERE a.action LIKE 'discovery.%' ORDER BY a.created_at DESC,a.id DESC LIMIT 20",
@@ -290,6 +306,7 @@ export function discoveryRoutes(app: Express, db: Database) {
       sources,
       ...(statusOnly ? {} : { proposals }),
       counts,
+      executivePending,
       workerOnline:
         !!monitor.worker_seen_at &&
         Date.now() - new Date(monitor.worker_seen_at).getTime() < 90000,
@@ -312,7 +329,7 @@ export function discoveryRoutes(app: Express, db: Database) {
       .parse(req.body);
     await db.transaction(async (tx) => {
       const r = await tx.query(
-        "UPDATE discovery_sources SET enabled=COALESCE($1,enabled),next_run_at=CASE WHEN $2 THEN now() ELSE next_run_at END WHERE id=$3 RETURNING id",
+        "UPDATE discovery_sources SET enabled=COALESCE($1,enabled),failures=CASE WHEN $2 OR $1=true THEN 0 ELSE failures END,last_error=CASE WHEN $2 OR $1=true THEN NULL ELSE last_error END,next_run_at=CASE WHEN $2 THEN now() ELSE next_run_at END WHERE id=$3 RETURNING id",
         [v.enabled ?? null, v.scanNow ?? false, req.params.id],
       );
       if (!r.rows.length) throw fail("Source not found", 404);

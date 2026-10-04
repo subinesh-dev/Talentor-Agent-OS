@@ -11,6 +11,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { ThemeControl } from "./theme";
+import { ExecutiveDiscoveryBox } from "./ExecutiveDiscoveryBox";
 import "./search.css";
 type Row = Record<string, any>;
 type Api = (p: string, m?: string, b?: unknown) => Promise<any>;
@@ -466,6 +467,25 @@ export function SearchWorkspace({
               </button>
             </div>
           </div>
+          <ExecutiveDiscoveryBox
+            api={api}
+            user={user}
+            navigate={navigate}
+            onCreateMandateFromJob={(job) => {
+              open("brief", {
+                title: job.title,
+                compensation: job.salary || "",
+                business_objectives: `Discovered executive role from ${job.company} in ${job.location}.\n\nSource: ${job.sourceUrl || ""}`,
+                success_criteria: job.description || "",
+                competencies: (job.requirements || []).map((r: string, i: number) => ({
+                  id: "criterion-" + (i + 1),
+                  title: r.slice(0, 100),
+                  description: r,
+                  weight: 1,
+                })),
+              });
+            }}
+          />
           {!options.clients.length && (
             <section className="panel">
               <Empty

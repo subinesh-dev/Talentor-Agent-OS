@@ -7,9 +7,9 @@ import {
 } from "./recruitment.js";
 import type { Database } from "./db.js";
 export type Input = {
-  provider: "greenhouse" | "lever" | "ashby";
+  provider: "greenhouse" | "lever" | "ashby" | "jsearch";
   board: string;
-  companyName: string;
+  companyName?: string;
 };
 const fail = (message: string) =>
   Object.assign(new Error(message), { status: 422 });
@@ -56,12 +56,123 @@ export async function readPublicJson(url: string) {
 }
 export async function fetchPublicBoard(input: Input) {
   z.object({
-    provider: z.enum(["greenhouse", "lever", "ashby"]),
+    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
     board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
-    companyName: z.string().trim().min(2).max(200),
+    companyName: z.string().trim().max(200).optional(),
   })
     .strict()
     .parse(input);
+
+  if (input.provider === "jsearch") {
+    const key = process.env.JSEARCH_API_KEY || process.env.RAPIDAPI_KEY;
+    if (!key) {
+      throw fail(
+        "JSEARCH_API_KEY or RAPIDAPI_KEY required in .env for multi-platform search (LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice).",
+      );
+    }
+    const b = input.board.toLowerCase();
+    const query =
+      b === "all" || b === "jobs" || b === "singapore"
+        ? "jobs in Singapore"
+        : `${input.board.replace(/[-_]/g, " ")} in Singapore`;
+
+    const isOpenWebNinja = key.startsWith("ak_") || !!process.env.OPENWEBNINJA_KEY;
+    const url = isOpenWebNinja
+      ? `https://api.openwebninja.com/jsearch/search?query=${encodeURIComponent(query)}&page=1&num_pages=1&country=SG`
+      : `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(query)}&page=1&num_pages=1&country=SG`;
+
+    const headers: Record<string, string> = isOpenWebNinja
+      ? { "x-api-key": key }
+      : {
+          "X-RapidAPI-Key": key,
+          "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
+        };
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch {
+      throw fail("Multi-platform job aggregator is unavailable. Try again later.");
+    }
+    if (!res.ok) {
+      throw fail(
+        `Multi-platform aggregator error (${res.status}). Check API key or quota.`,
+      );
+    }
+    const json = (await res.json()) as any;
+    const list = Array.isArray(json.data) ? json.data : [];
+    const proposals: any[] = [];
+    let examined = 0,
+      skipped = 0,
+      invalid = 0;
+    for (const j of list) {
+      if (proposals.length >= 500) break;
+      examined++;
+      const locStr = `${j.job_city || ""} ${j.job_state || ""} ${j.job_country || ""}`;
+      if (!/\bsingapore\b|\bsg\b/i.test(locStr)) {
+        skipped++;
+        continue;
+      }
+      const sourceUrl = j.job_apply_link || j.job_google_link;
+      if (!sourceUrl || typeof sourceUrl !== "string") {
+        invalid++;
+        continue;
+      }
+      let source: URL;
+      try {
+        source = new URL(sourceUrl);
+      } catch {
+        invalid++;
+        continue;
+      }
+      if (source.protocol !== "https:") {
+        invalid++;
+        continue;
+      }
+      let salary = "Not published";
+      if (j.job_min_salary && j.job_max_salary) {
+        salary = `${j.job_salary_currency || "SGD"} ${j.job_min_salary} - ${j.job_max_salary} ${j.job_salary_period || ""}`.trim();
+      } else if (j.job_min_salary) {
+        salary = `From ${j.job_salary_currency || "SGD"} ${j.job_min_salary} ${j.job_salary_period || ""}`.trim();
+      }
+      const publisher = j.job_publisher ? ` [via ${j.job_publisher}]` : "";
+      const fallback = (
+        input.companyName ||
+        input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      ).trim();
+      const normalized = {
+        title: (j.job_title || "Untitled Role") + publisher,
+        company: (j.employer_name || fallback).trim(),
+        category: j.job_occupational_category || "General",
+        location: "Singapore",
+        sourceUrl,
+        description: cleanHtmlText(String(j.job_description || "")).slice(0, 30000),
+        employmentType: j.job_employment_type || "Full time",
+        salary,
+      };
+      const parsed = jobSchema.safeParse(normalized);
+      if (!parsed.success) {
+        invalid++;
+        continue;
+      }
+      proposals.push(parsed.data);
+    }
+    return {
+      proposals,
+      imported: 0,
+      duplicates: 0,
+      skipped,
+      invalid,
+      examined,
+      limit: 500,
+      coverage:
+        "Multi-platform aggregator search across LinkedIn, Indeed, Glassdoor, ZipRecruiter, Monster, and Dice.",
+    };
+  }
+
   const board = encodeURIComponent(input.board);
   const url =
     input.provider === "greenhouse"
@@ -128,7 +239,10 @@ export async function fetchPublicBoard(input: Input) {
     }
     const normalized = {
       title: j.title || j.text,
-      company: input.companyName.trim(),
+      company: (
+        input.companyName ||
+        input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      ).trim(),
       category:
         input.provider === "greenhouse"
           ? j.departments?.[0]?.name || "Uncategorised"

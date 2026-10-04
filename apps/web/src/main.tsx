@@ -37,6 +37,7 @@ import { SetupGate, RecordEditor, SheetPanel } from "./OperationalControls";
 import { cleanHtmlText } from "./utils";
 import { api, apiUrl } from "./api";
 import { PublicJobSources } from "./PublicJobSources";
+import { DashboardDiscoveryShowcase } from "./DashboardDiscoveryShowcase";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
@@ -728,35 +729,7 @@ function App() {
               </div>
               <div className="dashboard-grid">
                 <div>
-                  <section className="panel action-panel">
-                    <div className="action-icon">
-                      <CheckSquare size={28} />
-                    </div>
-                    <div>
-                      <div className="eyebrow">YOUR NEXT STEP</div>
-                      <h2>
-                        {pending.length
-                          ? "Your team has work ready for review"
-                          : "Give your team its next assignment"}
-                      </h2>
-                      <p>
-                        {pending.length
-                          ? "Review a proposed client enquiry. Contacts and evidence remain visible before you decide."
-                          : "Add a vacancy in Recruitment or import your workbook from Connections to start work."}
-                      </p>
-                    </div>
-                    <button
-                      className="secondary"
-                      onClick={() =>
-                        pending.length ? go("Approvals") : setModal("newtask")
-                      }
-                    >
-                      {pending.length
-                        ? "Review drafts"
-                        : "Create recruitment task"}{" "}
-                      <ArrowRight size={18} />
-                    </button>
-                  </section>
+                  <DashboardDiscoveryShowcase api={api} go={go} />
                   <section className="panel">
                     <div className="section-heading">
                       <h2>
@@ -772,12 +745,12 @@ function App() {
                     </div>
                     {tasksTable(parents.slice(0, 5))}
                   </section>
-                  <section className="panel">
+                  <section className="panel dashboard-activity-panel">
                     <div className="section-heading">
                       <h2>Recent activity</h2>
                       <span className="muted">Accountable by design</span>
                     </div>
-                    <Activity rows={data.activity.slice(0, 5)} />
+                    <Activity rows={data.activity.slice(0, 3)} />
                   </section>
                 </div>
                 <div>

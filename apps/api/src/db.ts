@@ -68,6 +68,7 @@ export async function migrate(db: Database) {
       "007_backend_only_access",
       "008_discovery",
       "009_discovery_visibility",
+      "010_aggregator_discovery",
     ]) {
       if (
         !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))

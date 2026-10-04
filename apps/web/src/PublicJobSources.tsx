@@ -2,6 +2,11 @@ import { DiscoveryMonitor } from "./DiscoveryMonitor";
 import { useState } from "react";
 import { Briefcase, CaretDown } from "@phosphor-icons/react";
 const sources = {
+  jsearch: {
+    name: "Multi-Platform Aggregator (LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice)",
+    docs: "https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch",
+    example: "query tag e.g. software-engineer or employer name (uses JSEARCH_API_KEY)",
+  },
   greenhouse: {
     name: "Greenhouse",
     docs: "https://developers.greenhouse.io/job-board.html",
@@ -25,7 +30,7 @@ export function PublicJobSources({
   api: (path: string, method?: string, body?: unknown) => Promise<any>;
   saved: () => Promise<void>;
 }) {
-  const [provider, setProvider] = useState<keyof typeof sources>("greenhouse");
+  const [provider, setProvider] = useState<keyof typeof sources>("jsearch");
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
     [error, setError] = useState("");
@@ -45,8 +50,8 @@ export function PublicJobSources({
             }}
           >
             <Briefcase size={24} />
-            Public job sources
-            <small className="muted">Greenhouse · Lever · Ashby</small>
+            Public & Multi-Platform Job Sources
+            <small className="muted">LinkedIn · Indeed · Glassdoor · ZipRecruiter · Dice · ATS Boards</small>
             <CaretDown size={18} />
           </summary>
           <p>

@@ -675,7 +675,7 @@ export function createApp(db: Database) {
       requireRole(res.locals.user.role, ["admin", "recruiter"]);
       const input = z
         .object({
-          provider: z.enum(["greenhouse", "lever", "ashby"]),
+          provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
           board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
           companyName: z.string().trim().min(2).max(200),
         })
