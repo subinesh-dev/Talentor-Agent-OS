@@ -25,6 +25,8 @@ import {
   ShieldCheck,
   FileText,
   ArrowUpRight,
+  CaretDown,
+  CaretUp,
 } from "@phosphor-icons/react";
 import "./style.css";
 import "./theme.css";
@@ -72,13 +74,16 @@ async function api(path: string, method = "GET", body?: unknown) {
   if (!r.ok) throw new Error(data.error || "Request failed");
   return data;
 }
-const nav = [
+const primaryNav = [
   ["Dashboard", SquaresFour],
   ["Recruitment", Briefcase],
   ["Search Mandates", FileText],
   ["Agent Team", UsersThree],
   ["Tasks", ListChecks],
   ["Approvals", CheckSquare],
+] as const;
+
+const secondaryNav = [
   ["Connections", Plugs],
   ["Usage", ChartBar],
 ] as const;
@@ -269,7 +274,8 @@ function App() {
     [tab, setTab] = useState("Discovered jobs"),
     [filter, setFilter] = useState(""),
     [taskFilter, setTaskFilter] = useState("all"),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [moreNavOpen, setMoreNavOpen] = useState(false);
   const refresh = async () => {
     const me = await api("/me");
     if (me.role === "client") return;
@@ -524,7 +530,7 @@ function App() {
         </div>
         <div className="nav-label">WORKSPACE</div>
         <nav>
-          {nav.map(([name, Icon]) => (
+          {primaryNav.map(([name, Icon]) => (
             <button
               key={name}
               title={name}
@@ -539,6 +545,52 @@ function App() {
               )}
             </button>
           ))}
+
+          <div className="nav-dropdown-group">
+            <button
+              type="button"
+              title="Connections & Usage"
+              aria-label="Connections & Usage"
+              className={`nav-dropdown-toggle ${
+                ["Connections", "Usage"].includes(page)
+                  ? "has-active-child"
+                  : ""
+              }`}
+              onClick={() =>
+                setMoreNavOpen(
+                  !(moreNavOpen || ["Connections", "Usage"].includes(page)),
+                )
+              }
+            >
+              <Plugs size={21} />
+              <span>Connections & Usage</span>
+              <CaretDown
+                size={14}
+                className={`nav-caret ${
+                  moreNavOpen || ["Connections", "Usage"].includes(page)
+                    ? "rotated"
+                    : ""
+                }`}
+              />
+            </button>
+
+            {(moreNavOpen || ["Connections", "Usage"].includes(page)) && (
+              <div className="nav-dropdown-items">
+                {secondaryNav.map(([name, Icon]) => (
+                  <button
+                    key={name}
+                    title={name}
+                    aria-label={name}
+                    className={`nav-sub-btn ${page === name ? "active" : ""}`}
+                    onClick={() => go(name)}
+                  >
+                    <Icon size={18} />
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </nav>
         <div className="sidebar-bottom">
           <div className="sandbox">

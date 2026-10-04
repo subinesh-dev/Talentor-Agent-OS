@@ -266,6 +266,57 @@ code {
   font-size: 10px;
   padding: 1px 6px;
 }
+.nav-dropdown-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sidebar nav button.nav-dropdown-toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  cursor: pointer;
+  border: none;
+  font-size: 13px;
+  gap: 12px;
+}
+.sidebar nav button.nav-dropdown-toggle.has-active-child {
+  color: var(--teal, #19564c);
+  font-weight: 600;
+}
+.nav-caret {
+  margin-left: auto;
+  transition: transform 0.2s ease;
+}
+.nav-caret.rotated {
+  transform: rotate(180deg);
+}
+.nav-dropdown-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-left: 14px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line, rgba(0, 0, 0, 0.08));
+}
+.sidebar nav button.nav-sub-btn {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  gap: 10px;
+}
+.sidebar nav button.nav-sub-btn.active {
+  background: var(--accent-wash, #eaf3ee);
+  color: var(--teal, #19564c);
+  font-weight: 600;
+}
+.collapsed .nav-caret {
+  display: none;
+}
+.collapsed .nav-dropdown-items {
+  margin-left: 0;
+  padding-left: 0;
+  border-left: none;
+}
 .sidebar-bottom {
   margin-top: auto;
 }
