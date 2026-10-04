@@ -564,7 +564,7 @@ function App() {
               }
             >
               <Gear size={21} />
-              <span>Config</span>
+              <span>Configurations</span>
               <CaretDown
                 size={14}
                 className={`nav-caret ${
