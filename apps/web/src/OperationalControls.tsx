@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CaretDown, CaretUp } from "@phosphor-icons/react";
 import { ThemeControl } from "./theme";
 import { cleanHtmlText } from "./utils";
 type Row = Record<string, any>;
@@ -335,7 +336,9 @@ export function SheetPanel({
   saved: () => Promise<void>;
 }) {
   const [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [open, setOpen] = useState(false);
+
   return (
     <section className="panel sheet-panel">
       <div className="section-heading">
@@ -349,76 +352,119 @@ export function SheetPanel({
         Tables workbook. Imports validate all rows before saving; existing
         records are matched by stable ID.
       </p>
-      <a
-        className="secondary"
-        href={sheet.url}
-        target="_blank"
-        rel="noreferrer"
-      >
-        Open data-entry workbook ↗
-      </a>
-      <p className="muted">
-        The database remains the operational source of truth. Dashboard edits
-        are protected from conflicting Sheet imports. Blank Sheet rows do not
-        delete records.
-      </p>
-      {admin && (
-        <button
-          className="primary"
-          disabled={busy || !sheet.configured}
-          onClick={async () => {
-            setBusy(true);
-            setMessage("");
-            try {
-              const r = await api("/sheets/import", "POST");
-              setMessage(
-                r.inserted +
-                  " new, " +
-                  r.updated +
-                  " updated, " +
-                  r.unchanged +
-                  " unchanged records.",
-              );
-              await saved();
-            } catch (e) {
-              setMessage((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
+      <div style={{ marginBottom: "16px" }}>
+        <a
+          className="secondary"
+          href={sheet.url}
+          target="_blank"
+          rel="noreferrer"
         >
-          Import workbook
-        </button>
-      )}
-      {!sheet.configured && (
-        <p className="muted">
-          Configure a private service-account file on the backend and share this
-          workbook with that account. Setup instructions are in
-          docs/GOOGLE_SHEETS.md.
-        </p>
-      )}
-      {sheet.lastImport && (
-        <p className="muted">
-          Last import: {new Date(sheet.lastImport.created_at).toLocaleString()}
-        </p>
-      )}
-      <h3>Export current records</h3>
-      <div className="sheet-exports">
-        {Object.keys(fields).map((t) => (
-          <a key={t} href={"/api/records/export/" + t} className="secondary">
-            {t} CSV ↓
-          </a>
-        ))}
+          Open data–entry workbook ↗
+        </a>
       </div>
-      <small>
-        CSV export is a manual reporting option. Automatic write-back is not
-        enabled.
-      </small>
-      {message && (
-        <div role="status" className="notice">
-          {message}
-        </div>
-      )}
+
+      <div className="sheet-dropdown-container">
+        <button
+          type="button"
+          className="sheet-dropdown-trigger"
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+        >
+          <span>Workbook Synchronization & Data Exports</span>
+          {open ? <CaretUp size={16} /> : <CaretDown size={16} />}
+        </button>
+
+        {open && (
+          <div className="sheet-dropdown-content">
+            <p className="muted">
+              The database remains the operational source of truth. Dashboard
+              edits are protected from conflicting Sheet imports. Blank Sheet
+              rows do not delete records.
+            </p>
+            {admin && (
+              <div style={{ margin: "14px 0" }}>
+                <button
+                  className="primary"
+                  disabled={busy || !sheet.configured}
+                  onClick={async () => {
+                    setBusy(true);
+                    setMessage("");
+                    try {
+                      const r = await api("/sheets/import", "POST");
+                      setMessage(
+                        r.inserted +
+                          " new, " +
+                          r.updated +
+                          " updated, " +
+                          r.unchanged +
+                          " unchanged records.",
+                      );
+                      await saved();
+                    } catch (e) {
+                      setMessage((e as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Import workbook
+                </button>
+              </div>
+            )}
+            {!sheet.configured && (
+              <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
+                Configure a private service-account file on the backend (set{" "}
+                <code>GOOGLE_SERVICE_ACCOUNT_FILE</code> and{" "}
+                <code>GOOGLE_SHEETS_ID</code> in <code>.env</code>) and share
+                your workbook with that service account email.
+              </p>
+            )}
+            {sheet.lastImport && (
+              <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
+                Last import:{" "}
+                {new Date(sheet.lastImport.created_at).toLocaleString()}
+              </p>
+            )}
+            <div
+              style={{
+                marginTop: "18px",
+                paddingTop: "14px",
+                borderTop: "1px solid var(--line)",
+              }}
+            >
+              <h3 style={{ fontSize: "14px", marginBottom: "10px" }}>
+                Export current records
+              </h3>
+              <div className="sheet-exports">
+                {Object.keys(fields).map((t) => (
+                  <a
+                    key={t}
+                    href={"/api/records/export/" + t}
+                    className="secondary"
+                  >
+                    {t} CSV ↓
+                  </a>
+                ))}
+              </div>
+              <small
+                style={{
+                  display: "block",
+                  marginTop: "8px",
+                  color: "var(--muted)",
+                }}
+              >
+                CSV export is a manual reporting option. Automatic write-back is
+                not enabled.
+              </small>
+            </div>
+            {message && (
+              <div role="status" className="notice" style={{ marginTop: "14px" }}>
+                {message}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
