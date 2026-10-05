@@ -1,4 +1,4 @@
-import { discoveryRoutes } from "./discovery.js";
+import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
 import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
@@ -55,6 +55,23 @@ export function createApp(db: Database) {
     next();
   });
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
+  app.get("/api/cron/discovery", async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (
+      secret &&
+      req.query.key !== secret &&
+      req.headers.authorization !== `Bearer ${secret}`
+    ) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+    let scanned = false;
+    try {
+      scanned = !!(await discoveryTick(db));
+    } catch (e: any) {
+      console.error("Cron discovery error:", e?.message);
+    }
+    res.json({ ok: true, scanned });
+  });
   app.get("/api/setup", async (_req, res) =>
     res.json({
       tokenLocation:

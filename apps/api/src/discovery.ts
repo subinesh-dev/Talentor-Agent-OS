@@ -329,7 +329,13 @@ export function discoveryRoutes(app: Express, db: Database) {
         "Immediate scan requested for all enabled sources",
       );
     });
-    res.json({ ok: true });
+    let scanned = false;
+    try {
+      scanned = !!(await discoveryTick(db));
+    } catch (err: any) {
+      console.error("Immediate discovery scan error:", err?.message);
+    }
+    res.json({ ok: true, scanned });
   });
   app.post("/api/discovery/sources", async (req, res) =>
     res.json(await addSource(db, req.body, res.locals.user)),
