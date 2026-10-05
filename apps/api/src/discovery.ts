@@ -316,6 +316,21 @@ export function discoveryRoutes(app: Express, db: Database) {
     await configureMonitor(db, req.body, res.locals.user);
     res.json({ ok: true });
   });
+  app.post("/api/discovery/scan", async (req, res) => {
+    await db.transaction(async (tx) => {
+      await tx.query(
+        "UPDATE discovery_sources SET failures=0,last_error=NULL,next_run_at=now() WHERE enabled=true",
+      );
+      await audit(
+        tx,
+        res.locals.user.id,
+        "discovery.scan_all_requested",
+        "all",
+        "Immediate scan requested for all enabled sources",
+      );
+    });
+    res.json({ ok: true });
+  });
   app.post("/api/discovery/sources", async (req, res) =>
     res.json(await addSource(db, req.body, res.locals.user)),
   );

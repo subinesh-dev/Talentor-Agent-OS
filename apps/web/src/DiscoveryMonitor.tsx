@@ -103,28 +103,70 @@ export function DiscoveryMonitor({ api, saved }: Props) {
           </div>
           <div className="discovery-box-header-actions">
             {data && (
-              <button
-                type="button"
-                role="switch"
-                aria-label="Automatic job discovery"
-                aria-checked={!!data.monitor.enabled}
-                disabled={busy}
-                className="discovery-switch"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void act(() =>
-                    api("/discovery", "PUT", {
-                      enabled: !data.monitor.enabled,
-                      intervalMinutes: data.monitor.interval_minutes,
-                    }),
-                  );
-                }}
-              >
-                <span className="switch-track" aria-hidden="true">
-                  <span className="switch-thumb" />
-                </span>
-                <span>{data.monitor.enabled ? "On" : "Off"}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  aria-label="Scan now"
+                  title="Queue immediate scan for configured sources"
+                  disabled={busy}
+                  className="discovery-btn btn-scan-now-header"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void act(async () => {
+                      if (!data.monitor.enabled) {
+                        await api("/discovery", "PUT", {
+                          enabled: true,
+                          intervalMinutes: data.monitor.interval_minutes,
+                        });
+                      }
+                      try {
+                        await api("/discovery/scan", "POST");
+                      } catch {
+                        const sourcesToQueue = data.sources?.length
+                          ? (data.sources.some((s: any) => s.enabled)
+                              ? data.sources.filter((s: any) => s.enabled)
+                              : data.sources)
+                          : [];
+                        if (sourcesToQueue.length > 0) {
+                          await Promise.allSettled(
+                            sourcesToQueue.map((s: any) =>
+                              api("/discovery/sources/" + s.id, "PATCH", {
+                                enabled: true,
+                                scanNow: true,
+                              }),
+                            ),
+                          );
+                        }
+                      }
+                    });
+                  }}
+                >
+                  <ArrowsClockwise size={14} weight="bold" className={busy ? "spin" : ""} />
+                  <span>Scan now</span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Automatic job discovery"
+                  aria-checked={!!data.monitor.enabled}
+                  disabled={busy}
+                  className="discovery-switch"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void act(() =>
+                      api("/discovery", "PUT", {
+                        enabled: !data.monitor.enabled,
+                        intervalMinutes: data.monitor.interval_minutes,
+                      }),
+                    );
+                  }}
+                >
+                  <span className="switch-track" aria-hidden="true">
+                    <span className="switch-thumb" />
+                  </span>
+                  <span>{data.monitor.enabled ? "On" : "Off"}</span>
+                </button>
+              </>
             )}
             <CaretDown size={20} className="discovery-chevron" />
           </div>
