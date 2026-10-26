@@ -33,7 +33,7 @@ import "./style.css";
 import "./theme.css";
 import { ThemeControl } from "./theme";
 import { SearchWorkspace, ClientPortal } from "./SearchWorkspace";
-import { SetupGate, RecordEditor, SheetPanel } from "./OperationalControls";
+import { RecordEditor, SheetPanel } from "./OperationalControls";
 import { cleanHtmlText } from "./utils";
 import { api, apiUrl } from "./api";
 import { PublicJobSources } from "./PublicJobSources";
@@ -263,13 +263,7 @@ function App() {
     setData(d);
   };
   useEffect(() => {
-    api("/me")
-      .then((u) => {
-        setUser(u);
-        return refresh();
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    api("/guest-session","POST").then(()=>api("/me")).then(u=>{setUser(u);return refresh();}).catch(e=>setError(e.message)).finally(()=>setLoading(false));
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -304,88 +298,7 @@ function App() {
     setSelected(null);
   };
   if (loading) return <div className="loading">Opening your workspace…</div>;
-  if (!user)
-    return (
-      <div className="login">
-        <div className="login-story">
-          <a className="brand" href="/">
-            <span className="brand-mark">T</span>
-            <strong>Talentor</strong>
-            <span className="brand-sub">AGENT OS</span>
-          </a>
-          <div>
-            <div className="eyebrow">RECRUITMENT, WORKING TOGETHER</div>
-            <h1>
-              Your expertise.
-              <br />A team behind it.
-            </h1>
-            <p>
-              A shared workspace for opportunities, candidates and the work that
-              connects them. Every consequential step stays in your hands.
-            </p>
-            <div className="login-principle">
-              <ShieldCheck size={24} /> Human decisions. Traceable work.
-            </div>
-          </div>
-          <small>Singapore · All industries · All job categories</small>
-        </div>
-        <section className="login-form">
-          <ThemeControl />
-          <div className="eyebrow">WORKSPACE SIGN-IN</div>
-          <h2>Welcome to Talentor</h2>
-          <p className="muted">Sign in to your recruitment workspace.</p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              setError("");
-              try {
-                const u = await api("/login", "POST", {
-                  email: f.get("email"),
-                  password: f.get("password"),
-                });
-                setUser(u);
-                await refresh();
-              } catch (err) {
-                setError((err as Error).message);
-              }
-            }}
-          >
-            <label>
-              Email
-              <input
-                name="email"
-                type="email"
-                placeholder="you@company.com"
-                autoComplete="username"
-                required
-              />
-            </label>
-            <label>
-              Password
-              <input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-              />
-            </label>
-            {error && (
-              <div role="alert" className="error">
-                {error}
-              </div>
-            )}
-            <button className="primary">
-              Sign in <ArrowRight size={18} />
-            </button>
-          </form>
-          <p className="login-help">
-            Use your workspace account. Contact your administrator if you need
-            access.
-          </p>
-        </section>
-      </div>
-    );
+  if (!user) return <div className="loading" role="alert">{error || "Opening the recruitment workspace…"} <button onClick={() => {setLoading(true);api("/guest-session","POST").then(()=>api("/me")).then(u=>{setUser(u);return refresh();}).catch(e=>setError(e.message)).finally(()=>setLoading(false));}}>Retry connection</button></div>;
   if (user.role === "client")
     return (
       <ClientPortal
@@ -582,7 +495,7 @@ function App() {
               {user.name}
               <small>{label(user.role)}</small>
             </span>
-            <button
+            {!user.id.startsWith("guest-") && <button
               className="icon-button"
               aria-label="Sign out"
               onClick={async () => {
@@ -592,7 +505,7 @@ function App() {
               }}
             >
               <SignOut size={20} />
-            </button>
+            </button>}
           </div>
         </div>
       </aside>
@@ -2222,9 +2135,7 @@ createRoot(document.getElementById("root")!).render(
     {location.pathname === "/apply" ? (
       <Application />
     ) : (
-      <SetupGate api={api}>
-        <App />
-      </SetupGate>
+      <App />
     )}
   </React.StrictMode>,
 );

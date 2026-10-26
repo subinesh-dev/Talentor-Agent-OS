@@ -176,6 +176,22 @@ export function createApp(db: Database) {
       res.json({ id: u.id, name: u.name, role: u.role });
     },
   );
+  // Each open visitor receives a distinct audit identity and an expiring session.
+  app.post("/api/guest-session", rateLimit({windowMs:15*60*1000,limit:40}), async (req,res)=>{
+    const existing=req.headers.cookie?.split(";").map(x=>x.trim()).find(x=>x.startsWith("talentor_session="))?.slice("talentor_session=".length);
+    if(existing){
+      const current=(await db.query("SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",[tokenHash(existing)])).rows[0];
+      if(current)return res.json(current);
+    }
+    const id="guest-"+randomUUID(), token=randomBytes(32).toString("hex");
+    await db.transaction(async tx=>{
+      await tx.query("INSERT INTO users(id,name,email,password_hash,role) VALUES($1,$2,$3,'disabled','recruiter')",[id,"Visitor",id+"@visitors.invalid"]);
+      await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 days')",[tokenHash(token),id]);
+      await audit(tx,id,"visitor.opened","workspace","Passwordless visitor session created");
+    });
+    res.cookie("talentor_session",token,{httpOnly:true,sameSite:"strict",secure:process.env.COOKIE_SECURE==="true"||process.env.VERCEL==="1",maxAge:30*24*60*60*1000,path:"/"});
+    res.status(201).json({id,name:"Visitor",role:"recruiter"});
+  });
   // Primary intake is public only for confirmed jobs with a service agreement. PII is never relabelled synthetic.
   const upload = multer({
     storage: multer.memoryStorage(),
