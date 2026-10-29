@@ -6,7 +6,8 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "worker": "tsx src/worker-main.ts",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "worker:research": "tsx src/browser-research-main.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.14",
@@ -16,7 +17,9 @@
     "helmet": "^8.1.0",
     "multer": "^2.0.2",
     "pg": "^8.16.3",
-    "zod": "^4.1.12"
+    "zod": "^4.1.12",
+    "@browserbasehq/stagehand": "^3.0.0",
+    "@google/genai": "^1.0.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.3",
