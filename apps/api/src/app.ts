@@ -21,6 +21,7 @@ import {
   csv,
 } from "./sheets.js";
 import { createTask, approve, assertTransition } from "./workflow.js";
+import { queueContactResearch, getContactResearch, reviewContactResearch } from "./contact-research.js";
 import { resumeStorage, validateUpload } from "./storage.js";
 import { manualOutreach } from "./manual-outreach.js";
 import {
@@ -432,6 +433,16 @@ export function createApp(db: Database) {
         cost: null,
       },
     });
+  });
+  app.post("/api/jobs/:id/contact-research", async (req,res) => {
+    res.status(202).json(await queueContactResearch(db,req.params.id,res.locals.user.id));
+  });
+  app.get("/api/jobs/:id/contact-research", async (req,res) => {
+    res.json(await getContactResearch(db,req.params.id));
+  });
+  app.post("/api/jobs/:id/contact-research/:findingId/review", async(req,res)=>{
+    const input=z.object({decision:z.enum(["verified","rejected"]),notes:z.string().trim().min(10).max(2000)}).parse(req.body);
+    res.json(await reviewContactResearch(db,req.params.id,req.params.findingId,input.decision,input.notes,res.locals.user.id));
   });
   app.post("/api/tasks", async (req, res) => {
     const { title, jobId } = z
