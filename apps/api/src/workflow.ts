@@ -137,13 +137,13 @@ export async function claim(db: Database) {
         "Required subtask needs recruiter attention.",
       );
     if (
-      (await tx.query("SELECT id FROM tasks WHERE status='running' LIMIT 1"))
+      (await tx.query("SELECT id FROM tasks WHERE status='running' AND agent_id<>'contact_research' LIMIT 1"))
         .rows.length
     )
       return null;
     const t = (
       await tx.query(
-        "SELECT t.* FROM tasks t JOIN agents a ON a.id=t.agent_id WHERE t.status='queued' AND t.available_at<=now() AND a.paused=false AND (t.depends_on IS NULL OR EXISTS(SELECT 1 FROM tasks d WHERE d.id=t.depends_on AND d.status='completed')) ORDER BY t.created_at FOR UPDATE OF t SKIP LOCKED LIMIT 1",
+        "SELECT t.* FROM tasks t JOIN agents a ON a.id=t.agent_id WHERE t.agent_id<>'contact_research' AND t.status='queued' AND t.available_at<=now() AND a.paused=false AND (t.depends_on IS NULL OR EXISTS(SELECT 1 FROM tasks d WHERE d.id=t.depends_on AND d.status='completed')) ORDER BY t.created_at FOR UPDATE OF t SKIP LOCKED LIMIT 1",
       )
     ).rows[0];
     if (!t) return null;
