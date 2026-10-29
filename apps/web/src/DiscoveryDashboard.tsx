@@ -45,8 +45,8 @@ export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics |
     {error && <p className="error" role="alert">{error}</p>}
     <div className="job-counts" aria-label="Job counts">
       {([
-        {label:"Discovered jobs", value:metrics.counts.discovered, detail:"Saved job records", Icon:Briefcase},
-        {label:"Pending jobs", value:metrics.counts.pending, detail:"Awaiting your review", Icon:Clock},
+        {label:"Discovered jobs", value:metrics.counts.pending, detail:"Awaiting your review", Icon:Clock},
+        {label:"Trusted jobs", value:metrics.counts.discovered, detail:"Saved job records", Icon:Briefcase},
         {label:"Confirmed jobs", value:metrics.counts.confirmed, detail:"Vacancy confirmed", Icon:CheckCircle},
       ]).map(({label,value,detail,Icon}) => <section className="metric job-count" key={label}><div><span>{label}</span><Icon size={21} aria-hidden="true" /></div><strong>{value.toLocaleString()}</strong><small>{detail}</small></section>)}
     </div>

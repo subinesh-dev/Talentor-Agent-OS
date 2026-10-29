@@ -313,7 +313,7 @@ function App() {
     }
   };
   const go = (p: string) => {
-    const recordTabs = ["Discovered jobs","Pending jobs","Confirmed jobs","Clients","Candidates","Resumes","Placements","Suggested matches"];
+    const recordTabs = ["Discovered jobs","Trusted jobs","Confirmed jobs","Clients","Candidates","Resumes","Placements","Suggested matches"];
     if (recordTabs.includes(p)) { setPage("Recruitment"); setQueueView("records"); setTab(p); }
     else if (p === "Tasks" || p === "Approvals" || p === "Work Queue") { setQueueView(p === "Approvals" ? "reviews" : "tasks"); setPage("Recruitment"); }
     else { if (p === "Recruitment") setQueueView("records"); setPage(p); }
@@ -326,7 +326,7 @@ function App() {
     else { setPage("Recruitment"); setTab(next === "match" ? "Suggested matches" : "Candidates"); }
   };
   const workflowNav: Array<[string, typeof SquaresFour]> = workflow === "jobs"
-    ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["Pending jobs",Clock],["Confirmed jobs",CheckCircle],["Clients",UsersThree]]
+    ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Clock],["Trusted jobs",Briefcase],["Confirmed jobs",CheckCircle],["Clients",UsersThree]]
     : workflow === "match"
     ? [["Dashboard",SquaresFour],["Confirmed jobs",CheckCircle],["Candidates",UsersThree],["Suggested matches",MagnifyingGlass],["Placements",Briefcase]]
     : [["Dashboard",SquaresFour],["Candidates",UsersThree],["Resumes",FileText]];
@@ -539,7 +539,7 @@ function App() {
               </h1>
               <p>
                 {
-                  page === "Recruitment" && queueView === "records" && workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? ({ "Suggested matches":"Review evidence-based suggestions and missing information.", Placements:"Track the progress of candidate placements." } as Row)[tab] : page === "Recruitment" && queueView === "records" && (workflow === "candidates" || (workflow === "match" && tab === "Candidates")) ? ({Candidates:"Manage candidate profiles and application details.",Resumes:"View and download resumes received from candidates."} as Row)[tab] : page === "Recruitment" && (workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs")) && queueView === "records" ? ({ "Discovered jobs": "Manage saved job opportunities.", "Pending jobs": "Review discovered jobs before adding them to your records.", "Confirmed jobs": "Manage vacancies confirmed by clients.", "Clients": "Manage companies and their recruitment details." } as Row)[tab] : (
+                  page === "Recruitment" && queueView === "records" && workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? ({ "Suggested matches":"Review evidence-based suggestions and missing information.", Placements:"Track the progress of candidate placements." } as Row)[tab] : page === "Recruitment" && queueView === "records" && (workflow === "candidates" || (workflow === "match" && tab === "Candidates")) ? ({Candidates:"Manage candidate profiles and application details.",Resumes:"View and download resumes received from candidates."} as Row)[tab] : page === "Recruitment" && (workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs")) && queueView === "records" ? ({ "Trusted jobs": "Manage saved job opportunities.", "Discovered jobs": "Review discovered jobs before adding them to your records.", "Confirmed jobs": "Manage vacancies confirmed by clients.", "Clients": "Manage companies and their recruitment details." } as Row)[tab] : (
                     {
                       Dashboard:
                         "A clear view of your pipeline, your team, and what needs you next.",
@@ -696,7 +696,7 @@ function App() {
           {page === "Recruitment" && queueView === "records" && (
             <>
               {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? <MatchRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} /> : <section className="panel">
-                {workflow === "jobs" && tab === "Pending jobs" ? <DiscoveryMonitor api={api} saved={refresh} view="review" /> : <>
+                {workflow === "jobs" && tab === "Discovered jobs" ? <DiscoveryMonitor api={api} saved={refresh} view="review" /> : <>
                 <div className="section-heading">
                   <h2>{workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs") ? tab : "Recruitment records"}</h2>
                   <button
@@ -712,7 +712,7 @@ function App() {
                 <div className="toolbar">
                   {workflow !== "jobs" && !(workflow === "match" && tab === "Confirmed jobs") && <div className="tabs">
                     {[
-                      "Discovered jobs",
+                      "Trusted jobs",
                       "Confirmed jobs",
                       "Clients",
                       "Candidates",
@@ -756,7 +756,7 @@ function App() {
                       r.kind ===
                         (
                           {
-                            "Discovered jobs": "job",
+                            "Trusted jobs": "job",
                             "Confirmed jobs": "job",
                             Clients: "client",
                             Candidates: "candidate",
