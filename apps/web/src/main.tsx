@@ -41,6 +41,7 @@ import { CandidateRecords } from "./CandidateRecords";
 import { MatchRecords } from "./MatchRecords";
 import { OrchestrationConsole } from "./OrchestrationConsole";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
+import { ContactResearchPanel } from "./ContactResearchPanel";
 import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
 import { LoadingLanding } from "./LoadingLanding";
 import "@fontsource/dm-sans/400.css";
@@ -1606,6 +1607,7 @@ function RecordDetail({
             </p>
             <Badge status={d.contactVerification || "Missing evidence"} />
           </div>
+          <ContactResearchPanel jobId={r.id} />
           <details className="contact-editor">
             <summary>Record published contact evidence</summary>
             <p className="muted">
