@@ -73,7 +73,7 @@ export function DiscoveryActivity({ data }: { data: any }) {
               ? active.provider + " · " + active.board
               : next
                 ? next.provider + " · " + next.board
-                : "Add a Greenhouse, Lever or Ashby board below."}
+                : "Add a search provider or employer board."}
           </p>
         </div>
         <div>

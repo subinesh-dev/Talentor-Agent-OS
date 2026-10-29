@@ -16,6 +16,7 @@ import {
   Check,
   X,
   ClockCounterClockwise,
+  Trash,
 } from "@phosphor-icons/react";
 
 type Props = {
@@ -247,9 +248,84 @@ export function DiscoveryMonitor({ api, saved, view = "monitor" }: Props) {
         <dialog ref={sourceDialog} className="source-dialog" aria-labelledby="source-dialog-title" onClose={() => setShowSources(false)} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
           <div className="source-dialog-heading"><div><h2 id="source-dialog-title">Sources and coverage</h2><p className="muted">{data?.sources?.length || 0} configured sources</p></div><button type="button" className="icon-button" aria-label="Close sources" onClick={() => sourceDialog.current?.close()}><X size={20} /></button></div>
         <div className="discovery-box-content">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget);
+              const form = e.currentTarget;
+              void act(async () => {
+                await api("/discovery/sources", "POST", {
+                  provider: f.get("provider"),
+                  board: f.get("board"),
+                  companyName: f.get("companyName"),
+                });
+                form.reset();
+              });
+            }}
+            style={{ marginBottom: "20px" }}
+          >
+            <div
+              className="record-form-grid"
+              style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}
+            >
+              <label>
+                Discovery platform
+                <select name="provider" aria-label="Discovery platform">
+                  <option value="jsearch">
+                    Multi-Platform Aggregator (LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice)
+                  </option>
+                  <option value="serpapi">
+                    Google Jobs via SerpAPI (All major platforms)
+                  </option>
+                  <option value="jooble">
+                    Jooble (Singapore & Global vacancies)
+                  </option>
+                  <option value="greenhouse">Greenhouse public board</option>
+                  <option value="lever">Lever public board</option>
+                  <option value="ashby">Ashby public board</option>
+                  <option disabled>
+                    LinkedIn — direct scraping disabled (use JSearch or SerpAPI)
+                  </option>
+                  <option disabled>
+                    Indeed — direct scraping disabled (use JSearch or SerpAPI)
+                  </option>
+                  <option disabled>
+                    JobStreet — approved API/feed required
+                  </option>
+                  <option disabled>
+                    MyCareersFuture — approved API/feed required
+                  </option>
+                </select>
+              </label>
+              <label>
+                Board or Search Identifier
+                <input
+                  name="board"
+                  aria-label="Monitor board identifier"
+                  required
+                  pattern="[a-zA-Z0-9_-]{1,80}"
+                  maxLength={80}
+                  placeholder="e.g. jobs, all, software-engineer, stripe, or airwallex"
+                />
+                <small className="muted">
+                  Board slug (e.g. "stripe") or keyword (e.g. "jobs", "software-engineer").
+                </small>
+              </label>
+            </div>
+            <button
+              type="submit"
+              className="discovery-submit-btn"
+              disabled={busy}
+              style={{ marginTop: "12px" }}
+            >
+              <Plus size={16} weight="bold" />
+              <span>Add monitored board</span>
+            </button>
+          </form>
+
           {data && !data.sources.length && (
             <p className="muted">
-              No discovery sources are configured.
+              No discovery sources are configured. Add a board above to get started.
             </p>
           )}
 
@@ -341,6 +417,20 @@ export function DiscoveryMonitor({ api, saved, view = "monitor" }: Props) {
                     >
                       <ArrowsClockwise size={14} weight="bold" />
                       <span>Queue scan now</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className="discovery-btn btn-reject"
+                      title="Remove board"
+                      onClick={() => {
+                        if (window.confirm(`Remove ${s.company_name} from monitored sources?`)) {
+                          void act(() => api("/discovery/sources/" + s.id, "DELETE"));
+                        }
+                      }}
+                    >
+                      <Trash size={14} weight="bold" />
+                      <span>Remove</span>
                     </button>
                   </div>
                 </article>

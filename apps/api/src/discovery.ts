@@ -8,7 +8,7 @@ import { discoveryMetrics, recordSourceRequest } from "./discovery-metrics.js";
 import { fingerprint, importJobTx, jobSchema } from "./recruitment.js";
 const sourceSchema = z
   .object({
-    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
+    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch", "serpapi", "jooble"]),
     board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
     companyName: z.string().trim().max(200).optional(),
   })
@@ -56,7 +56,15 @@ export async function addSource(
         ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
           ? "Multi-Platform Aggregator"
           : `Multi-Platform (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
-        : v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+        : v.provider === "serpapi"
+          ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
+            ? "Google Jobs (SerpAPI)"
+            : `Google Jobs · SerpAPI (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
+          : v.provider === "jooble"
+            ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
+              ? "Jooble Jobs"
+              : `Jooble (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
+            : v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   return db.transaction(async (tx) => {
     await tx.query("SELECT id FROM discovery_monitor WHERE id=1 FOR UPDATE");
     const count = (
@@ -364,6 +372,27 @@ export function discoveryRoutes(app: Express, db: Database) {
         "discovery.source_changed",
         String(req.params.id),
         v.scanNow ? "Next scan requested" : "Source enabled state changed",
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.delete("/api/discovery/sources/:id", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    await db.transaction(async (tx) => {
+      await tx.query("DELETE FROM discovery_proposals WHERE source_id=$1", [
+        req.params.id,
+      ]);
+      const r = await tx.query(
+        "DELETE FROM discovery_sources WHERE id=$1 RETURNING id, company_name",
+        [req.params.id],
+      );
+      if (!r.rows.length) throw fail("Source not found", 404);
+      await audit(
+        tx,
+        res.locals.user.id,
+        "discovery.source_removed",
+        String(req.params.id),
+        `Public employer board removed: ${r.rows[0].company_name}`,
       );
     });
     res.json({ ok: true });

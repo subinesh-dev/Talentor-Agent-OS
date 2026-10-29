@@ -317,6 +317,12 @@ export function ExecutiveDiscoveryBox({
                   <option value="jsearch">
                     Multi-Platform Aggregator (LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice)
                   </option>
+                  <option value="serpapi">
+                    Google Jobs via SerpAPI (All major platforms)
+                  </option>
+                  <option value="jooble">
+                    Jooble (Singapore & Global vacancies)
+                  </option>
                   <option value="greenhouse">Greenhouse public board</option>
                   <option value="lever">Lever public board</option>
                   <option value="ashby">Ashby public board</option>

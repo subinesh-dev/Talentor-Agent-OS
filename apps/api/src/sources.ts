@@ -8,7 +8,7 @@ import {
 import type { Database } from "./db.js";
 import { recordSourceRequest } from "./discovery-metrics.js";
 export type Input = {
-  provider: "greenhouse" | "lever" | "ashby" | "jsearch";
+  provider: "greenhouse" | "lever" | "ashby" | "jsearch" | "serpapi" | "jooble";
   board: string;
   companyName?: string;
 };
@@ -79,7 +79,7 @@ export function boardFromJobUrl(value: string): Input | null {
 }
 export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promise<void>) {
   z.object({
-    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
+    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch", "serpapi", "jooble"]),
     board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
     companyName: z.string().trim().max(200).optional(),
   })
@@ -194,6 +194,165 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
       limit: 500,
       coverage:
         "Multi-platform aggregator search across LinkedIn, Indeed, Glassdoor, ZipRecruiter, Monster, and Dice.",
+    };
+  }
+
+  // ── SerpAPI (Google Jobs) ──────────────────────────────────────────────────
+  if (input.provider === "serpapi") {
+    const key = process.env.SERPAPI_KEY;
+    if (!key) throw fail("SERPAPI_KEY required in .env for Google Jobs search via SerpAPI.");
+
+    const b = input.board.toLowerCase();
+    const query =
+      b === "all" || b === "jobs" || b === "singapore"
+        ? "jobs in Singapore"
+        : `${input.board.replace(/[-_]/g, " ")} in Singapore`;
+
+    let res: Response;
+    const url = `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(query)}&location=Singapore&gl=sg&hl=en&api_key=${encodeURIComponent(key)}`;
+    try {
+      await beforeRequest?.();
+      res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+    } catch {
+      throw fail("SerpAPI (Google Jobs) is unavailable. Try again later.");
+    }
+    if (!res.ok) throw fail(`SerpAPI error (${res.status}). Check API key or quota.`);
+
+    const json = (await res.json()) as any;
+    const list: any[] = Array.isArray(json.jobs_results) ? json.jobs_results : [];
+
+    const proposals: any[] = [];
+    let examined = 0, skipped = 0, invalid = 0;
+
+    for (const j of list) {
+      if (proposals.length >= 500) break;
+      examined++;
+
+      // location filter — keep Singapore results only
+      const locStr = `${j.location || ""} ${j.detected_extensions?.schedule_type || ""}`;
+      if (!/\bsingapore\b|\bsg\b/i.test(locStr)) { skipped++; continue; }
+
+      const sourceUrl = j.share_link || j.job_link || j.related_links?.[0]?.link;
+      if (!sourceUrl || typeof sourceUrl !== "string") { invalid++; continue; }
+      let source: URL;
+      try { source = new URL(sourceUrl); } catch { invalid++; continue; }
+      if (source.protocol !== "https:") { invalid++; continue; }
+
+      const fallback = (
+        input.companyName || input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      ).trim();
+
+      const normalized = {
+        title: (j.title || "Untitled Role").trim(),
+        company: (j.company_name || fallback).trim(),
+        category: j.detected_extensions?.category || j.extensions?.find((e: string) => e) || "General",
+        location: "Singapore",
+        sourceUrl,
+        description: cleanHtmlText(String(j.description || "")).slice(0, 30000),
+        employmentType: j.detected_extensions?.schedule_type || "Not published",
+        salary: j.detected_extensions?.salary || "Not published",
+      };
+
+      const parsed = jobSchema.safeParse({
+        ...normalized,
+        ...publishedContactEmail(normalized.description, sourceUrl),
+      });
+      if (!parsed.success) { invalid++; continue; }
+      proposals.push(parsed.data);
+    }
+    return {
+      proposals,
+      imported: 0,
+      duplicates: 0,
+      skipped,
+      invalid,
+      examined,
+      limit: 500,
+      coverage: "Google Jobs search via SerpAPI — aggregates postings across all major job boards.",
+    };
+  }
+
+  // ── Jooble ────────────────────────────────────────────────────────────────
+  if (input.provider === "jooble") {
+    const key = process.env.JOOBLE_API_KEY;
+    if (!key) throw fail("JOOBLE_API_KEY required in .env for Jooble job search.");
+
+    const b = input.board.toLowerCase();
+    const keywords =
+      b === "all" || b === "jobs" || b === "singapore"
+        ? "jobs"
+        : input.board.replace(/[-_]/g, " ");
+
+    const body = JSON.stringify({ keywords, location: "Singapore", page: 1, resultsOnPage: 100 });
+    let res: Response;
+    try {
+      await beforeRequest?.();
+      res = await fetch(`https://jooble.org/api/${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(20000),
+      });
+    } catch {
+      throw fail("Jooble API is unavailable. Try again later.");
+    }
+    if (!res.ok) throw fail(`Jooble API error (${res.status}). Check API key or quota.`);
+
+    const json = (await res.json()) as any;
+    const list: any[] = Array.isArray(json.jobs) ? json.jobs : [];
+
+    const proposals: any[] = [];
+    let examined = 0, skipped = 0, invalid = 0;
+
+    for (const j of list) {
+      if (proposals.length >= 500) break;
+      examined++;
+
+      const locStr = `${j.location || ""} ${j.title || ""}`;
+      if (!/\bsingapore\b|\bsg\b/i.test(locStr)) { skipped++; continue; }
+
+      const sourceUrl = j.link;
+      if (!sourceUrl || typeof sourceUrl !== "string") { invalid++; continue; }
+      let source: URL;
+      try { source = new URL(sourceUrl); } catch { invalid++; continue; }
+      if (source.protocol !== "https:") { invalid++; continue; }
+
+      const fallback = (
+        input.companyName || input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+      ).trim();
+
+      let salary = "Not published";
+      if (j.salary && typeof j.salary === "string" && j.salary.trim().length > 0) {
+        salary = j.salary.trim();
+      }
+
+      const normalized = {
+        title: (j.title || "Untitled Role").trim(),
+        company: (j.company || fallback).trim(),
+        category: j.type || "General",
+        location: "Singapore",
+        sourceUrl,
+        description: cleanHtmlText(String(j.snippet || "")).slice(0, 30000),
+        employmentType: j.type || "Not published",
+        salary,
+      };
+
+      const parsed = jobSchema.safeParse({
+        ...normalized,
+        ...publishedContactEmail(normalized.description, sourceUrl),
+      });
+      if (!parsed.success) { invalid++; continue; }
+      proposals.push(parsed.data);
+    }
+    return {
+      proposals,
+      imported: 0,
+      duplicates: 0,
+      skipped,
+      invalid,
+      examined,
+      limit: 500,
+      coverage: "Jooble job aggregator — millions of job listings from thousands of sites worldwide.",
     };
   }
 

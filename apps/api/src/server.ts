@@ -7,6 +7,14 @@ import { startWorker } from "./workflow.js";
 const db = await openDb();
 await migrate(db);
 await bootstrap(db);
+await db.transaction(async (tx) => {
+  await tx.query(
+    "DELETE FROM discovery_proposals WHERE source_id IN (SELECT id FROM discovery_sources WHERE (provider='greenhouse' AND board IN ('adyen', 'stripe')) OR (provider='ashby' AND board='airwallex'))",
+  );
+  await tx.query(
+    "DELETE FROM discovery_sources WHERE (provider='greenhouse' AND board IN ('adyen', 'stripe')) OR (provider='ashby' AND board='airwallex')",
+  );
+});
 const stopDiscovery =
   process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryWorker(db);
 const stop =
