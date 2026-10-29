@@ -37,11 +37,17 @@ import { RecordEditor, SheetPanel } from "./OperationalControls";
 import { cleanHtmlText } from "./utils";
 import { api, apiUrl } from "./api";
 import { PublicJobSources } from "./PublicJobSources";
-import { DashboardDiscoveryShowcase } from "./DashboardDiscoveryShowcase";
+import { CandidateRecords } from "./CandidateRecords";
+import { MatchRecords } from "./MatchRecords";
+import { OrchestrationConsole } from "./OrchestrationConsole";
+import { DiscoveryMonitor } from "./DiscoveryMonitor";
+import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
+import { LoadingLanding } from "./LoadingLanding";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
 import "@fontsource/dm-sans/700.css";
+import "./redesign.css";
 type Row = Record<string, any>;
 type Workspace = {
   records: Row[];
@@ -59,7 +65,6 @@ const primaryNav = [
   ["Job Discovery", MagnifyingGlass],
   ["Recruitment", Briefcase],
   ["Search Mandate", FileText],
-  ["Work Queue", ListChecks],
 ] as const;
 
 const secondaryNav = [
@@ -242,8 +247,11 @@ function Application() {
 function App() {
   const [user, setUser] = useState<Row | null>(null),
     [loading, setLoading] = useState(true),
+    [introComplete, setIntroComplete] = useState(false),
+    [initialMetrics, setInitialMetrics] = useState<Metrics | null>(null),
     [data, setData] = useState<Workspace | null>(null),
     [page, setPage] = useState("Dashboard"),
+    [workflow, setWorkflow] = useState<"jobs" | "match" | "candidates">("jobs"),
     [collapsed, setCollapsed] = useState(false),
     [drawer, setDrawer] = useState(false),
     [error, setError] = useState(""),
@@ -253,7 +261,7 @@ function App() {
     [tab, setTab] = useState("Discovered jobs"),
     [filter, setFilter] = useState(""),
     [taskFilter, setTaskFilter] = useState("all"),
-    [queueView, setQueueView] = useState("tasks"),
+    [queueView, setQueueView] = useState("records"),
     [busy, setBusy] = useState(false),
     [moreNavOpen, setMoreNavOpen] = useState(false);
   const refresh = async () => {
@@ -262,8 +270,24 @@ function App() {
     const d = await api("/workspace");
     setData(d);
   };
+  const workspaceStarted = useRef(false);
+  const connectWorkspace = () => {
+    setLoading(true);
+    setError("");
+    api("/guest-session", "POST").then(() => api("/me")).then(u => {
+      setUser(u);
+      const metrics = u.role === "client" ? Promise.resolve() : api("/discovery/metrics").then(result => { if (isMetrics(result)) setInitialMetrics(result); }).catch(() => {});
+      return Promise.all([refresh(), metrics]);
+    }).catch(e => setError(e.message)).finally(() => setLoading(false));
+  };
   useEffect(() => {
-    api("/guest-session","POST").then(()=>api("/me")).then(u=>{setUser(u);return refresh();}).catch(e=>setError(e.message)).finally(()=>setLoading(false));
+    const timer = window.setTimeout(() => setIntroComplete(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (workspaceStarted.current) return;
+    workspaceStarted.current = true;
+    connectWorkspace();
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -288,17 +312,27 @@ function App() {
     }
   };
   const go = (p: string) => {
-    if (p === "Tasks" || p === "Approvals") {
-      setQueueView(p === "Approvals" ? "reviews" : "tasks");
-      setPage("Work Queue");
-    } else setPage(p);
+    const recordTabs = ["Discovered jobs","Pending jobs","Confirmed jobs","Clients","Candidates","Resumes","Placements","Suggested matches"];
+    if (recordTabs.includes(p)) { setPage("Recruitment"); setQueueView("records"); setTab(p); }
+    else if (p === "Tasks" || p === "Approvals" || p === "Work Queue") { setQueueView(p === "Approvals" ? "reviews" : "tasks"); setPage("Recruitment"); }
+    else { if (p === "Recruitment") setQueueView("records"); setPage(p); }
     if (["Connections", "Usage"].includes(p)) setMoreNavOpen(true);
-    setDrawer(false);
-    setFilter("");
-    setSelected(null);
+    setDrawer(false); setFilter(""); setSelected(null);
   };
-  if (loading) return <div className="loading">Opening your workspace…</div>;
-  if (!user) return <div className="loading" role="alert">{error || "Opening the recruitment workspace…"} <button onClick={() => {setLoading(true);api("/guest-session","POST").then(()=>api("/me")).then(u=>{setUser(u);return refresh();}).catch(e=>setError(e.message)).finally(()=>setLoading(false));}}>Retry connection</button></div>;
+  const chooseWorkflow = (next: "jobs" | "match" | "candidates") => {
+    setWorkflow(next); setDrawer(false); setFilter(""); setSelected(null); setQueueView("records");
+    if (next === "jobs") setPage("Job Discovery");
+    else { setPage("Recruitment"); setTab(next === "match" ? "Suggested matches" : "Candidates"); }
+  };
+  const workflowNav: Array<[string, typeof SquaresFour]> = workflow === "jobs"
+    ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["Pending jobs",Clock],["Confirmed jobs",CheckCircle],["Clients",UsersThree]]
+    : workflow === "match"
+    ? [["Dashboard",SquaresFour],["Confirmed jobs",CheckCircle],["Candidates",UsersThree],["Suggested matches",MagnifyingGlass],["Placements",Briefcase]]
+    : [["Dashboard",SquaresFour],["Candidates",UsersThree],["Resumes",FileText]];
+  const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && tab === name) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
+  if (!loading && error && (!user || (user.role !== "client" && !data))) return <LoadingLanding error message={error} onRetry={connectWorkspace} />;
+  if (loading || !introComplete) return <LoadingLanding />;
+  if (!user) return <LoadingLanding error message={error || "Could not open the recruitment workspace."} onRetry={connectWorkspace} />;
   if (user.role === "client")
     return (
       <ClientPortal
@@ -315,13 +349,9 @@ function App() {
       />
     );
   if (!data)
-    return <div className="loading">Loading recruitment records… {error}</div>;
+    return <LoadingLanding error={!!error} message={error || "Loading recruitment records…"} onRetry={error ? connectWorkspace : undefined} />;
   const jobs = data.records.filter((r) => r.kind === "job"),
-    candidates = data.records.filter((r) => r.kind === "candidate"),
-    parents = data.tasks.filter((t) => !t.parent_id),
-    pending = data.approvals.filter((a) => a.status === "pending"),
-    running = parents.filter((t) => ["queued", "running"].includes(t.status)),
-    blocked = data.tasks.filter((t) => t.status === "blocked");
+    pending = data.approvals.filter((a) => a.status === "pending");
   const tasksTable = (tasks: Row[]) =>
     tasks.length ? (
       <div className="table-wrap">
@@ -405,6 +435,7 @@ function App() {
         />
       )}
       <aside className={"sidebar " + (drawer ? "open" : "")}>
+        <div className="sidebar-brand-row">
         <a
           className="brand"
           href="/"
@@ -419,27 +450,33 @@ function App() {
             <small>AGENT OS</small>
           </span>
         </a>
-        <div className="workspace-name">
-          <span className="workspace-avatar">SG</span>
-          <span>
-            Singapore workspace<small>Recruitment operations</small>
-          </span>
+        <button
+          type="button"
+          className="icon-button desktop-toggle sidebar-collapse"
+          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <SidebarSimple size={21} />
+        </button>
         </div>
-        <div className="nav-label">WORKSPACE</div>
+        <button type="button" className="agents-launch" aria-label="Agents" title="Agents" onClick={() => go("Agent Team")}>
+          <span className="workspace-avatar"><Robot size={18} aria-hidden="true" /></span>
+          <span className="agents-launch-label">Agents<small>View the agent team</small></span>
+          <ArrowRight className="agents-launch-arrow" size={17} aria-hidden="true" />
+        </button>
+        <div className="nav-label">{workflow === "jobs" ? "FIND JOBS" : workflow === "match" ? "MATCH" : "FIND CANDIDATES"}</div>
         <nav>
-          {primaryNav.map(([name, Icon]) => (
+          {workflowNav.map(([name, Icon]) => (
             <button
               key={name}
               title={name}
               aria-label={name}
-              className={page === name ? "active" : ""}
+              className={navActive(name) ? "active" : ""}
               onClick={() => go(name)}
             >
               <Icon size={21} />
               <span>{name}</span>
-              {name === "Work Queue" && pending.length > 0 && (
-                <b>{pending.length}</b>
-              )}
             </button>
           ))}
 
@@ -482,42 +519,10 @@ function App() {
             )}
           </div>
         </nav>
-        <div className="sidebar-bottom">
-          <div className="sandbox">
-            <ShieldCheck size={20} />
-            <span>
-              Recruitment workspace<small>Private records · human review</small>
-            </span>
-          </div>
-          <div className="user">
-            <div className="avatar">{user.name[0]}</div>
-            <span>
-              {user.name}
-              <small>{label(user.role)}</small>
-            </span>
-            {!user.id.startsWith("guest-") && <button
-              className="icon-button"
-              aria-label="Sign out"
-              onClick={async () => {
-                await api("/logout", "POST");
-                setUser(null);
-                setData(null);
-              }}
-            >
-              <SignOut size={20} />
-            </button>}
-          </div>
-        </div>
+        {!user.id.startsWith("guest-") && <div className="sidebar-bottom"><button className="icon-button" aria-label="Sign out" onClick={async () => { await api("/logout", "POST"); setUser(null); setData(null); }}><SignOut size={20} /></button></div>}
       </aside>
       <div className="main">
         <header className="topbar">
-          <button
-            className="icon-button desktop-toggle"
-            aria-label="Collapse sidebar"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            <SidebarSimple size={21} />
-          </button>
           <button
             className="icon-button mobile-toggle"
             aria-label="Open navigation"
@@ -525,32 +530,15 @@ function App() {
           >
             <List size={23} />
           </button>
-          <span>
-            Workspace <span className="crumb">/</span> <strong>{page}</strong>
-          </span>
-          <div className="topbar-right">
-            <ThemeControl />
-            <span className="demo-tag">Recruitment operations</span>
-            <button
-              className="review-shortcut"
-              aria-label="Review pending approvals"
-              onClick={() => go("Approvals")}
-            >
-              <CheckSquare size={19} />{" "}
-              <span>{pending.length} task reviews</span>
-            </button>
-          </div>
-        </header>
-        <main>
           <div className="page-heading">
             <div>
               <div className="eyebrow">SINGAPORE RECRUITMENT</div>
               <h1>
-                {page === "Dashboard" ? "Your recruitment workspace" : page}
+                {page === "Dashboard" ? "Your recruitment workspace" : page === "Agent Team" ? "Agent orchestration" : page === "Recruitment" ? (queueView === "records" ? tab : queueView === "tasks" ? "Tasks" : "Reviews") : page}
               </h1>
               <p>
                 {
-                  (
+                  page === "Recruitment" && queueView === "records" && workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? ({ "Suggested matches":"Review evidence-based suggestions and missing information.", Placements:"Track the progress of candidate placements." } as Row)[tab] : page === "Recruitment" && queueView === "records" && (workflow === "candidates" || (workflow === "match" && tab === "Candidates")) ? ({Candidates:"Manage candidate profiles and application details.",Resumes:"View and download resumes received from candidates."} as Row)[tab] : page === "Recruitment" && (workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs")) && queueView === "records" ? ({ "Discovered jobs": "Manage saved job opportunities.", "Pending jobs": "Review discovered jobs before adding them to your records.", "Confirmed jobs": "Manage vacancies confirmed by clients.", "Clients": "Manage companies and their recruitment details." } as Row)[tab] : (
                     {
                       Dashboard:
                         "A clear view of your pipeline, your team, and what needs you next.",
@@ -559,7 +547,7 @@ function App() {
                       "Search Mandate":
                         "Run client briefs, sourcing, assessments and reviewed client deliverables.",
                       "Agent Team":
-                        "Specialist responsibilities. Shared context. Human oversight.",
+                        "Monitor the team, inspect active work and manage agent controls.",
                       "Job Discovery":
                         "Follow automated Singapore job searches, review discoveries and manage public sources.",
                       "Work Queue":
@@ -573,12 +561,20 @@ function App() {
                 }
               </p>
             </div>
-            {page !== "Job Discovery" && (
+            {page === "Job Discovery" && <button className="secondary sources-action" onClick={() => window.dispatchEvent(new Event("open-discovery-sources"))}><Briefcase size={18} /> Sources and controls</button>}
+            {page !== "Job Discovery" && workflow !== "jobs" && workflow !== "candidates" && (
               <button className="primary" onClick={() => setModal("newtask")}>
                 <Plus size={18} /> New task
               </button>
             )}
           </div>
+          <nav className="workflow-switcher" aria-label="Recruitment workflows">
+            {([["jobs","Find jobs"],["match","Match"],["candidates","Find candidates"]] as const).map(([id,title]) => (
+              <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
+            ))}
+          </nav>
+        </header>
+        <main>
           {error && (
             <div className="error" role="alert">
               {error}
@@ -601,190 +597,11 @@ function App() {
           {page === "Search Mandate" && (
             <SearchWorkspace api={api} user={user} navigate={go} />
           )}
-          {page === "Dashboard" && (
-            <>
-              <div className="metric-grid">
-                {[
-                  [
-                    jobs.length,
-                    "Discovered opportunities",
-                    Briefcase,
-                    "Across all industries",
-                  ],
-                  [
-                    candidates.length,
-                    "Candidates in review",
-                    UsersThree,
-                    "Human-led selection",
-                  ],
-                  [
-                    running.length,
-                    "Active recruitment tasks",
-                    ListChecks,
-                    "Tracked in the background",
-                  ],
-                  [
-                    pending.length,
-                    "Awaiting your approval",
-                    CheckSquare,
-                    "Your review moves work forward",
-                  ],
-                ].map(([n, title, Icon, caption]: any) => (
-                  <div className="metric" key={title}>
-                    <div>
-                      <span>{title}</span>
-                      <Icon size={21} />
-                    </div>
-                    <strong>{n.toString().padStart(2, "0")}</strong>
-                    <small>{caption}</small>
-                  </div>
-                ))}
-              </div>
-              <div className="dashboard-grid">
-                <div>
-                  <DashboardDiscoveryShowcase api={api} go={go} />
-                  <section className="panel">
-                    <div className="section-heading">
-                      <h2>
-                        Recruitment tasks{" "}
-                        <span className="count">{parents.length}</span>
-                      </h2>
-                      <button
-                        className="text-button"
-                        onClick={() => go("Tasks")}
-                      >
-                        View all <ArrowRight size={16} />
-                      </button>
-                    </div>
-                    {tasksTable(parents.slice(0, 5))}
-                  </section>
-                  <section className="panel dashboard-activity-panel">
-                    <div className="section-heading">
-                      <h2>Recent activity</h2>
-                      <span className="muted">Accountable by design</span>
-                    </div>
-                    <Activity rows={data.activity.slice(0, 3)} />
-                  </section>
-                </div>
-                <div>
-                  <section className="panel team-summary">
-                    <div className="section-heading">
-                      <h2>Your agent team</h2>
-                      <button
-                        className="icon-button"
-                        aria-label="View agent team"
-                        onClick={() => go("Agent Team")}
-                      >
-                        <ArrowUpRight size={18} />
-                      </button>
-                    </div>
-                    <p className="muted">Four roles, one shared workspace.</p>
-                    {data.agents.map((a) => (
-                      <div className="team-row" key={a.id}>
-                        <div className={"agent-icon " + a.id}>
-                          <Robot size={22} />
-                        </div>
-                        <div>
-                          <strong>{a.name}</strong>
-                          <small>
-                            {a.paused
-                              ? "Paused"
-                              : data.tasks.some(
-                                    (t) =>
-                                      t.agent_id === a.id &&
-                                      t.status === "running",
-                                  )
-                                ? "Working on a task"
-                                : "Ready when assigned"}
-                          </small>
-                        </div>
-                        <span
-                          className={"status-dot " + (a.paused ? "paused" : "")}
-                        />
-                      </div>
-                    ))}
-                  </section>
-                  <section className="panel workflow-panel">
-                    <div className="eyebrow">THE RECRUITMENT FLOW</div>
-                    <h2>Evidence to opportunity</h2>
-                    {[
-                      "Discover & research",
-                      "Confirm vacancy & service",
-                      "Receive applications",
-                      "Review suggested matches",
-                      "Coordinate & place",
-                    ].map((s, i) => (
-                      <div className="flow-step" key={s}>
-                        <span>{i + 1}</span>
-                        <div>
-                          {s}
-                          <small>
-                            {
-                              [
-                                "Preserve sources and contacts",
-                                "Record the client’s agreement",
-                                "Keep resumes private",
-                                "Recruiters make the decision",
-                                "Approve communication first",
-                              ][i]
-                            }
-                          </small>
-                        </div>
-                      </div>
-                    ))}
-                  </section>
-                  {blocked.length > 0 && (
-                    <section className="panel">
-                      <WarningCircle size={22} />
-                      <h3>{blocked.length} blocked tasks</h3>
-                      <p>
-                        Review the reason and resolve the dependency before
-                        retrying.
-                      </p>
-                      <button
-                        className="secondary"
-                        onClick={() => {
-                          go("Tasks");
-                          setTaskFilter("blocked");
-                        }}
-                      >
-                        View blocked work
-                      </button>
-                    </section>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
+          {page === "Dashboard" && <DiscoveryDashboard initialMetrics={initialMetrics} />}
           {page === "Job Discovery" && (
             <PublicJobSources api={api} saved={refresh} />
           )}
-          {page === "Work Queue" && (
-            <section className="panel queue-navigation">
-              <div className="tabs" role="group" aria-label="Work queue views">
-                <button
-                  className={queueView === "tasks" ? "selected" : ""}
-                  aria-pressed={queueView === "tasks"}
-                  onClick={() => setQueueView("tasks")}
-                >
-                  All tasks ({data.tasks.length})
-                </button>
-                <button
-                  className={queueView === "reviews" ? "selected" : ""}
-                  aria-pressed={queueView === "reviews"}
-                  onClick={() => setQueueView("reviews")}
-                >
-                  Needs review ({pending.length})
-                </button>
-              </div>
-              <p className="muted">
-                Tasks and their approval decisions share this queue. Discovered
-                vacancies are reviewed in Job Discovery before they enter
-                Recruitment.
-              </p>
-            </section>
-          )}
-          {page === "Work Queue" && queueView === "tasks" && (
+          {page === "Recruitment" && queueView === "tasks" && (
             <section className="panel">
               <div className="toolbar">
                 <div className="tabs">
@@ -815,104 +632,8 @@ function App() {
               )}
             </section>
           )}
-          {page === "Agent Team" && (
-            <>
-              <section className="panel org">
-                <div className="eyebrow">ORGANISATION</div>
-                <div className="org-node human">
-                  <UsersThree size={21} /> Recruiter · final decisions
-                </div>
-                <div className="org-line" />
-                <div className="org-node">
-                  <Robot size={21} /> Coordinator
-                </div>
-                <div className="org-line" />
-                <div className="org-children">
-                  {data.agents
-                    .filter((a) => a.id !== "coordinator")
-                    .map((a) => (
-                      <span key={a.id}>{a.name}</span>
-                    ))}
-                </div>
-              </section>
-              <div className="agent-grid">
-                {data.agents.map((a) => (
-                  <section className="panel agent-card" key={a.id}>
-                    <div className="section-heading">
-                      <div className={"agent-icon " + a.id}>
-                        <Robot size={26} />
-                      </div>
-                      <Badge status={a.paused ? "paused" : "ready"} />
-                    </div>
-                    <h2>{a.name}</h2>
-                    <p>{a.role}</p>
-                    <p className="instructions">{a.instructions}</p>
-                    <div className="agent-tools">
-                      <small>PERMITTED TOOLS</small>
-                      <div>
-                        {a.tools.map((t: string) => (
-                          <code key={t}>{label(t)}</code>
-                        ))}
-                      </div>
-                    </div>
-                    <dl>
-                      <div>
-                        <dt>Provider</dt>
-                        <dd>{data.connections.provider} · shared</dd>
-                      </div>
-                      <div>
-                        <dt>Call limit</dt>
-                        <dd>{a.max_calls} per task</dd>
-                      </div>
-                      <div>
-                        <dt>Current work</dt>
-                        <dd>
-                          {data.tasks.find(
-                            (t) =>
-                              t.agent_id === a.id && t.status === "running",
-                          )?.title || "No running task"}
-                        </dd>
-                      </div>
-                    </dl>
-                    {user.role === "admin" ? (
-                      <div className="button-row">
-                        <button
-                          disabled={busy}
-                          className="secondary"
-                          onClick={() =>
-                            act(
-                              () =>
-                                api("/agents/" + a.id, "PATCH", {
-                                  paused: !a.paused,
-                                }),
-                              "Agent " + (a.paused ? "resumed" : "paused"),
-                            )
-                          }
-                        >
-                          {a.paused ? <Play /> : <Pause />}
-                          {a.paused ? "Resume" : "Pause"} agent
-                        </button>
-                        <button
-                          className="text-button"
-                          onClick={() => {
-                            setSelected(a);
-                            setModal("agent");
-                          }}
-                        >
-                          Configure
-                        </button>
-                      </div>
-                    ) : (
-                      <small className="muted">
-                        Agent controls require an administrator.
-                      </small>
-                    )}
-                  </section>
-                ))}
-              </div>
-            </>
-          )}
-          {page === "Work Queue" && queueView === "reviews" && (
+          {page === "Agent Team" && <OrchestrationConsole onStart={() => setModal("newtask")} onTask={(task) => {setSelected(task);setModal("task");}} onReviews={() => go("Approvals")} workerConnectionRequired={data.connections.workerConnectionRequired} agents={data.agents} tasks={data.tasks} activity={data.activity} provider={data.connections.provider} role={user.role} busy={busy} onPause={(a) => void act(() => api("/agents/" + a.id, "PATCH", {paused: !a.paused}), "Agent " + (a.paused ? "resumed" : "paused"))} onConfigure={(a) => {setSelected(a);setModal("agent");}} />}
+          {page === "Recruitment" && queueView === "reviews" && (
             <>
               <div className="notice">
                 <ShieldCheck size={20} />
@@ -971,11 +692,12 @@ function App() {
               </section>
             </>
           )}
-          {page === "Recruitment" && (
+          {page === "Recruitment" && queueView === "records" && (
             <>
-              <section className="panel">
+              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? <MatchRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} /> : <section className="panel">
+                {workflow === "jobs" && tab === "Pending jobs" ? <DiscoveryMonitor api={api} saved={refresh} view="review" /> : <>
                 <div className="section-heading">
-                  <h2>Recruitment records</h2>
+                  <h2>{workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs") ? tab : "Recruitment records"}</h2>
                   <button
                     className="primary"
                     onClick={() => {
@@ -987,7 +709,7 @@ function App() {
                   </button>
                 </div>
                 <div className="toolbar">
-                  <div className="tabs">
+                  {workflow !== "jobs" && !(workflow === "match" && tab === "Confirmed jobs") && <div className="tabs">
                     {[
                       "Discovered jobs",
                       "Confirmed jobs",
@@ -1008,7 +730,7 @@ function App() {
                         {t}
                       </button>
                     ))}
-                  </div>
+                  </div>}
                   <div className="search">
                     <MagnifyingGlass size={18} />
                     <input
@@ -1052,7 +774,8 @@ function App() {
                     setModal("record");
                   }}
                 />
-              </section>
+                </>}
+              </section>}
             </>
           )}
           {page === "Connections" && (
@@ -1089,9 +812,9 @@ function App() {
                   </div>
                   <h2>Shared AI provider</h2>
                   <p>
-                    Local templates prepare operational drafts without model
-                    calls. Gemini remains restricted to synthetic testing; real
-                    candidate data is excluded.
+                    Drafts use local templates by default. When configured,
+                    Gemini receives limited facts from a freshly fetched public
+                    job board; candidate and contact data are excluded.
                   </p>
                   <dl>
                     <div>
@@ -1225,7 +948,7 @@ function App() {
                 ) : (
                   <Empty
                     title="No model calls yet"
-                    text="Usage appears when a configured model is called. Record-based workflows use local templates."
+                    text="Usage appears when a configured model is called. Local templates make no model calls."
                   />
                 )}
               </section>
@@ -1254,7 +977,7 @@ function App() {
                 )
               ) {
                 setModal("");
-                go("Tasks");
+                go("Agent Team");
               }
             }}
           >
@@ -1305,6 +1028,8 @@ function App() {
           <RecordEditor
             api={api}
             record={selected}
+            allowedTables={workflow === "jobs" ? ["Clients", "Jobs"] : workflow === "candidates" || (workflow === "match" && tab === "Candidates") ? ["Candidates"] : workflow === "match" && tab === "Confirmed jobs" ? ["Clients", "Jobs"] : workflow === "match" && tab === "Placements" ? ["Placements"] : undefined}
+            initialTable={workflow === "jobs" ? (tab === "Clients" ? "Clients" : "Jobs") : workflow === "candidates" || (workflow === "match" && tab === "Candidates") ? "Candidates" : workflow === "match" && tab === "Confirmed jobs" ? "Jobs" : workflow === "match" && tab === "Placements" ? "Placements" : undefined}
             close={() => setModal("")}
             saved={refresh}
           />
@@ -1337,7 +1062,7 @@ function App() {
             .filter((t) => t.parent_id === currentTask.id)
             .map((t) => (
               <div className="history-row" key={t.id}>
-                <span>{t.title}</span>
+                <span>{t.title}{t.result?.summary && <small className="muted"> — {t.result.summary}</small>}{t.result?.publishedContactSuggestion && <small> · Suggested published email: {t.result.publishedContactSuggestion} (review source before use)</small>}</span>
                 <Badge status={t.status} />
               </div>
             ))}
@@ -1360,6 +1085,7 @@ function App() {
           ) : (
             <p className="muted">No result saved yet.</p>
           )}
+          {data.approvals.some((a) => a.task_id === currentTask.id && a.status === "approved" && a.kind === "client_email_draft") && <ManualOutreach approvalId={data.approvals.find((a) => a.task_id === currentTask.id && a.status === "approved" && a.kind === "client_email_draft")!.id} />}
           <h3>Activity timeline</h3>
           <Activity
             rows={data.activity
@@ -1676,6 +1402,14 @@ function RecruitmentTable({
     />
   );
 }
+function ManualOutreach({approvalId}: {approvalId: string}) {
+  const [result, setResult] = useState<{draft: string; actions: {label:string; url:string}[]} | null>(null);
+  const [message, setMessage] = useState("");
+  return <section className="evidence-box"><h3>Use the reviewed draft</h3><p>Open an available contact method or copy the approved text. You decide whether to send it.</p>
+    {!result && <button type="button" className="secondary" onClick={() => api(`/approvals/${encodeURIComponent(approvalId)}/manual-actions`).then(setResult).catch((e: Error) => setMessage(e.message))}>Show contact options</button>}
+    {result && <div className="button-row"><button type="button" className="secondary" onClick={() => navigator.clipboard.writeText(result.draft).then(() => setMessage("Approved draft copied.")).catch(() => setMessage("Copy failed; select the draft text above."))}>Copy approved draft</button>{result.actions.map(a => <a className="secondary" key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label}</a>)}{!result.actions.length && <p className="muted">Verify a published contact in the job record to open a contact method.</p>}</div>}
+    {message && <p role="status">{message}</p>}</section>;
+}
 function ApprovalCard({
   approval: a,
   busy,
@@ -1931,6 +1665,12 @@ function RecordDetail({
                   <option>Recruitment agency</option>
                 </select>
               </label>
+              <label>Is the published phone number a WhatsApp contact?
+                <select name="contactWhatsApp" defaultValue={d.contactWhatsApp ? "yes" : "no"}>
+                  <option value="no">No / not confirmed</option><option value="yes">Yes, shown in the contact evidence</option>
+                </select>
+                <small className="muted">For WhatsApp, enter the phone in international format, such as +6591234567.</small>
+              </label>
               <label>
                 Contact verification
                 <select
@@ -1971,7 +1711,7 @@ function RecordDetail({
                     api("/jobs/" + r.id + "/draft", "POST", {
                       kind: "client_email_draft",
                     }),
-                  "Client enquiry draft added to Work Queue",
+                  "Client enquiry draft added to Recruitment reviews",
                 )
               }
             >
@@ -1986,7 +1726,7 @@ function RecordDetail({
                     api("/jobs/" + r.id + "/draft", "POST", {
                       kind: "recruitment_post",
                     }),
-                  "Recruitment post draft added to Work Queue",
+                  "Recruitment post draft added to Recruitment reviews",
                 )
               }
             >

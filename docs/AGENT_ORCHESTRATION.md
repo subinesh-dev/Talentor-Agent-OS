@@ -1,0 +1,17 @@
+# Recruitment orchestration
+
+From **Agents**, choose **Start a run** and select a saved vacancy. The coordinator creates dependent research, candidate-intake and matching tasks. The coordination agent then prepares a draft for human review. Review or reject it from the run. Approval saves an internal deliverable; it does not send a message.
+
+Research refreshes supported public Greenhouse, Lever and Ashby boards when the source URL identifies an employer board. It may suggest an email explicitly published in the description, linked to its source. It does not bypass logins or retrieve LinkedIn hiring-team profiles. Review evidence before using a contact. Unsupported sources and unavailable boards need manual research.
+
+Candidate intake looks for consented applications already linked to the vacancy. Matching uses documented text locally and only runs for vacancies with both vacancy confirmation and a service agreement. It is a keyword-based suggestion, not a selection or rejection. PDF extraction and external candidate sourcing are not implemented. No candidate data is sent to Gemini.
+
+The task and discovery workers must run continuously to process queued work and scheduled scans. For local embedded development they run inside the API. For PostgreSQL deployments run `npm run worker` as a separate persistent process using the same database and configuration. Vercel function instances do not run the persistent worker. Do not run multiple embedded processes against one local database.
+
+For a container host, `compose.worker.yaml` provides a separate worker service. Configure the host's `.env` with a reachable PostgreSQL `DATABASE_URL` and backend-only provider settings, then run `docker compose -f compose.worker.yaml up -d --build`. A database URL using `localhost` points inside the worker container; use a reachable database host instead. Disable the worker on any separate persistent API process to avoid redundant schedulers. This file does not deploy or provision a server.
+
+Operational drafts use local templates by default. To enable public-board AI drafting, set `AI_PROVIDER=gemini` and `GEMINI_API_KEY` in the backend environment, or `AI_PROVIDER=mock` to test without a key. The worker obtains fresh facts from a supported public board and supplies only job title, board identifier and Singapore location. Candidate data, contact details and resumes are never sent. Unsupported sources block AI drafts until the provider is disabled or a supported source is selected. Check that the Gemini project and model have free-tier quota; the app cannot verify a project's billing status. Calls are bounded and quota failures block the task without switching providers. Configured agent instructions are descriptive and are not executable prompts. No message is sent automatically.
+
+After a draft is approved, open its run and choose **Show contact options**. You can copy the approved draft, open an email draft, open a verified LinkedIn profile, or open WhatsApp with a draft when the recruiter recorded that the published number supports WhatsApp. Contact links require the same recruiter-verified contact and evidence recorded when the draft was created. Earlier approvals without a contact snapshot need a new draft. A phone number alone is not assumed to be a WhatsApp number.
+
+Private candidate records and resumes require access controls before internet-facing use. Restrict the public guest workspace before using real records.

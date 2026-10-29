@@ -1,0 +1,33 @@
+import type { Database } from "./db.js";
+import type { Input } from "./sources.js";
+
+// Count outbound source requests only. No URLs, query strings or credentials are stored.
+export async function recordSourceRequest(db: Database, provider: Input["provider"]) {
+  const day = new Date().toISOString().slice(0, 10);
+  await db.query(
+    "INSERT INTO source_request_metrics(request_day,provider,request_count) VALUES($1::date,$2,1) ON CONFLICT(request_day,provider) DO UPDATE SET request_count=source_request_metrics.request_count+1",
+    [day, provider],
+  );
+}
+
+export async function discoveryMetrics(db: Database, now = new Date()) {
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  const start = new Date(end.getTime() - 14 * 86400000);
+  const [jobs, requests, tracking, totals] = await Promise.all([
+    db.query("SELECT to_char(retrieved_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,count(*)::int AS count FROM discovery_proposals WHERE retrieved_at >= $1 AND retrieved_at < $2 GROUP BY 1", [start.toISOString(), end.toISOString()]),
+    db.query("SELECT to_char(request_day,'YYYY-MM-DD') AS day,sum(request_count)::int AS count FROM source_request_metrics WHERE request_day >= $1::date AND request_day < $2::date GROUP BY 1", [start.toISOString().slice(0,10), end.toISOString().slice(0,10)]),
+    db.query("SELECT started_at FROM source_request_tracking WHERE id=1"),
+    db.query("SELECT (SELECT count(*)::int FROM records WHERE kind='job') AS discovered, (SELECT count(*)::int FROM discovery_proposals WHERE status='pending') AS pending, (SELECT count(*)::int FROM records WHERE kind='job' AND data->>'vacancyConfirmed'='true') AS confirmed"),
+  ]);
+  const trackingSince = new Date(tracking.rows[0].started_at).toISOString();
+  const startedDay = trackingSince.slice(0,10);
+  const jobCounts = new Map(jobs.rows.map(row => [row.day, Number(row.count)]));
+  const requestCounts = new Map(requests.rows.map(row => [row.day, Number(row.count)]));
+  const days = Array.from({length:14}, (_, i) => {
+    const day = new Date(start.getTime() + i * 86400000).toISOString().slice(0,10);
+    return { day, jobs: jobCounts.get(day) ?? 0, requests: day < startedDay ? null : requestCounts.get(day) ?? 0 };
+  });
+  const totalsRow = totals.rows[0];
+  const counts = {discovered: Number(totalsRow.discovered), pending: Number(totalsRow.pending), confirmed: Number(totalsRow.confirmed)};
+  return {days, trackingSince, timezone:"UTC", counts};
+}

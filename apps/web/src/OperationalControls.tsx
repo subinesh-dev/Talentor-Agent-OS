@@ -210,14 +210,18 @@ export function RecordEditor({
   record,
   close,
   saved,
+  allowedTables,
+  initialTable,
 }: {
   api: Api;
+  initialTable?: string;
+  allowedTables?: string[];
   record?: Row | null;
   close: () => void;
   saved: () => Promise<void>;
 }) {
   const tab =
-    Object.keys(kinds).find((t) => kinds[t] === record?.kind) || "Clients";
+    Object.keys(kinds).find((t) => kinds[t] === record?.kind) || initialTable || "Clients";
   const [table, setTable] = useState(tab),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -253,15 +257,14 @@ export function RecordEditor({
             value={table}
             onChange={(e) => setTable(e.target.value)}
           >
-            {Object.keys(fields).map((t) => (
+            {Object.keys(fields).filter(t => !allowedTables || allowedTables.includes(t)).map((t) => (
               <option key={t}>{t}</option>
             ))}
           </select>
         </label>
       )}
       <p className="muted">
-        Stable IDs connect clients, jobs, candidates and placements. Leave
-        unpublished contact fields blank. Candidate records require consent.
+        {allowedTables ? "Leave unpublished contact fields blank." : "Stable IDs connect clients, jobs, candidates and placements. Leave unpublished contact fields blank. Candidate records require consent."}
       </p>
       <div className="record-form-grid" key={table}>
         {fields[table].map((h) => (

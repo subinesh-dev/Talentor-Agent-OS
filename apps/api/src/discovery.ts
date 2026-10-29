@@ -4,6 +4,7 @@ import { z } from "zod";
 import { audit, type Database } from "./db.js";
 import { requireRole } from "./auth.js";
 import { fetchPublicBoard, type Input } from "./sources.js";
+import { discoveryMetrics, recordSourceRequest } from "./discovery-metrics.js";
 import { fingerprint, importJobTx, jobSchema } from "./recruitment.js";
 const sourceSchema = z
   .object({
@@ -82,7 +83,7 @@ export async function addSource(
 // One claimed board per tick, fixed endpoint allowlist, no model calls or executable source instructions.
 export async function discoveryTick(
   db: Database,
-  fetcher: (input: Input) => Promise<any> = fetchPublicBoard,
+  fetcher: (input: Input, beforeRequest?: () => Promise<void>) => Promise<any> = fetchPublicBoard,
 ) {
   await db.query(
     "UPDATE discovery_monitor SET worker_seen_at=now() WHERE id=1",
@@ -120,7 +121,7 @@ export async function discoveryTick(
       provider: source.provider,
       board: source.board,
       companyName: source.company_name,
-    });
+    }, () => recordSourceRequest(db, source.provider));
     await db.query(
       "UPDATE discovery_sources SET scan_phase='validating' WHERE id=$1 AND lease_token=$2",
       [source.id, token],
@@ -265,6 +266,9 @@ export async function reviewProposal(
   });
 }
 export function discoveryRoutes(app: Express, db: Database) {
+  app.get("/api/discovery/metrics", async (_req, res) => {
+    res.json(await discoveryMetrics(db));
+  });
   app.get("/api/discovery", async (req, res) => {
     const statusOnly = req.query.statusOnly === "true";
     const monitor = (

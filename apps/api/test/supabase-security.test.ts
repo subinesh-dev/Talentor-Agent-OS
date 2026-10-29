@@ -27,6 +27,8 @@ test("backend tables have RLS and public Supabase roles cannot read or mutate pr
         "discovery_sources",
         "discovery_monitor",
         "discovery_proposals",
+        "source_request_metrics",
+        "source_request_tracking",
       ]) {
         const p = (
           await db.query(

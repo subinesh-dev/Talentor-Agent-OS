@@ -3,26 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="theme-color" content="#174f4a" />
+    <meta name="theme-color" content="#e0e1e3" />
     <title>Talentor Agent OS</title>
-    <script>
-      (() => {
-        let choice = "dark";
-        try {
-          choice = localStorage.getItem("talentor.appearance") || "dark";
-        } catch {}
-        const theme =
-          choice === "system"
-            ? matchMedia("(prefers-color-scheme: dark)").matches
-              ? "dark"
-              : "light"
-            : choice === "light"
-              ? "light"
-              : "dark";
-        document.documentElement.dataset.theme = theme;
-        document.documentElement.style.colorScheme = theme;
-      })();
-    </script>
+    <script>document.documentElement.dataset.theme = "light"; document.documentElement.style.colorScheme = "light";</script>
   </head>
   <body>
     <div id="root"></div>

@@ -22,6 +22,7 @@ import {
 } from "./sheets.js";
 import { createTask, approve, assertTransition } from "./workflow.js";
 import { resumeStorage, validateUpload } from "./storage.js";
+import { manualOutreach } from "./manual-outreach.js";
 import {
   greenhouse,
   importJob,
@@ -403,7 +404,7 @@ export function createApp(db: Database) {
       usage: usage.rows.filter((u) => !hiddenTasks.has(u.task_id)),
       connections: {
         workerConnectionRequired: process.env.VERCEL === "1",
-        provider: "Local templates",
+        provider: config.provider === "disabled" ? "Local templates" : config.provider === "gemini" ? "Gemini · public board facts only" : "Mock · public board facts only",
         aiConfigured:
           config.provider === "gemini" && !!process.env.GEMINI_API_KEY,
         sheets: {
@@ -418,7 +419,7 @@ export function createApp(db: Database) {
               )
             ).rows[0] || null,
         },
-        model: "No model calls for operational records",
+        model: config.provider === "gemini" ? config.model : config.provider === "mock" ? "Deterministic mock" : "No model calls",
         keyConfigured: !!process.env.GEMINI_API_KEY,
         database: config.mode,
         externalDelivery: false,
@@ -514,6 +515,13 @@ export function createApp(db: Database) {
         "External delivery is disabled. Approval saves an internal draft only.",
     }),
   );
+  app.get("/api/approvals/:id/manual-actions", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const approval = (await db.query("SELECT * FROM approvals WHERE id=$1", [req.params.id])).rows[0];
+    if (!approval) return res.status(404).json({ error: "Approval not found" });
+    const job = approval.evidence?.jobId ? (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [approval.evidence.jobId])).rows[0]?.data : null;
+    res.json(manualOutreach(approval, job));
+  });
   app.patch("/api/agents/:id", async (req, res) => {
     requireRole(res.locals.user.role, ["admin"]);
     const input = z
@@ -855,6 +863,10 @@ export function createApp(db: Database) {
     ).rows[0]?.data;
     if (!job || !candidate)
       return res.status(404).json({ error: "Job or candidate not found" });
+    if (!job.vacancyConfirmed || !job.serviceAgreed)
+      return res.status(409).json({ error: "Confirm the vacancy and service agreement before preparing a match" });
+    if (candidate.consent !== true && candidate.consent !== "true")
+      return res.status(409).json({ error: "Candidate consent is required before preparing a match" });
     const criteria = matchEvidence(
       job.requirements || [],
       candidate.experience || "",

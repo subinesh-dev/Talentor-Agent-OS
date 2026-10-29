@@ -6,6 +6,7 @@ import {
   jobSchema,
 } from "./recruitment.js";
 import type { Database } from "./db.js";
+import { recordSourceRequest } from "./discovery-metrics.js";
 export type Input = {
   provider: "greenhouse" | "lever" | "ashby" | "jsearch";
   board: string;
@@ -13,9 +14,10 @@ export type Input = {
 };
 const fail = (message: string) =>
   Object.assign(new Error(message), { status: 422 });
-export async function readPublicJson(url: string) {
+export async function readPublicJson(url: string, beforeRequest?: () => Promise<void>) {
   let r: Response;
   try {
+    await beforeRequest?.();
     r = await fetch(url, {
       signal: AbortSignal.timeout(15000),
       redirect: "error",
@@ -54,7 +56,28 @@ export async function readPublicJson(url: string) {
     throw fail("Public board returned invalid JSON");
   }
 }
-export async function fetchPublicBoard(input: Input) {
+export function publishedContactEmail(description: string, sourceUrl: string) {
+  const matches = [...description.matchAll(/(?:contact|email|e-mail|reach out)[^\n@]{0,80}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi)];
+  const emails = [...new Set(matches.map(m => m[1]))];
+  if (emails.length !== 1 || !z.email().safeParse(emails[0]).success) return {};
+  return { contactEmail: emails[0], contactEvidenceUrl: sourceUrl };
+}
+// Convert only supported public ATS posting URLs to known API endpoints. Never fetch arbitrary links.
+export function boardFromJobUrl(value: string): Input | null {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
+    const providers: Record<string, Input["provider"]> = {
+      "boards.greenhouse.io": "greenhouse", "job-boards.greenhouse.io": "greenhouse",
+      "jobs.lever.co": "lever", "jobs.ashbyhq.com": "ashby",
+    };
+    const provider = providers[u.hostname];
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (!provider || parts.length < 2 || !/^[a-z0-9_-]{1,80}$/i.test(parts[0])) return null;
+    return {provider, board: parts[0]};
+  } catch { return null; }
+}
+export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promise<void>) {
   z.object({
     provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
     board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
@@ -90,6 +113,7 @@ export async function fetchPublicBoard(input: Input) {
 
     let res: Response;
     try {
+      await beforeRequest?.();
       res = await fetch(url, {
         headers,
         signal: AbortSignal.timeout(20000),
@@ -153,7 +177,7 @@ export async function fetchPublicBoard(input: Input) {
         employmentType: j.job_employment_type || "Full time",
         salary,
       };
-      const parsed = jobSchema.safeParse(normalized);
+      const parsed = jobSchema.safeParse({...normalized, ...publishedContactEmail(normalized.description, sourceUrl)});
       if (!parsed.success) {
         invalid++;
         continue;
@@ -180,7 +204,7 @@ export async function fetchPublicBoard(input: Input) {
       : input.provider === "lever"
         ? `https://api.lever.co/v0/postings/${board}?mode=json&limit=5000`
         : `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`;
-  const data = await readPublicJson(url);
+  const data = await readPublicJson(url, beforeRequest);
   const jobs = input.provider === "lever" ? data : data.jobs;
   if (!Array.isArray(jobs)) throw fail("Unexpected public board format");
   const proposals: any[] = [];
@@ -270,7 +294,7 @@ export async function fetchPublicBoard(input: Input) {
             "Not published"
           : "Not published",
     };
-    const parsed = jobSchema.safeParse(normalized);
+    const parsed = jobSchema.safeParse({...normalized, ...publishedContactEmail(normalized.description, sourceUrl)});
     if (!parsed.success) {
       invalid++;
       continue;
@@ -295,7 +319,7 @@ export async function importPublicBoard(
   input: Input,
   user: string,
 ) {
-  const result = await fetchPublicBoard(input);
+  const result = await fetchPublicBoard(input, () => recordSourceRequest(db, input.provider));
   for (const job of result.proposals) {
     const r = await importJob(db, job, user);
     r.duplicate ? result.duplicates++ : result.imported++;

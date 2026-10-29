@@ -108,45 +108,6 @@ export function DiscoveryActivity({ data }: { data: any }) {
           </p>
         </div>
       </div>
-      <p className="muted">
-        Status refreshes every 5 seconds while this tab is open. Collection uses
-        backend code; no Gemini model call is running during these scans.
-      </p>
-      <details>
-        <summary>Recent discovery activity</summary>
-        {data.activity?.length ? (
-          <ol className="discovery-timeline">
-            {data.activity.map((event: any) => (
-              <li key={event.id}>
-                <strong>
-                  {(
-                    {
-                      "discovery.scan_started": "Scan started",
-                      "discovery.scanned": "Scan completed",
-                      "discovery.scan_failed": "Scan failed",
-                      "discovery.approved": "Job approved",
-                      "discovery.rejected": "Job rejected",
-                      "discovery.configured": "Schedule updated",
-                      "discovery.source_added": "Source added",
-                      "discovery.starter_sources_added":
-                        "Starter sources configured",
-                      "discovery.source_changed": "Source updated",
-                    } as Record<string, string>
-                  )[event.action] || "Discovery activity"}
-                  {event.company_name ? " · " + event.company_name : ""}
-                </strong>
-                <p>{event.detail}</p>
-                <small>{time(event.created_at)}</small>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="muted">
-            No discovery activity yet. Scan results and review decisions will
-            appear here.
-          </p>
-        )}
-      </details>
     </section>
   );
 }

@@ -90,7 +90,9 @@ test("discovery toggle, source setup and edited approval work on desktop and mob
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(page.getByText(/Background worker offline/)).toBeVisible();
-  await page.getByText("Sources and coverage", { exact: true }).click();
+  if (!(await page.getByLabel("Discovery platform").isVisible())) {
+    await page.getByText("Sources and coverage", { exact: true }).click();
+  }
   await expect(page.getByLabel("Discovery platform")).toBeVisible();
   await expect(
     page
@@ -222,8 +224,11 @@ test("discovery shows real scan location and phase, then offline status without 
   await expect(live).toContainText("Searching now");
   await expect(live).toContainText("greenhouse · synthetic");
   await expect(live).toContainText("Reading published job announcements");
-  await live.getByText("Recent discovery activity", { exact: true }).click();
-  await expect(live).toContainText("Scan started · Synthetic Board Company");
+  await page.getByRole("button", { name: "Search logs" }).click();
+  await expect(page.getByRole("dialog", { name: "Discovery search logs" })).toContainText(
+    "Scan started · Synthetic Board Company",
+  );
+  await page.getByRole("button", { name: "Close dialog" }).click();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
     expect(

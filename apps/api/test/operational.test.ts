@@ -12,6 +12,9 @@ import {
 } from "../src/sheets.js";
 import { createTask, tick, approve } from "../src/workflow.js";
 import { createApp } from "../src/app.js";
+import { boardFromJobUrl } from "../src/sources.js";
+import { manualOutreach } from "../src/manual-outreach.js";
+import { GeminiProvider } from "../src/provider.js";
 const job = {
   id: "operational-test-job",
   title: "Accountant",
@@ -23,6 +26,30 @@ const job = {
   vacancyConfirmed: false,
   serviceAgreed: false,
 };
+test("contact refresh only accepts known public job-board hosts", () => {
+  assert.deepEqual(boardFromJobUrl("https://jobs.lever.co/example/abc"), { provider: "lever", board: "example" });
+  assert.equal(boardFromJobUrl("https://jobs.lever.co.attacker.example/example/abc"), null);
+  assert.equal(boardFromJobUrl("http://127.0.0.1/admin"), null);
+  assert.equal(boardFromJobUrl("https://jobs.lever.co:444/example/abc"), null);
+});
+test("manual outreach requires approval and the same recruiter-verified contact", () => {
+  const contact = {contactEmail: "hiring@example.com", contactProfileUrl: "https://www.linkedin.com/in/example-person", contactEvidenceUrl: "https://example.com/contact", contactVerification: "Verified by recruiter"};
+  const approval = { status: "approved", kind: "client_email_draft", draft: "Subject: Hello\n\nApproved message", evidence: {contactVerified: true, contactSnapshot: {email: contact.contactEmail, profileUrl: contact.contactProfileUrl, evidenceUrl: contact.contactEvidenceUrl}} };
+  assert.throws(() => manualOutreach({...approval, status: "pending"}, contact), /approved/);
+  assert.equal(manualOutreach(approval, contact).actions.length, 2);
+  assert.equal(manualOutreach(approval, {...contact, contactEmail: "changed@example.com"}).actions.length, 0);
+  assert.equal(manualOutreach(approval, {...contact, contactVerification: "Published evidence recorded"}).actions.length, 0);
+  const whatsapp = {...contact, contactPhone:"+6591234567", contactWhatsApp:true};
+  const waApproval = {...approval, evidence:{...approval.evidence, contactSnapshot:{...approval.evidence.contactSnapshot,phone:whatsapp.contactPhone,whatsapp:true}}};
+  assert.match(manualOutreach(waApproval, whatsapp).actions.find(a => a.label === "Open WhatsApp draft")!.url, /^https:\/\/wa\.me\/6591234567\?text=/);
+  assert.equal(manualOutreach(waApproval, {...whatsapp,contactPhone:"+6599999999"}).actions.length, 0);
+  const bad = {...contact, contactProfileUrl: "https://linkedin.com.attacker.example/in/target"};
+  assert.equal(manualOutreach({...approval, evidence: {...approval.evidence, contactSnapshot: {...approval.evidence.contactSnapshot, profileUrl: bad.contactProfileUrl}}}, bad).actions.length, 1);
+});
+test("Gemini public job input rejects candidate data before making a request", async () => {
+  const ai = new GeminiProvider();
+  await assert.rejects(ai.draftPublicJob({title:"Accountant",company:"example",location:"Singapore",resume:"private"} as any));
+});
 async function database() {
   process.env.DEMO_PASSWORD = "Isolated-tests-only-password";
   const db = await openDb(true);
@@ -230,6 +257,56 @@ test("real record workflow runs without a provider, pauses for approval and comp
   } finally {
     await db.close();
   }
+});
+test("research preserves published contact evidence and matching waits for confirmation", async () => {
+  const db = await database();
+  try {
+    await saveRecords(db, [{ kind: "job", data: { ...job, description: "Contact: hiring@example.invalid" } }], "admin", "dashboard");
+    await db.query("UPDATE agents SET tools='[\"review_records\"]' WHERE id='discovery'");
+    await db.query("INSERT INTO records(id,kind,data) VALUES('candidate-gate-test','candidate',$1)", [JSON.stringify({ jobId: job.id, experience: "Excel", synthetic: false })]);
+    const id = await createTask(db, "Review saved vacancy", "admin", job.id);
+    for (let i = 0; i < 8; i++) await tick(db);
+    const subtasks = (await db.query("SELECT agent_id,result FROM tasks WHERE parent_id=$1", [id])).rows;
+    const research = subtasks.find((t: any) => t.agent_id === "discovery");
+    assert.equal(research.result.publishedContactSuggestion, "hiring@example.invalid");
+    assert.equal(research.result.publishedContactEvidence, job.sourceUrl);
+    assert.match(subtasks.find((t: any) => t.agent_id === "matcher").result.summary, /waits until/);
+    assert.equal((await db.query("SELECT id FROM records WHERE kind='match' AND data->>'candidateId'='candidate-gate-test'")).rows.length, 0);
+  } finally { await db.close(); }
+});
+test("matching uses consented applications only for a confirmed vacancy", async () => {
+  const db = await database();
+  try {
+    await saveRecords(db, [{ kind: "job", data: { ...job, vacancyConfirmed: true, serviceAgreed: true, confirmationNotes: "Confirmed with client for this isolated test" } }], "admin", "dashboard");
+    await db.query("UPDATE agents SET tools='[\"review_records\"]' WHERE id='discovery'");
+    for (const [id, consent] of [["consented", true], ["not-consented", false]] as const) await db.query("INSERT INTO records(id,kind,data) VALUES($1,'candidate',$2)", [id, JSON.stringify({jobId: job.id, consent, experience: "Excel reporting.", synthetic: false})]);
+    const id = await createTask(db, "Review confirmed vacancy", "admin", job.id);
+    for (let i = 0; i < 10; i++) await tick(db);
+    const matches = (await db.query("SELECT data FROM records WHERE kind='match'")).rows;
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].data.candidateId, "consented");
+    assert.equal(matches[0].data.criteria[0].evidence, "Excel reporting.");
+  } finally { await db.close(); }
+});
+test("AI drafting receives only fresh public board facts and pauses for review", async () => {
+  const db = await database();
+  const realFetch = globalThis.fetch;
+  const publicUrl = "https://boards.greenhouse.io/example/jobs/123";
+  let received: unknown;
+  try {
+    await saveRecords(db, [{kind:"job", data:{...job, sourceUrl:publicUrl, title:"User-edited private title", description:"Private note never send to model"}}], "admin", "dashboard");
+    await db.query("UPDATE agents SET tools='[\"review_records\"]' WHERE id='discovery'");
+    await db.query("INSERT INTO records(id,kind,data) VALUES('private-candidate','candidate',$1)", [JSON.stringify({jobId:job.id,consent:true,experience:"Private resume never send to model",synthetic:false})]);
+    globalThis.fetch = (async () => new Response(JSON.stringify({jobs:[{title:"Public Accountant",location:{name:"Singapore"},absolute_url:publicUrl,content:"Published role description",departments:[]}]}), {status:200})) as typeof fetch;
+    const ai = {name:"test", model:"public-facts", draftSynthetic: async () => {throw new Error("wrong path")}, draftPublicJob: async (facts:any) => {received=facts;return {result:{draft:"Dear hiring team, please confirm the vacancy remains open.",missingInformation:[]}}}};
+    const id = await createTask(db,"Review public vacancy","admin",job.id);
+    for (let i=0;i<10;i++) await tick(db,ai);
+    assert.deepEqual(received,{title:"Public Accountant",company:"example",location:"Singapore"});
+    const task = (await db.query("SELECT * FROM tasks WHERE id=$1",[id])).rows[0];
+    assert.equal(task.status,"waiting_for_approval");
+    assert.equal(task.model_calls,1);
+    assert.equal((await db.query("SELECT outcome FROM usage WHERE task_id=$1",[id])).rows[0].outcome,"success");
+  } finally { globalThis.fetch = realFetch; await db.close(); }
 });
 test("Sheet import requires admin and missing runtime credentials do not mutate records", async () => {
   const db = await database();

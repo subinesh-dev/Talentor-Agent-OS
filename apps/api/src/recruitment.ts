@@ -16,7 +16,13 @@ export const jobSchema = z.object({
   requirements: z.array(z.string().max(500)).max(40).default([]),
   salary: z.string().max(200).default("Not published"),
   employmentType: z.string().max(100).default("Not published"),
-});
+  contactName: z.string().trim().max(160).optional(),
+  contactRole: z.string().trim().max(160).optional(),
+  contactEmail: z.union([z.email(), z.literal("")]).optional(),
+  contactPhone: z.string().trim().max(80).optional(),
+  contactProfileUrl: z.union([z.url().refine(s => s.startsWith("https://")), z.literal("")]).optional(),
+  contactEvidenceUrl: z.union([z.url().refine(s => s.startsWith("https://")), z.literal("")]).optional(),
+}).refine(j => !(j.contactName || j.contactRole || j.contactEmail || j.contactPhone || j.contactProfileUrl) || !!j.contactEvidenceUrl, {message:"A contact evidence URL is required when recording contact details",path:["contactEvidenceUrl"]});
 export function fingerprint(j: z.infer<typeof jobSchema>) {
   const u = new URL(j.sourceUrl);
   u.hash = "";
@@ -45,7 +51,7 @@ export async function importJobTx(tx: Sql, input: unknown, user: string) {
         synthetic: false,
         sourceStatus: "Public import",
         retrievedAt: new Date().toISOString(),
-        contactVerification: "Missing evidence",
+        contactVerification: (job.contactName || job.contactEmail || job.contactPhone || job.contactProfileUrl) ? "Published evidence recorded" : "Missing evidence",
         companyType: "Unverified",
         vacancyConfirmed: false,
         serviceAgreed: false,
@@ -204,6 +210,7 @@ export const contactSchema = z
     contactRole: z.string().max(160).default(""),
     contactEmail: z.union([z.email(), z.literal("")]).default(""),
     contactPhone: z.string().max(80).default(""),
+    contactWhatsApp: z.enum(["yes", "no"]).default("no").transform(v => v === "yes"),
     contactProfileUrl: z
       .union([z.url().refine((s) => s.startsWith("https://")), z.literal("")])
       .default(""),
@@ -219,9 +226,9 @@ export const contactSchema = z
     verificationNotes: z.string().min(10).max(2000),
   })
   .refine(
-    (j) => !!(j.contactName || j.contactEmail || j.contactPhone),
+    (j) => !!(j.contactName || j.contactEmail || j.contactPhone || j.contactProfileUrl),
     "Record at least one published contact field",
-  );
+  ).refine(j => !j.contactWhatsApp || /^\+[1-9][0-9]{7,14}$/.test(j.contactPhone), "WhatsApp requires a published number in international format, for example +6591234567");
 export async function createRecruitmentDraft(
   db: Database,
   jobId: string,
@@ -279,6 +286,7 @@ export async function createRecruitmentDraft(
           contactEvidenceUrl: job.contactEvidenceUrl || null,
           synthetic: !!job.synthetic,
           contactVerified: job.contactVerification === "Verified by recruiter",
+          contactSnapshot: { email: job.contactEmail || "", profileUrl: job.contactProfileUrl || "", phone: job.contactPhone || "", whatsapp: job.contactWhatsApp === true, evidenceUrl: job.contactEvidenceUrl || "" },
           missingInformation:
             kind === "recruitment_post"
               ? [

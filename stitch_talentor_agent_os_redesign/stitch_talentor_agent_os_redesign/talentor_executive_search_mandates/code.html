@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&amp;family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"primary-fixed":"#e5e2e1","border-subtle":"#D5D8DC","surface-card":"#FFFFFF","surface-container-low":"#f4f3f3","inverse-on-surface":"#f1f1f0","tertiary-container":"#00174b","on-error":"#ffffff","outline-variant":"#c4c7c7","inverse-surface":"#2f3131","on-primary-container":"#858383","on-tertiary-fixed-variant":"#003ea8","tertiary-fixed":"#dbe1ff","surface-dim":"#dadada","status-success":"#22C55E","primary":"#000000","on-secondary":"#ffffff","surface-container-lowest":"#ffffff","tertiary-fixed-dim":"#b4c5ff","inverse-primary":"#c9c6c5","text-primary":"#111111","primary-container":"#1c1b1b","on-error-container":"#93000a","surface-tint":"#5f5e5e","on-secondary-container":"#61646c","error":"#ba1a1a","secondary":"#5b5e66","status-warning":"#E5A340","surface-dark-card":"#18181B","on-tertiary-fixed":"#00174b","on-background":"#1a1c1c","primary-fixed-dim":"#c9c6c5","secondary-fixed":"#e0e2eb","status-error":"#DC5555","brand-accent-mint":"#A6D6C6","surface":"#faf9f9","on-tertiary-container":"#497cff","secondary-container":"#e0e2eb","surface-container-highest":"#e3e2e2","border-hairline":"#E7E7E7","error-container":"#ffdad6","on-surface-variant":"#444748","text-tertiary":"#888B93","surface-container":"#eeeeee","on-surface":"#1a1c1c","on-primary-fixed":"#1c1b1b","status-info":"#3B82F6","on-secondary-fixed-variant":"#43474e","tertiary":"#000000","on-primary-fixed-variant":"#474646","surface-bright":"#faf9f9","surface-container-high":"#e8e8e8","on-primary":"#ffffff","secondary-fixed-dim":"#c4c6cf","surface-variant":"#e3e2e2","canvas-gradient-bottom":"#BCCCE0","text-secondary":"#6B7280","background":"#faf9f9","on-tertiary":"#ffffff","on-secondary-fixed":"#181c22","outline":"#747878","canvas-gradient-top":"#E0E1E3"},borderRadius:{DEFAULT:"1rem",lg:"2rem",xl:"3rem",full:"9999px"},spacing:{"space-sm":"0.75rem","gutter-mobile":"0.75rem",margin:"2rem","space-2xl":"2.5rem","space-xl":"2rem","space-3xl":"3.5rem","space-md":"1rem","margin-mobile":"1rem","space-lg":"1.5rem",gutter:"1.25rem","space-2xs":"0.25rem","space-xs":"0.5rem"},fontFamily:{"body-sm":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"],"label-sm":["DM Sans"],"headline-xl-mobile":["Plus Jakarta Sans"],"headline-sm":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"label-md":["DM Sans"],"headline-md":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"label-lg":["DM Sans"],"headline-lg-mobile":["Plus Jakarta Sans"],caption:["DM Sans"]},fontSize:{"body-sm":["13px",{lineHeight:"18px",fontWeight:"400"}],"headline-xl":["40px",{lineHeight:"48px",letterSpacing:"-0.03em",fontWeight:"300"}],"body-md":["14px",{lineHeight:"20px",fontWeight:"400"}],"label-sm":["11px",{lineHeight:"14px",letterSpacing:"0.02em",fontWeight:"600"}],"headline-xl-mobile":["28px",{lineHeight:"36px",letterSpacing:"-0.02em",fontWeight:"300"}],"headline-sm":["16px",{lineHeight:"24px",letterSpacing:"-0.01em",fontWeight:"600"}],"headline-lg":["32px",{lineHeight:"40px",letterSpacing:"-0.025em",fontWeight:"400"}],"label-md":["12px",{lineHeight:"16px",letterSpacing:"0.01em",fontWeight:"500"}],"headline-md":["20px",{lineHeight:"28px",letterSpacing:"-0.015em",fontWeight:"600"}],"body-lg":["16px",{lineHeight:"24px",fontWeight:"400"}],"label-lg":["13px",{lineHeight:"18px",letterSpacing:"0.01em",fontWeight:"500"}],"headline-lg-mobile":["24px",{lineHeight:"32px",letterSpacing:"-0.02em",fontWeight:"400"}],caption:["10px",{lineHeight:"14px",letterSpacing:"0.03em",fontWeight:"500"}]}}}};</script></head><body class="bg-[#CECECE] min-h-screen text-on-surface font-body-md text-body-md antialiased p-space-xs sm:p-margin-mobile lg:p-margin"><div class="min-h-[calc(100vh-4rem)] rounded-[28px] bg-gradient-to-b from-canvas-gradient-top to-canvas-gradient-bottom p-space-xs sm:p-space-md lg:p-space-xl flex flex-col relative shadow-[0_16px_40px_-12px_rgba(0,0,0,0.12)]"><header class="w-full flex items-center justify-between gap-space-md pb-space-lg"><div class="flex items-center gap-space-sm"><img alt="Talentor Brand Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB_sazWMWREJbGHgz5jnSk-hmGqXJqI39adIkB8b7wW5MPmJtV9NA5Ons9SVgpqDcw-sIq65Eox8L_PZ3YoS8WmVXDuWEci0nZ-O6hkFt4Vos3XyOBfMnERBFCDIdg6KeqXVrfG6_a2NElBzBjI6tMcuj2c7CX45i1Uec-xDvhTYRRk3dSNyX7MZh_D9AOXn2YB7HmYHOcxlmfRX9E1BiIz9RZaz7VJy-ydIKLhMVVT"/><div class="flex items-center gap-space-xs"><span class="font-headline-sm text-headline-sm text-text-primary tracking-tight font-semibold">talentor</span><span class="bg-surface-card text-text-secondary font-caption text-caption px-space-xs py-space-2xs rounded-full uppercase tracking-wider font-semibold border-border-hairline shadow-sm">AGENT OS</span></div></div><div class="hidden xl:flex items-center bg-surface-card/90 backdrop-blur-md rounded-full p-1.5 shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline"><nav class="flex items-center gap-1" data-active-classes="bg-primary text-on-primary font-semibold shadow-sm"><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="dashboard" href="#">Dashboard</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="agent-team" href="#">Agent Team</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="job-discovery" href="#">Job Discovery</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="recruitment" href="#">Recruitment</a><a aria-current="page" class="px-4 py-2 rounded-full transition-all duration-150 bg-primary text-on-primary font-semibold shadow-sm" data-path="search-mandate" href="#">Search Mandate</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="work-queue" href="#">Work Queue</a><div class="relative group"><button class="flex items-center gap-1 px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" type="button"><span>Settings</span><span class="material-symbols-outlined text-[16px]">expand_more</span></button><div class="absolute right-0 top-full mt-2 w-48 bg-surface-card rounded-2xl p-2 shadow-[0_12px_32px_-4px_rgba(15,23,42,0.12)] border border-border-hairline hidden group-hover:flex flex-col z-50"><a class="px-3 py-2 rounded-xl text-left font-label-md text-label-md text-text-secondary hover:bg-surface-container-high hover:text-text-primary transition-colors" data-path="connections" href="#">Connections</a><a class="px-3 py-2 rounded-xl text-left font-label-md text-label-md text-text-secondary hover:bg-surface-container-high hover:text-text-primary transition-colors" data-path="usage" href="#">Usage &amp; Telemetry</a></div></div></nav></div><div class="flex items-center gap-space-xs sm:gap-space-sm"><button aria-label="Reviews and alerts" class="relative w-11 h-11 rounded-full bg-surface-card flex items-center justify-center text-text-secondary hover:text-text-primary shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-transform hover:-translate-y-0.5" type="button"><span class="material-symbols-outlined text-[20px]">chat_bubble_outline</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-status-warning"></span></button><button aria-label="Notifications" class="relative w-11 h-11 rounded-full bg-surface-card flex items-center justify-center text-text-secondary hover:text-text-primary shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-transform hover:-translate-y-0.5" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-status-success"></span></button><div class="hidden sm:flex items-center bg-surface-card rounded-full p-1 border border-border-hairline shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)]"><button class="px-2.5 py-1 rounded-full font-label-sm text-label-sm text-text-primary font-medium hover:bg-surface-container-low transition-colors" title="Light glass" type="button">Light</button><button class="px-2.5 py-1 rounded-full font-label-sm text-label-sm text-text-tertiary font-medium hover:text-text-primary hover:bg-surface-container-low transition-colors" title="Dark glass" type="button">Dark</button><button class="px-2.5 py-1 rounded-full font-label-sm text-label-sm text-text-tertiary font-medium hover:text-text-primary hover:bg-surface-container-low transition-colors" title="System sync" type="button">Auto</button></div><div class="pl-space-2xs flex items-center"><img alt="Profile" class="w-9 h-9 rounded-full object-cover ring-2 ring-surface-card shadow-sm" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDqq8cG9dZaio3zk2cOA9QTaFIXlkw1k-bO-9ZDv0iw7ejXkxmVTAaJomjcEk7ty8JIIRYsTXrV4j3A9ViJRe9dC5MhtNwlY-dZ_Lqh-OOtTvlCevm98GPi8hBUWa1ltqjuWm8C5WzvLxBShPUA8-RYjr9wznMSflGwl_v6PMlYeQIxPWy8YZPnci3MzSWwm97CY5csEZ-BGA-hftPUJnDwlGmjN0-FgDb4QVpDti-Z"/></div></div></header><div class="flex-1 flex gap-space-lg w-full relative"><aside class="hidden lg:flex flex-col gap-2.5 shrink-0 z-30 pt-1"><nav class="flex flex-col gap-2.5" data-active-classes="bg-primary text-on-primary shadow-md"><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="dashboard" href="#" title="Dashboard"><span class="material-symbols-outlined text-[20px]">grid_view</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="agent-team" href="#" title="Agent Team"><span class="material-symbols-outlined text-[20px]">smart_toy</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="job-discovery" href="#" title="Job Discovery"><span class="material-symbols-outlined text-[20px]">travel_explore</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="recruitment" href="#" title="Recruitment"><span class="material-symbols-outlined text-[20px]">group</span></a><a aria-current="page" class="w-12 h-12 rounded-full flex items-center justify-center border border-border-hairline transition-all hover:-translate-y-0.5 bg-primary text-on-primary shadow-md" data-path="search-mandate" href="#" title="Search Mandate"><span class="material-symbols-outlined text-[20px]">manage_search</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="work-queue" href="#" title="Work Queue"><span class="material-symbols-outlined text-[20px]">format_list_bulleted</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="connections" href="#" title="Settings"><span class="material-symbols-outlined text-[20px]">tune</span></a></nav></aside><div class="flex-1 flex flex-col min-w-0"><div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md"><div class="flex flex-wrap items-center gap-space-xs text-text-secondary font-label-md text-label-md"><span class="text-text-tertiary">Workspace</span><span class="text-text-tertiary">/</span><span class="text-text-primary font-medium">Operations Console</span><span class="mx-2 text-text-tertiary">·</span><div class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-card/80 backdrop-blur-sm rounded-full border border-border-hairline"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm text-text-primary">Singapore operations · Active</span></div></div><div class="flex items-center gap-space-xs"><button class="bg-primary text-on-primary px-space-lg py-2.5 rounded-full font-label-md text-label-md font-medium shadow-md hover:bg-surface-dark-card active:scale-[0.98] transition-all flex items-center gap-1.5" type="button"><span class="material-symbols-outlined text-[18px]">add</span><span>New Task</span></button></div></div><main class="w-full flex-1 flex flex-col min-w-0"><div class="flex flex-col w-full gap-space-xl">
+<!-- Page Header Context -->
+<div class="flex flex-col md:flex-row md:items-end justify-between gap-space-md">
+<div>
+<div class="flex items-center gap-space-xs text-secondary font-label-sm text-label-sm uppercase tracking-wider mb-1">
+<span>APAC Executive Advisory</span>
+<span>•</span>
+<span class="text-status-success font-semibold flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success inline-block"></span> 4 Autonomous Agents Engaged
+        </span>
+</div>
+<h1 class="font-headline-xl text-headline-xl text-text-primary tracking-tight font-light">Search Mandate</h1>
+<p class="font-body-lg text-body-lg text-secondary mt-1">Run client briefs, sourcing, assessments and reviewed client deliverables.</p>
+</div>
+<div class="flex items-center gap-space-sm flex-wrap">
+<button class="bg-surface-card text-text-primary font-label-md text-label-md px-space-md py-2.5 rounded-full shadow-sm hover:bg-surface-container-high transition-all flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px]">verified_user</span>
+<span>Team accounts (administrator)</span>
+</button>
+<button class="bg-primary text-on-primary font-label-md text-label-md px-space-lg py-2.5 rounded-full shadow-md hover:bg-surface-dark-card active:scale-[0.98] transition-all flex items-center gap-2" onclick="document.getElementById('new-mandate-modal').classList.remove('hidden')" type="button">
+<span class="material-symbols-outlined text-[18px]">add_circle</span>
+<span>New mandate</span>
+</button>
+</div>
+</div>
+<!-- Bento Grid: Executive Search Discovery Agent & Telemetry -->
+<div class="grid grid-cols-1 xl:grid-cols-12 gap-space-lg">
+<!-- Main Discovery Card (8 cols) -->
+<div class="xl:col-span-8 bg-surface-card rounded-lg p-space-xl shadow-md relative overflow-hidden flex flex-col justify-between">
+<div class="absolute -right-16 -top-16 w-80 h-80 rounded-full bg-canvas-gradient-bottom/40 blur-3xl pointer-events-none"></div>
+<div>
+<div class="flex flex-wrap items-center justify-between gap-2 mb-space-sm">
+<span class="bg-surface-container-high text-secondary px-3 py-1 rounded-full font-label-sm text-label-sm font-semibold tracking-wide">
+            EXECUTIVE SEARCH DISCOVERY AGENT
+          </span>
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success animate-ping"></span>
+<span class="font-label-sm text-label-sm text-secondary">Real-Time Scraping &amp; Pipeline Matrix</span>
+</div>
+</div>
+<h2 class="font-headline-lg text-headline-lg text-text-primary font-normal tracking-tight">Singapore Executive &amp; Leadership Discovery</h2>
+<p class="font-body-md text-body-md text-secondary mt-1 max-w-2xl">
+          Monitoring public boards and multi-platform aggregators specifically for senior leadership vacancies across SG fintech, deep tech, and APAC regional HQs.
+        </p>
+<!-- Role Quick Presets -->
+<div class="mt-space-lg">
+<label class="block font-label-sm text-label-sm text-secondary uppercase tracking-wider mb-2">Target Seniority &amp; Archetype</label>
+<div class="flex flex-wrap gap-2">
+<button class="role-chip bg-primary text-on-primary px-3.5 py-1.5 rounded-full font-label-md text-label-md shadow-sm transition-all" type="button">👑 C-Suite / CXO</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">👔 Managing Director</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">📈 VP &amp; SVP</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">💻 Head of Engineering</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">💼 Chief Financial Officer</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">🚀 Head of Product</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">🌐 Partner / Principal</button>
+<button class="role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all" type="button">🛡️ General Manager</button>
+</div>
+</div>
+<!-- Filter & Search Matrix -->
+<div class="mt-space-lg bg-surface-container-low p-space-md rounded-2xl flex flex-col md:flex-row items-center gap-space-sm">
+<div class="flex-1 w-full flex items-center bg-surface-card px-space-md py-2.5 rounded-full shadow-sm">
+<span class="material-symbols-outlined text-secondary text-[20px] mr-2">search</span>
+<input class="bg-transparent w-full text-text-primary font-body-md text-body-md focus:outline-none" placeholder="Keywords, tech stacks, or corporate triggers..." type="text" value="Series B+ OR Temasek-backed, Cloud native, MAS regulated"/>
+</div>
+<div class="w-full md:w-auto flex items-center gap-space-xs">
+<select class="bg-surface-card text-text-primary font-label-md text-label-md px-4 py-2.5 rounded-full shadow-sm focus:outline-none cursor-pointer">
+<option>LinkedIn Recruiter + Glassdoor</option>
+<option>MyCareersFuture (SG Gov)</option>
+<option>Direct Career Portals (Tier-1)</option>
+<option>Aggregated Global (eFinancialCareers)</option>
+</select>
+<button class="bg-primary text-on-primary font-label-md text-label-md px-space-lg py-2.5 rounded-full shadow-sm hover:bg-surface-dark-card active:scale-[0.98] transition-all whitespace-nowrap flex items-center gap-2" type="button">
+<span class="material-symbols-outlined text-[18px]">radar</span>
+<span>Queue Executive Scan Now</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Discovered Executive Vacancies Live Feed preview -->
+<div class="mt-space-lg pt-space-md">
+<div class="flex items-center justify-between mb-3">
+<span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Recently Flagged Leadership Openings</span>
+<span class="font-caption text-caption text-secondary">Updated 8 mins ago</span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<!-- Item 1 -->
+<div class="bg-surface-container-low hover:bg-surface-container-high transition-all p-space-md rounded-2xl flex flex-col justify-between">
+<div>
+<div class="flex items-start justify-between gap-2">
+<div>
+<span class="inline-block bg-brand-accent-mint/30 text-text-primary text-[10px] font-semibold px-2 py-0.5 rounded-md font-label-sm">CONFIRMED VACANCY</span>
+<h3 class="font-headline-sm text-headline-sm text-text-primary mt-1 font-semibold">Chief Technology Officer</h3>
+<p class="font-body-sm text-body-sm text-secondary">Fintech Unicorn (Payments &amp; FX) • Singapore CBD</p>
+</div>
+<span class="material-symbols-outlined text-secondary text-[20px]">bookmark_border</span>
+</div>
+<p class="font-caption text-caption text-secondary mt-2 line-clamp-2">Autonomous scanning identified departure of founding CTO via SG regulatory filings. Expansion planned for cross-border treasury infrastructure.</p>
+</div>
+<div class="flex items-center justify-between mt-space-md pt-2">
+<span class="font-label-sm text-label-sm text-text-primary font-semibold">S$380k - S$460k + Equity</span>
+<div class="flex items-center gap-1.5">
+<button class="bg-surface-card hover:bg-surface-container text-text-primary font-label-sm text-label-sm px-3 py-1.5 rounded-full transition-all" type="button">Review</button>
+<button class="bg-primary text-on-primary font-label-sm text-label-sm px-3 py-1.5 rounded-full hover:bg-surface-dark-card transition-all" onclick="document.getElementById('new-mandate-modal').classList.remove('hidden')" type="button">New Mandate</button>
+</div>
+</div>
+</div>
+<!-- Item 2 -->
+<div class="bg-surface-container-low hover:bg-surface-container-high transition-all p-space-md rounded-2xl flex flex-col justify-between">
+<div>
+<div class="flex items-start justify-between gap-2">
+<div>
+<span class="inline-block bg-brand-accent-mint/30 text-text-primary text-[10px] font-semibold px-2 py-0.5 rounded-md font-label-sm">EXPANSION MANDATE</span>
+<h3 class="font-headline-sm text-headline-sm text-text-primary mt-1 font-semibold">Managing Director, Southeast Asia</h3>
+<p class="font-body-sm text-body-sm text-secondary">Global Logistics &amp; Automation • Changi Business Park</p>
+</div>
+<span class="material-symbols-outlined text-secondary text-[20px]">bookmark_border</span>
+</div>
+<p class="font-caption text-caption text-secondary mt-2 line-clamp-2">New regional entity setup authorized in Singapore. P&amp;L ownership across 6 ASEAN jurisdictions, smart robotics warehouse supply chain rollout.</p>
+</div>
+<div class="flex items-center justify-between mt-space-md pt-2">
+<span class="font-label-sm text-label-sm text-text-primary font-semibold">S$420k - S$520k + Bonus</span>
+<div class="flex items-center gap-1.5">
+<button class="bg-surface-card hover:bg-surface-container text-text-primary font-label-sm text-label-sm px-3 py-1.5 rounded-full transition-all" type="button">Review</button>
+<button class="bg-primary text-on-primary font-label-sm text-label-sm px-3 py-1.5 rounded-full hover:bg-surface-dark-card transition-all" onclick="document.getElementById('new-mandate-modal').classList.remove('hidden')" type="button">New Mandate</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Side Intelligence / Metric Card (4 cols) -->
+<div class="xl:col-span-4 flex flex-col gap-space-lg">
+<!-- Dark Card Spotlight -->
+<div class="bg-surface-dark-card text-on-primary rounded-lg p-space-xl shadow-xl relative overflow-hidden flex flex-col justify-between h-full">
+<div>
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm uppercase tracking-widest text-on-primary-container">AGENT METRICS</span>
+<span class="bg-status-success/20 text-status-success text-[10px] font-semibold px-2 py-0.5 rounded-full">OPTIMAL ACCURACY</span>
+</div>
+<h3 class="font-headline-md text-headline-md text-on-primary mt-space-md font-normal">Autonomous Executive Pipeline Health</h3>
+<p class="font-body-sm text-body-sm text-inverse-primary mt-1">Sourcing speed for C-Suite roles has accelerated by 3.8x compared to standard Q3 baseline.</p>
+<div class="my-space-lg p-space-md rounded-2xl bg-primary-container/80 flex items-center justify-between">
+<div>
+<div class="font-caption text-caption text-on-primary-container">TOTAL SHORTLISTED</div>
+<div class="font-headline-lg text-headline-lg font-light text-on-primary">48 <span class="text-sm font-normal text-status-success">+12%</span></div>
+</div>
+<div class="text-right">
+<div class="font-caption text-caption text-on-primary-container">AVG TIME TO PANEL</div>
+<div class="font-headline-lg text-headline-lg font-light text-on-primary">11.4 <span class="text-sm font-normal text-text-secondary">days</span></div>
+</div>
+</div>
+<!-- Mini Inline Chart: Conversion Funnel -->
+<div class="space-y-2">
+<div class="flex justify-between font-label-sm text-label-sm text-inverse-primary">
+<span>Public Discovery Index</span>
+<span>89% Signal Precision</span>
+</div>
+<div class="w-full bg-primary-container h-2 rounded-full overflow-hidden">
+<div class="bg-brand-accent-mint h-full rounded-full" style="width: 89%"></div>
+</div>
+<div class="flex justify-between font-label-sm text-label-sm text-inverse-primary pt-2">
+<span>EP / COMPASS Pass Assessment</span>
+<span>100% Pre-vetted</span>
+</div>
+<div class="w-full bg-primary-container h-2 rounded-full overflow-hidden">
+<div class="bg-status-success h-full rounded-full" style="width: 100%"></div>
+</div>
+</div>
+</div>
+<div class="mt-space-xl pt-space-md">
+<div class="flex items-center gap-3">
+<img class="w-10 h-10 rounded-full object-cover shadow-sm" data-alt="Close up photograph of a professional female executive advisor in Singapore with minimalist corporate background, natural ambient lighting, neutral tones" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBkOSukCKCi62MPcpfbdnozzX_yYY_Upi58M4yvhp26iGZrF5YMhzxpECsRz1oQIId2Stqq17Z5gn_u1gr65G7cahhiwtxCZGQm8UMeeclgQaTEE2NlM9fAPgPD-Wx3dZa5EwrCbCGxH2dW_JxqG8jjfjnKkZmd5SwpDsC2mnb0_KDxW4tin6FwJuFIvC8b_6BesQ6VFQi0N3jwW4CM5QhhbTPi_oH0UF6zkJowKIId"/>
+<div>
+<div class="font-label-md text-label-md text-on-primary font-medium">Elcan Vance</div>
+<div class="font-caption text-caption text-on-primary-container">Managing Partner, Executive Retained Practice</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Main Mandate Table Section -->
+<div class="bg-surface-card rounded-lg p-space-xl shadow-md flex flex-col gap-space-md">
+<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm pb-2">
+<div>
+<h2 class="font-headline-md text-headline-md text-text-primary tracking-tight font-normal">Active Search Mandates</h2>
+<p class="font-body-sm text-body-sm text-secondary">Manage candidate pipelines, client calibration reports, and stakeholder portals.</p>
+</div>
+<div class="flex items-center gap-space-xs">
+<div class="bg-surface-container-low px-3 py-1.5 rounded-full flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-secondary">tune</span>
+<span class="font-label-sm text-label-sm text-text-primary font-medium">All Types (3 Active)</span>
+</div>
+<div class="bg-surface-container-low px-3 py-1.5 rounded-full flex items-center gap-2">
+<span class="material-symbols-outlined text-[16px] text-secondary">sort</span>
+<span class="font-label-sm text-label-sm text-text-primary font-medium">Recently Updated</span>
+</div>
+</div>
+</div>
+<!-- Table Responsive Container -->
+<div class="overflow-x-auto">
+<table class="w-full text-left">
+<thead>
+<tr class="text-secondary font-label-sm text-label-sm uppercase tracking-wider bg-surface-container-low/60 rounded-xl">
+<th class="py-3.5 px-4 font-semibold rounded-l-xl">Mandate Title</th>
+<th class="py-3.5 px-4 font-semibold">Client / Owner</th>
+<th class="py-3.5 px-4 font-semibold">Type</th>
+<th class="py-3.5 px-4 font-semibold">Autonomous Pipeline</th>
+<th class="py-3.5 px-4 font-semibold">Status</th>
+<th class="py-3.5 px-4 font-semibold text-right rounded-r-xl">Access</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-transparent font-body-sm text-body-sm">
+<!-- Row 1 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-4 px-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-2xl bg-canvas-gradient-bottom/50 flex items-center justify-center text-primary font-semibold text-xs shrink-0 shadow-sm">
+                  GXS
+                </div>
+<div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold group-hover:text-primary transition-colors">CTO Search - GXS Digital Bank</div>
+<div class="font-caption text-caption text-secondary">ID: MND-SG-2024-88 • High Confidentiality (Strict NDAs)</div>
+</div>
+</div>
+</td>
+<td class="py-4 px-4">
+<div class="font-label-md text-label-md text-text-primary font-medium">GXS Bank Pte. Ltd.</div>
+<div class="font-caption text-caption text-secondary">Lead: Denise Low (Director)</div>
+</td>
+<td class="py-4 px-4">
+<span class="bg-surface-container text-text-primary px-3 py-1 rounded-full font-label-sm text-label-sm whitespace-nowrap">
+                Executive search
+              </span>
+</td>
+<td class="py-4 px-4">
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="bg-surface-container-low text-text-primary px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">14 longlist</span>
+<span class="text-secondary font-caption">•</span>
+<span class="bg-brand-accent-mint/30 text-text-primary px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">3 shortlist</span>
+<span class="text-secondary font-caption">•</span>
+<span class="bg-status-success/20 text-status-success px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">1 offer</span>
+</div>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-status-success/10 text-status-success font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success"></span>
+                Active
+              </span>
+</td>
+<td class="py-4 px-4 text-right">
+<button class="bg-primary text-on-primary hover:bg-surface-dark-card font-label-sm text-label-sm px-4 py-2 rounded-full transition-all shadow-sm" onclick="toggleWorkspaceDrawer('CTO Search - GXS Digital Bank')" type="button">
+                Open Workspace
+              </button>
+</td>
+</tr>
+<!-- Row 2 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-4 px-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-2xl bg-canvas-gradient-top/60 flex items-center justify-center text-primary font-semibold text-xs shrink-0 shadow-sm">
+                  SWF
+                </div>
+<div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold group-hover:text-primary transition-colors">Head of AI Infrastructure - Sovereign Wealth Fund SG</div>
+<div class="font-caption text-caption text-secondary">ID: MND-SG-2024-91 • Retained Advisory</div>
+</div>
+</div>
+</td>
+<td class="py-4 px-4">
+<div class="font-label-md text-label-md text-text-primary font-medium">Temasek/GIC Entity</div>
+<div class="font-caption text-caption text-secondary">Lead: Aaron Tan (Principal)</div>
+</td>
+<td class="py-4 px-4">
+<span class="bg-surface-container text-text-primary px-3 py-1 rounded-full font-label-sm text-label-sm whitespace-nowrap">
+                Executive search
+              </span>
+</td>
+<td class="py-4 px-4">
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="bg-surface-container-low text-text-primary px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">22 longlist</span>
+<span class="text-secondary font-caption">•</span>
+<span class="bg-brand-accent-mint/30 text-text-primary px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">5 shortlist</span>
+<span class="text-secondary font-caption">•</span>
+<span class="bg-surface-container-low text-secondary px-2.5 py-0.5 rounded-full font-caption text-caption">0 offer</span>
+</div>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-status-warning/15 text-status-warning font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-status-warning"></span>
+                Briefing
+              </span>
+</td>
+<td class="py-4 px-4 text-right">
+<button class="bg-primary text-on-primary hover:bg-surface-dark-card font-label-sm text-label-sm px-4 py-2 rounded-full transition-all shadow-sm" onclick="toggleWorkspaceDrawer('Head of AI Infrastructure - Sovereign Wealth Fund SG')" type="button">
+                Open Workspace
+              </button>
+</td>
+</tr>
+<!-- Row 3 -->
+<tr class="hover:bg-surface-container-low/70 transition-colors group">
+<td class="py-4 px-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-2xl bg-secondary-container flex items-center justify-center text-primary font-semibold text-xs shrink-0 shadow-sm">
+                  AWX
+                </div>
+<div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold group-hover:text-primary transition-colors">VP Engineering - Airwallex SG</div>
+<div class="font-caption text-caption text-secondary">ID: MND-SG-2024-74 • Global Platform Engineering</div>
+</div>
+</div>
+</td>
+<td class="py-4 px-4">
+<div class="font-label-md text-label-md text-text-primary font-medium">Airwallex Singapore</div>
+<div class="font-caption text-caption text-secondary">Lead: Sarah Lin (VP Search)</div>
+</td>
+<td class="py-4 px-4">
+<span class="bg-surface-container text-text-primary px-3 py-1 rounded-full font-label-sm text-label-sm whitespace-nowrap">
+                Professional search
+              </span>
+</td>
+<td class="py-4 px-4">
+<div class="flex items-center gap-1.5 flex-wrap">
+<span class="bg-surface-container-low text-text-primary px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">31 longlist</span>
+<span class="text-secondary font-caption">•</span>
+<span class="bg-brand-accent-mint/30 text-text-primary px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">6 shortlist</span>
+<span class="text-secondary font-caption">•</span>
+<span class="bg-status-success/20 text-status-success px-2.5 py-0.5 rounded-full font-caption text-caption font-semibold">2 completed</span>
+</div>
+</td>
+<td class="py-4 px-4">
+<span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-status-info/10 text-status-info font-label-sm text-label-sm font-semibold">
+<span class="w-1.5 h-1.5 rounded-full bg-status-info"></span>
+                Completed
+              </span>
+</td>
+<td class="py-4 px-4 text-right">
+<button class="bg-primary text-on-primary hover:bg-surface-dark-card font-label-sm text-label-sm px-4 py-2 rounded-full transition-all shadow-sm" onclick="toggleWorkspaceDrawer('VP Engineering - Airwallex SG')" type="button">
+                Open Workspace
+              </button>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Detailed Workspace Preview Drawer (Expanded Active Mandate View) -->
+<div class="bg-surface-card rounded-lg p-space-xl shadow-xl flex flex-col gap-space-lg" id="workspace-preview-drawer">
+<div class="flex flex-col lg:flex-row lg:items-center justify-between gap-space-md pb-space-sm">
+<div class="flex items-start gap-4">
+<div class="w-12 h-12 rounded-2xl bg-canvas-gradient-bottom flex items-center justify-center text-primary font-bold text-base shadow-sm">
+<span class="material-symbols-outlined">analytics</span>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<span class="font-caption text-caption uppercase tracking-wider text-secondary">ACTIVE WORKSPACE DEEP-DIVE</span>
+<span class="bg-status-success/20 text-status-success text-[10px] font-semibold px-2 py-0.5 rounded-full">SYNCHRONIZED WITH AGENT OS</span>
+</div>
+<h2 class="font-headline-lg text-headline-lg text-text-primary font-semibold mt-0.5" id="active-drawer-title">CTO Search - GXS Digital Bank</h2>
+<p class="font-body-sm text-body-sm text-secondary">Client: GXS Bank Pte. Ltd. • Target Completion: Nov 2024 • Mandate Lead: Denise Low</p>
+</div>
+</div>
+<div class="flex items-center gap-space-xs flex-wrap">
+<button class="bg-surface-container hover:bg-surface-container-high text-text-primary font-label-sm text-label-sm px-4 py-2 rounded-full transition-all flex items-center gap-1.5" type="button">
+<span class="material-symbols-outlined text-[16px]">share</span>
+<span>Share Client Portal</span>
+</button>
+<button class="bg-primary text-on-primary hover:bg-surface-dark-card font-label-sm text-label-sm px-4 py-2 rounded-full transition-all flex items-center gap-1.5 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[16px]">download</span>
+<span>Generate Pack (.pdf)</span>
+</button>
+</div>
+</div>
+<!-- 6 Workspace Navigation Tabs -->
+<div class="flex items-center gap-2 overflow-x-auto pb-1">
+<button class="workspace-subtab-btn bg-primary text-on-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0" onclick="switchWorkspaceSubTab('tab-brief', this)" type="button">1. Brief &amp; Calibration</button>
+<button class="workspace-subtab-btn bg-surface-container text-secondary hover:text-text-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0" onclick="switchWorkspaceSubTab('tab-sourcing', this)" type="button">2. Autonomous Sourcing</button>
+<button class="workspace-subtab-btn bg-surface-container text-secondary hover:text-text-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0" onclick="switchWorkspaceSubTab('tab-pipeline', this)" type="button">3. Pipeline (9 Stages)</button>
+<button class="workspace-subtab-btn bg-surface-container text-secondary hover:text-text-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0" onclick="switchWorkspaceSubTab('tab-assessments', this)" type="button">4. Assessments &amp; Scorecard</button>
+<button class="workspace-subtab-btn bg-surface-container text-secondary hover:text-text-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0" onclick="switchWorkspaceSubTab('tab-review', this)" type="button">5. Client Review Deliverables</button>
+<button class="workspace-subtab-btn bg-surface-container text-secondary hover:text-text-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0" onclick="switchWorkspaceSubTab('tab-activity', this)" type="button">6. Agent Audit &amp; Activity</button>
+</div>
+<!-- Sub-tab Panels -->
+<!-- Tab 1: Brief & Calibration -->
+<div class="workspace-panel block" id="tab-brief">
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-space-md">
+<div class="lg:col-span-2 bg-surface-container-low p-space-lg rounded-2xl flex flex-col gap-space-md">
+<h3 class="font-headline-sm text-headline-sm text-text-primary font-semibold">Client Strategic Brief &amp; Leadership Objectives</h3>
+<p class="font-body-md text-body-md text-secondary">
+            GXS Digital Bank requires a visionary Chief Technology Officer to lead the next evolution of its cloud-native banking platform across Singapore and Malaysia. The individual will oversee 240+ engineers, regulatory compliance reporting under MAS Notice 644/655 (Technology Risk Management), and secure core modernization.
+          </p>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md pt-2">
+<div class="bg-surface-card p-space-md rounded-xl">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary">Critical Non-Negotiables</span>
+<ul class="mt-2 space-y-1.5 font-body-sm text-body-sm text-text-primary">
+<li class="flex items-center gap-2"><span class="material-symbols-outlined text-status-success text-[16px]">check_circle</span> Prior MAS or Tier-1 Asian Central Bank engagement</li>
+<li class="flex items-center gap-2"><span class="material-symbols-outlined text-status-success text-[16px]">check_circle</span> 10+ years driving AWS/GCP high-concurrency microservices</li>
+<li class="flex items-center gap-2"><span class="material-symbols-outlined text-status-success text-[16px]">check_circle</span> Demonstrated culture of hiring and retaining top 1% talent</li>
+</ul>
+</div>
+<div class="bg-surface-card p-space-md rounded-xl">
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary">Compensation Framework</span>
+<div class="mt-2 space-y-1 font-body-sm text-body-sm text-text-primary">
+<div><span class="text-secondary font-medium">Base Range:</span> S$420,000 – S$480,000</div>
+<div><span class="text-secondary font-medium">LTI / Carried Equity:</span> S$300,000 vested over 3 years</div>
+<div><span class="text-secondary font-medium">Relocation:</span> Full executive pack provided if non-local</div>
+</div>
+</div>
+</div>
+</div>
+<div class="bg-surface-container-low p-space-lg rounded-2xl flex flex-col justify-between">
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-primary font-semibold">Stakeholder Sign-Offs</h3>
+<p class="font-caption text-caption text-secondary mt-1">Approval required from Client Chair and Remuneration Committee.</p>
+<div class="mt-space-md space-y-3">
+<div class="flex items-center justify-between p-2.5 bg-surface-card rounded-xl">
+<div class="flex items-center gap-2">
+<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center font-bold text-xs">DL</div>
+<div>
+<div class="font-label-sm text-label-sm font-semibold">Denise Low</div>
+<div class="font-caption text-caption text-secondary">Group CHRO</div>
+</div>
+</div>
+<span class="text-status-success text-xs font-semibold flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">done_all</span> Signed</span>
+</div>
+<div class="flex items-center justify-between p-2.5 bg-surface-card rounded-xl">
+<div class="flex items-center gap-2">
+<div class="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center font-bold text-xs">PK</div>
+<div>
+<div class="font-label-sm text-label-sm font-semibold">Peter Koh</div>
+<div class="font-caption text-caption text-secondary">CEO GXS SG</div>
+</div>
+</div>
+<span class="text-status-success text-xs font-semibold flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">done_all</span> Signed</span>
+</div>
+</div>
+</div>
+<div class="pt-space-md">
+<button class="w-full bg-surface-card hover:bg-surface-container text-text-primary font-label-md text-label-md py-2.5 rounded-full transition-all text-center" type="button">
+              Edit Mandate Specifications
+            </button>
+</div>
+</div>
+</div>
+</div>
+<!-- Tab 2: Autonomous Sourcing -->
+<div class="workspace-panel hidden" id="tab-sourcing">
+<div class="grid grid-cols-1 md:grid-cols-3 gap-space-md">
+<div class="bg-surface-container-low p-space-md rounded-2xl flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm font-semibold text-secondary">SOURCE POOL AGGREGATE</span>
+<span class="bg-status-success/20 text-status-success font-caption px-2 py-0.5 rounded-full">Agent Scanned</span>
+</div>
+<div class="font-headline-lg text-headline-lg font-light text-text-primary">184 Profiles</div>
+<p class="font-body-sm text-body-sm text-secondary">Derived from regional Tier-1 tech entities and digital challenger banks in SG, HK, and Sydney.</p>
+</div>
+<div class="bg-surface-container-low p-space-md rounded-2xl flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm font-semibold text-secondary">AI REPUTATION MATCH</span>
+<span class="bg-brand-accent-mint/30 text-text-primary font-caption px-2 py-0.5 rounded-full">High Confidence</span>
+</div>
+<div class="font-headline-lg text-headline-lg font-light text-text-primary">94.2% Index</div>
+<p class="font-body-sm text-body-sm text-secondary">Candidates scored against peer references, MAS audit track record, and GitHub tech architecture.</p>
+</div>
+<div class="bg-surface-container-low p-space-md rounded-2xl flex flex-col gap-2">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm font-semibold text-secondary">OUTREACH VELOCITY</span>
+<span class="bg-status-info/20 text-status-info font-caption px-2 py-0.5 rounded-full">Automated Confidential</span>
+</div>
+<div class="font-headline-lg text-headline-lg font-light text-text-primary">76% Reply Rate</div>
+<p class="font-body-sm text-body-sm text-secondary">Discreet touchpoints orchestrated across verified WhatsApp executive handles and Signal.</p>
+</div>
+</div>
+</div>
+<!-- Tab 3: Pipeline (9 stage counters) -->
+<div class="workspace-panel hidden" id="tab-pipeline">
+<div class="flex flex-col gap-space-sm">
+<div class="flex items-center justify-between">
+<span class="font-label-sm text-label-sm text-secondary uppercase tracking-wider">Executive Stage Distribution (9 Steps)</span>
+<span class="font-caption text-caption text-secondary">Real-Time Synchronization</span>
+</div>
+<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2">
+<!-- 1. Market Mapping -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">1. Mapping</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">42</div>
+<div class="font-caption text-caption text-secondary">Identified</div>
+</div>
+<!-- 2. Longlist -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">2. Longlist</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">14</div>
+<div class="font-caption text-caption text-secondary">Calibrated</div>
+</div>
+<!-- 3. Outreach -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">3. Outreach</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">9</div>
+<div class="font-caption text-caption text-secondary">Engaged</div>
+</div>
+<!-- 4. Agent Screen -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">4. Screen</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">6</div>
+<div class="font-caption text-caption text-secondary">Evaluated</div>
+</div>
+<!-- 5. Partner Interview -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">5. Partner</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">4</div>
+<div class="font-caption text-caption text-secondary">Vetted</div>
+</div>
+<!-- 6. Shortlist -->
+<div class="bg-brand-accent-mint/30 p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-text-primary uppercase font-semibold">6. Shortlist</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-bold mt-1">3</div>
+<div class="font-caption text-caption text-text-primary">Presented</div>
+</div>
+<!-- 7. Client Panel -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">7. Panel</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">2</div>
+<div class="font-caption text-caption text-secondary">Interviews</div>
+</div>
+<!-- 8. Offer & COMPASS -->
+<div class="bg-status-success/20 p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-status-success uppercase font-semibold">8. Offer</div>
+<div class="font-headline-sm text-headline-sm text-status-success font-bold mt-1">1</div>
+<div class="font-caption text-caption text-status-success">Structuring</div>
+</div>
+<!-- 9. Placement -->
+<div class="bg-surface-container-low p-3 rounded-xl text-center">
+<div class="font-caption text-caption text-secondary uppercase">9. Placed</div>
+<div class="font-headline-sm text-headline-sm text-text-primary font-semibold mt-1">0</div>
+<div class="font-caption text-caption text-secondary">Pending</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Tab 4: Assessments & Scorecard (1-5 Rubric) -->
+<div class="workspace-panel hidden" id="tab-assessments">
+<div class="bg-surface-container-low p-space-lg rounded-2xl flex flex-col gap-space-md">
+<div class="flex items-center justify-between">
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-primary font-semibold">Executive Assessment Rubric (1 - 5 Scaled Weighting)</h3>
+<p class="font-body-sm text-body-sm text-secondary">Validated systematically through automated technical telemetry and panel interviews.</p>
+</div>
+<span class="bg-primary text-on-primary font-label-sm text-label-sm px-3 py-1 rounded-full">Standardized APAC Index</span>
+</div>
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-space-md pt-2">
+<!-- Rubric Item 1 -->
+<div class="bg-surface-card p-space-md rounded-xl flex flex-col justify-between">
+<div>
+<div class="flex justify-between items-center">
+<span class="font-headline-sm text-headline-sm font-semibold">Architectural Rigor</span>
+<span class="font-headline-sm text-headline-sm text-status-success font-bold">4.8 / 5</span>
+</div>
+<p class="font-body-sm text-body-sm text-secondary mt-1">Domain mastery over distributed event-driven systems and resilient financial transactions.</p>
+</div>
+<div class="w-full bg-surface-container h-2 rounded-full mt-3 overflow-hidden">
+<div class="bg-primary h-full" style="width: 96%"></div>
+</div>
+</div>
+<!-- Rubric Item 2 -->
+<div class="bg-surface-card p-space-md rounded-xl flex flex-col justify-between">
+<div>
+<div class="flex justify-between items-center">
+<span class="font-headline-sm text-headline-sm font-semibold">Regulatory &amp; MAS Compliance</span>
+<span class="font-headline-sm text-headline-sm text-status-success font-bold">4.6 / 5</span>
+</div>
+<p class="font-body-sm text-body-sm text-secondary mt-1">Familiarity with cyber defense posture, cloud outsourcing guidelines, and algorithmic audibility.</p>
+</div>
+<div class="w-full bg-surface-container h-2 rounded-full mt-3 overflow-hidden">
+<div class="bg-primary h-full" style="width: 92%"></div>
+</div>
+</div>
+<!-- Rubric Item 3 -->
+<div class="bg-surface-card p-space-md rounded-xl flex flex-col justify-between">
+<div>
+<div class="flex justify-between items-center">
+<span class="font-headline-sm text-headline-sm font-semibold">Executive Leadership &amp; EQ</span>
+<span class="font-headline-sm text-headline-sm text-status-warning font-bold">4.2 / 5</span>
+</div>
+<p class="font-body-sm text-body-sm text-secondary mt-1">Boardroom stakeholder communication and cross-cultural matrixed team alignment.</p>
+</div>
+<div class="w-full bg-surface-container h-2 rounded-full mt-3 overflow-hidden">
+<div class="bg-primary h-full" style="width: 84%"></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Tab 5: Client Review Deliverables -->
+<div class="workspace-panel hidden" id="tab-review">
+<div class="bg-surface-container-low p-space-lg rounded-2xl flex flex-col gap-space-md">
+<h3 class="font-headline-sm text-headline-sm text-text-primary font-semibold">Ready Client Deliverables</h3>
+<p class="font-body-sm text-body-sm text-secondary">Exportable confidential dossiers, comp-benchmarking studies, and reference checks.</p>
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<div class="bg-surface-card p-space-md rounded-xl flex items-center justify-between">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-[32px] text-secondary">description</span>
+<div>
+<div class="font-label-md text-label-md font-semibold text-text-primary">Executive Shortlist Dossier (v3.2)</div>
+<div class="font-caption text-caption text-secondary">PDF • Generated 2 hours ago • Encrypted</div>
+</div>
+</div>
+<button class="bg-primary text-on-primary px-3 py-1.5 rounded-full font-label-sm text-label-sm" type="button">Download</button>
+</div>
+<div class="bg-surface-card p-space-md rounded-xl flex items-center justify-between">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-[32px] text-secondary">table_chart</span>
+<div>
+<div class="font-label-md text-label-md font-semibold text-text-primary">Singapore FinTech CTO Compensation Matrix</div>
+<div class="font-caption text-caption text-secondary">Spreadsheet • 42 data points benchmarked</div>
+</div>
+</div>
+<button class="bg-primary text-on-primary px-3 py-1.5 rounded-full font-label-sm text-label-sm" type="button">Download</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Tab 6: Activity & Agent Audit -->
+<div class="workspace-panel hidden" id="tab-activity">
+<div class="bg-surface-container-low p-space-lg rounded-2xl flex flex-col gap-3">
+<div class="flex items-center gap-3 font-body-sm text-body-sm">
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+<span class="text-text-primary font-medium">Discovery Agent</span>
+<span class="text-secondary">scraped &amp; verified 3 new executive profiles matching criteria.</span>
+<span class="ml-auto font-caption text-caption text-secondary">14 mins ago</span>
+</div>
+<div class="flex items-center gap-3 font-body-sm text-body-sm">
+<span class="w-2 h-2 rounded-full bg-status-info"></span>
+<span class="text-text-primary font-medium">Rubric Engine</span>
+<span class="text-secondary">computed score of 4.8 for candidate ID-9981 (AWS/MAS capability).</span>
+<span class="ml-auto font-caption text-caption text-secondary">1 hour ago</span>
+</div>
+<div class="flex items-center gap-3 font-body-sm text-body-sm">
+<span class="w-2 h-2 rounded-full bg-status-warning"></span>
+<span class="text-text-primary font-medium">Compliance Agent</span>
+<span class="text-secondary">verified Ministry of Manpower (MOM) COMPASS criteria eligibility.</span>
+<span class="ml-auto font-caption text-caption text-secondary">3 hours ago</span>
+</div>
+</div>
+</div>
+</div>
+<!-- New Search Mandate Modal (Initially Hidden) -->
+<div class="fixed inset-0 z-50 flex items-center justify-center bg-inverse-surface/40 backdrop-blur-sm p-4 hidden" id="new-mandate-modal">
+<div class="bg-surface-card rounded-lg w-full max-w-4xl max-h-[921px] overflow-y-auto p-space-xl shadow-2xl flex flex-col gap-space-lg relative">
+<div class="flex items-start justify-between">
+<div>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-secondary">EXECUTIVE SEARCH STUDIO</span>
+<h2 class="font-headline-lg text-headline-lg text-text-primary font-normal">Initiate New Search Mandate</h2>
+<p class="font-body-sm text-body-sm text-secondary">Configure retained assignment parameters, client confidentiality bounds, and autonomous sourcing heuristics.</p>
+</div>
+<button class="w-9 h-9 rounded-full bg-surface-container flex items-center justify-center text-secondary hover:text-text-primary transition-all" onclick="document.getElementById('new-mandate-modal').classList.add('hidden')" type="button">
+<span class="material-symbols-outlined text-[20px]">close</span>
+</button>
+</div>
+<form class="flex flex-col gap-space-md" onsubmit="event.preventDefault(); document.getElementById('new-mandate-modal').classList.add('hidden');">
+<!-- 2 Column Inputs -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<!-- Mandate Title -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Mandate Title *</label>
+<input class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all" placeholder="e.g. Chief Risk Officer - SEA Digital Asset Exchange" required="" type="text"/>
+</div>
+<!-- Client Dropdown -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Client Enterprise *</label>
+<select class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all cursor-pointer">
+<option>GXS Bank Pte. Ltd.</option>
+<option>Temasek Holdings (Strategic Tech)</option>
+<option>Airwallex Singapore</option>
+<option>Grab Financial Group</option>
+<option>Standard Chartered Nexus</option>
+<option>+ Register New Client Enterprise</option>
+</select>
+</div>
+<!-- Search Type Dropdown -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Search Type *</label>
+<select class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all cursor-pointer">
+<option selected="">Executive search (Retained / C-Suite)</option>
+<option>Professional search (Specialized Technical)</option>
+<option>Standard recruitment (Contingent)</option>
+</select>
+</div>
+<!-- Confidentiality -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Confidentiality Protocol</label>
+<div class="flex items-center gap-2 pt-1">
+<label class="flex items-center gap-2 bg-surface-container-low px-4 py-2 rounded-full cursor-pointer hover:bg-surface-container">
+<input checked="" class="accent-primary" name="confidentiality" type="radio" value="confidential"/>
+<span class="font-label-sm text-label-sm font-medium">Strict Confidential (NDA Required)</span>
+</label>
+<label class="flex items-center gap-2 bg-surface-container-low px-4 py-2 rounded-full cursor-pointer hover:bg-surface-container">
+<input class="accent-primary" name="confidentiality" type="radio" value="standard"/>
+<span class="font-label-sm text-label-sm font-medium">Standard Public</span>
+</label>
+</div>
+</div>
+<!-- Search Owner -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Practice Lead / Partner</label>
+<input class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all" type="text" value="Elcan Vance (Managing Partner)"/>
+</div>
+<!-- Target Compensation Range -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Annual Target Total Remuneration (SGD)</label>
+<input class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all" placeholder="e.g. S$350,000 - S$450,000 + LTI" type="text"/>
+</div>
+</div>
+<!-- Business Objectives Textarea -->
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Client Strategic &amp; Business Objectives</label>
+<textarea class="bg-surface-container-low p-space-md rounded-2xl text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all" placeholder="Outline why this executive mandate exists, what the first 12-month mission entails, and key deliverables..." rows="3"></textarea>
+</div>
+<!-- Success Criteria & Assessment Rubric Input -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Key Success Criteria (Heuristics)</label>
+<input class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all" placeholder="e.g. Led MAS inspection; 0-to-1 Cloud migration" type="text"/>
+</div>
+<div class="flex flex-col gap-1.5">
+<label class="font-label-sm text-label-sm text-text-primary font-semibold">Assessment Rubric Focus (1-5)</label>
+<input class="bg-surface-container-low px-space-md py-2.5 rounded-full text-text-primary font-body-md text-body-md focus:bg-surface-card focus:outline-none transition-all" placeholder="e.g. Governance (30%), Systems Architecture (40%), Team Leadership (30%)" type="text"/>
+</div>
+</div>
+<!-- Action Buttons -->
+<div class="flex items-center justify-end gap-space-sm pt-space-md">
+<button class="bg-surface-container hover:bg-surface-container-high text-text-primary font-label-md text-label-md px-space-lg py-2.5 rounded-full transition-all" onclick="document.getElementById('new-mandate-modal').classList.add('hidden')" type="button">
+            Cancel
+          </button>
+<button class="bg-primary text-on-primary hover:bg-surface-dark-card font-label-md text-label-md px-space-xl py-2.5 rounded-full shadow-md transition-all flex items-center gap-2" type="submit">
+<span class="material-symbols-outlined text-[18px]">rocket_launch</span>
+<span>Launch Mandate Workspace</span>
+</button>
+</div>
+</form>
+</div>
+</div>
+</div>
+<script>
+  function switchWorkspaceSubTab(tabId, clickedBtn) {
+    // Hide all panels
+    const panels = document.querySelectorAll('.workspace-panel');
+    panels.forEach(panel => {
+      panel.classList.add('hidden');
+      panel.classList.remove('block');
+    });
+
+    // Show target panel
+    const target = document.getElementById(tabId);
+    if (target) {
+      target.classList.remove('hidden');
+      target.classList.add('block');
+    }
+
+    // Reset button styles
+    const buttons = document.querySelectorAll('.workspace-subtab-btn');
+    buttons.forEach(btn => {
+      btn.className = 'workspace-subtab-btn bg-surface-container text-secondary hover:text-text-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0';
+    });
+
+    // Highlight active button
+    if (clickedBtn) {
+      clickedBtn.className = 'workspace-subtab-btn bg-primary text-on-primary px-4 py-2 rounded-full font-label-md text-label-md font-medium transition-all shrink-0';
+    }
+  }
+
+  function toggleWorkspaceDrawer(mandateTitle) {
+    const titleEl = document.getElementById('active-drawer-title');
+    if (titleEl && mandateTitle) {
+      titleEl.innerText = mandateTitle;
+    }
+    const drawer = document.getElementById('workspace-preview-drawer');
+    if (drawer) {
+      drawer.scrollIntoView({ behavior: 'smooth' });
+    }
+  }
+
+  // Preset role button clicks
+  document.querySelectorAll('.role-chip').forEach(chip => {
+    chip.addEventListener('click', function() {
+      document.querySelectorAll('.role-chip').forEach(c => {
+        c.className = 'role-chip bg-surface-container text-text-primary hover:bg-surface-container-high px-3.5 py-1.5 rounded-full font-label-md text-label-md transition-all';
+      });
+      this.className = 'role-chip bg-primary text-on-primary px-3.5 py-1.5 rounded-full font-label-md text-label-md shadow-sm transition-all';
+    });
+  });
+</script></main></div></div></div></body></html>

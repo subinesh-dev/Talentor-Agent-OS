@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&amp;family=Plus+Jakarta+Sans:ital,wght@0,200..800;1,200..800&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base{html,body{margin:0;padding:0;}body{overscroll-behavior:none;}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config={darkMode:"class",theme:{extend:{colors:{"primary-fixed":"#e5e2e1","border-subtle":"#D5D8DC","surface-card":"#FFFFFF","surface-container-low":"#f4f3f3","inverse-on-surface":"#f1f1f0","tertiary-container":"#00174b","on-error":"#ffffff","outline-variant":"#c4c7c7","inverse-surface":"#2f3131","on-primary-container":"#858383","on-tertiary-fixed-variant":"#003ea8","tertiary-fixed":"#dbe1ff","surface-dim":"#dadada","status-success":"#22C55E","primary":"#000000","on-secondary":"#ffffff","surface-container-lowest":"#ffffff","tertiary-fixed-dim":"#b4c5ff","inverse-primary":"#c9c6c5","text-primary":"#111111","primary-container":"#1c1b1b","on-error-container":"#93000a","surface-tint":"#5f5e5e","on-secondary-container":"#61646c","error":"#ba1a1a","secondary":"#5b5e66","status-warning":"#E5A340","surface-dark-card":"#18181B","on-tertiary-fixed":"#00174b","on-background":"#1a1c1c","primary-fixed-dim":"#c9c6c5","secondary-fixed":"#e0e2eb","status-error":"#DC5555","brand-accent-mint":"#A6D6C6","surface":"#faf9f9","on-tertiary-container":"#497cff","secondary-container":"#e0e2eb","surface-container-highest":"#e3e2e2","border-hairline":"#E7E7E7","error-container":"#ffdad6","on-surface-variant":"#444748","text-tertiary":"#888B93","surface-container":"#eeeeee","on-surface":"#1a1c1c","on-primary-fixed":"#1c1b1b","status-info":"#3B82F6","on-secondary-fixed-variant":"#43474e","tertiary":"#000000","on-primary-fixed-variant":"#474646","surface-bright":"#faf9f9","surface-container-high":"#e8e8e8","on-primary":"#ffffff","secondary-fixed-dim":"#c4c6cf","surface-variant":"#e3e2e2","canvas-gradient-bottom":"#BCCCE0","text-secondary":"#6B7280","background":"#faf9f9","on-tertiary":"#ffffff","on-secondary-fixed":"#181c22","outline":"#747878","canvas-gradient-top":"#E0E1E3"},borderRadius:{DEFAULT:"1rem",lg:"2rem",xl:"3rem",full:"9999px"},spacing:{"space-sm":"0.75rem","gutter-mobile":"0.75rem",margin:"2rem","space-2xl":"2.5rem","space-xl":"2rem","space-3xl":"3.5rem","space-md":"1rem","margin-mobile":"1rem","space-lg":"1.5rem",gutter:"1.25rem","space-2xs":"0.25rem","space-xs":"0.5rem"},fontFamily:{"body-sm":["Plus Jakarta Sans"],"headline-xl":["Plus Jakarta Sans"],"body-md":["Plus Jakarta Sans"],"label-sm":["DM Sans"],"headline-xl-mobile":["Plus Jakarta Sans"],"headline-sm":["Plus Jakarta Sans"],"headline-lg":["Plus Jakarta Sans"],"label-md":["DM Sans"],"headline-md":["Plus Jakarta Sans"],"body-lg":["Plus Jakarta Sans"],"label-lg":["DM Sans"],"headline-lg-mobile":["Plus Jakarta Sans"],caption:["DM Sans"]},fontSize:{"body-sm":["13px",{lineHeight:"18px",fontWeight:"400"}],"headline-xl":["40px",{lineHeight:"48px",letterSpacing:"-0.03em",fontWeight:"300"}],"body-md":["14px",{lineHeight:"20px",fontWeight:"400"}],"label-sm":["11px",{lineHeight:"14px",letterSpacing:"0.02em",fontWeight:"600"}],"headline-xl-mobile":["28px",{lineHeight:"36px",letterSpacing:"-0.02em",fontWeight:"300"}],"headline-sm":["16px",{lineHeight:"24px",letterSpacing:"-0.01em",fontWeight:"600"}],"headline-lg":["32px",{lineHeight:"40px",letterSpacing:"-0.025em",fontWeight:"400"}],"label-md":["12px",{lineHeight:"16px",letterSpacing:"0.01em",fontWeight:"500"}],"headline-md":["20px",{lineHeight:"28px",letterSpacing:"-0.015em",fontWeight:"600"}],"body-lg":["16px",{lineHeight:"24px",fontWeight:"400"}],"label-lg":["13px",{lineHeight:"18px",letterSpacing:"0.01em",fontWeight:"500"}],"headline-lg-mobile":["24px",{lineHeight:"32px",letterSpacing:"-0.02em",fontWeight:"400"}],caption:["10px",{lineHeight:"14px",letterSpacing:"0.03em",fontWeight:"500"}]}}}};</script></head><body class="bg-[#CECECE] min-h-screen text-on-surface font-body-md text-body-md antialiased p-space-xs sm:p-margin-mobile lg:p-margin"><div class="min-h-[calc(100vh-4rem)] rounded-[28px] bg-gradient-to-b from-canvas-gradient-top to-canvas-gradient-bottom p-space-xs sm:p-space-md lg:p-space-xl flex flex-col relative shadow-[0_16px_40px_-12px_rgba(0,0,0,0.12)]"><header class="w-full flex items-center justify-between gap-space-md pb-space-lg"><div class="flex items-center gap-space-sm"><img alt="Talentor Brand Logo" class="h-8 w-auto object-contain" src="https://lh3.googleusercontent.com/aida-public/AB6AXuB_sazWMWREJbGHgz5jnSk-hmGqXJqI39adIkB8b7wW5MPmJtV9NA5Ons9SVgpqDcw-sIq65Eox8L_PZ3YoS8WmVXDuWEci0nZ-O6hkFt4Vos3XyOBfMnERBFCDIdg6KeqXVrfG6_a2NElBzBjI6tMcuj2c7CX45i1Uec-xDvhTYRRk3dSNyX7MZh_D9AOXn2YB7HmYHOcxlmfRX9E1BiIz9RZaz7VJy-ydIKLhMVVT"/><div class="flex items-center gap-space-xs"><span class="font-headline-sm text-headline-sm text-text-primary tracking-tight font-semibold">talentor</span><span class="bg-surface-card text-text-secondary font-caption text-caption px-space-xs py-space-2xs rounded-full uppercase tracking-wider font-semibold border-border-hairline shadow-sm">AGENT OS</span></div></div><div class="hidden xl:flex items-center bg-surface-card/90 backdrop-blur-md rounded-full p-1.5 shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline"><nav class="flex items-center gap-1" data-active-classes="bg-primary text-on-primary font-semibold shadow-sm"><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="dashboard" href="#">Dashboard</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="agent-team" href="#">Agent Team</a><a aria-current="page" class="px-4 py-2 rounded-full transition-all duration-150 bg-primary text-on-primary font-semibold shadow-sm" data-path="job-discovery" href="#">Job Discovery</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="recruitment" href="#">Recruitment</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="search-mandate" href="#">Search Mandate</a><a class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" data-path="work-queue" href="#">Work Queue</a><div class="relative group"><button class="flex items-center gap-1 px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-all duration-150" type="button"><span>Settings</span><span class="material-symbols-outlined text-[16px]">expand_more</span></button><div class="absolute right-0 top-full mt-2 w-48 bg-surface-card rounded-2xl p-2 shadow-[0_12px_32px_-4px_rgba(15,23,42,0.12)] border border-border-hairline hidden group-hover:flex flex-col z-50"><a class="px-3 py-2 rounded-xl text-left font-label-md text-label-md text-text-secondary hover:bg-surface-container-high hover:text-text-primary transition-colors" data-path="connections" href="#">Connections</a><a class="px-3 py-2 rounded-xl text-left font-label-md text-label-md text-text-secondary hover:bg-surface-container-high hover:text-text-primary transition-colors" data-path="usage" href="#">Usage &amp; Telemetry</a></div></div></nav></div><div class="flex items-center gap-space-xs sm:gap-space-sm"><button aria-label="Reviews and alerts" class="relative w-11 h-11 rounded-full bg-surface-card flex items-center justify-center text-text-secondary hover:text-text-primary shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-transform hover:-translate-y-0.5" type="button"><span class="material-symbols-outlined text-[20px]">chat_bubble_outline</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-status-warning"></span></button><button aria-label="Notifications" class="relative w-11 h-11 rounded-full bg-surface-card flex items-center justify-center text-text-secondary hover:text-text-primary shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-transform hover:-translate-y-0.5" type="button"><span class="material-symbols-outlined text-[20px]">notifications</span><span class="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-status-success"></span></button><div class="hidden sm:flex items-center bg-surface-card rounded-full p-1 border border-border-hairline shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)]"><button class="px-2.5 py-1 rounded-full font-label-sm text-label-sm text-text-primary font-medium hover:bg-surface-container-low transition-colors" title="Light glass" type="button">Light</button><button class="px-2.5 py-1 rounded-full font-label-sm text-label-sm text-text-tertiary font-medium hover:text-text-primary hover:bg-surface-container-low transition-colors" title="Dark glass" type="button">Dark</button><button class="px-2.5 py-1 rounded-full font-label-sm text-label-sm text-text-tertiary font-medium hover:text-text-primary hover:bg-surface-container-low transition-colors" title="System sync" type="button">Auto</button></div><div class="pl-space-2xs flex items-center"><img alt="Profile" class="w-9 h-9 rounded-full object-cover ring-2 ring-surface-card shadow-sm" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDqq8cG9dZaio3zk2cOA9QTaFIXlkw1k-bO-9ZDv0iw7ejXkxmVTAaJomjcEk7ty8JIIRYsTXrV4j3A9ViJRe9dC5MhtNwlY-dZ_Lqh-OOtTvlCevm98GPi8hBUWa1ltqjuWm8C5WzvLxBShPUA8-RYjr9wznMSflGwl_v6PMlYeQIxPWy8YZPnci3MzSWwm97CY5csEZ-BGA-hftPUJnDwlGmjN0-FgDb4QVpDti-Z"/></div></div></header><div class="flex-1 flex gap-space-lg w-full relative"><aside class="hidden lg:flex flex-col gap-2.5 shrink-0 z-30 pt-1"><nav class="flex flex-col gap-2.5" data-active-classes="bg-primary text-on-primary shadow-md"><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="dashboard" href="#" title="Dashboard"><span class="material-symbols-outlined text-[20px]">grid_view</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="agent-team" href="#" title="Agent Team"><span class="material-symbols-outlined text-[20px]">smart_toy</span></a><a aria-current="page" class="w-12 h-12 rounded-full flex items-center justify-center border border-border-hairline transition-all hover:-translate-y-0.5 bg-primary text-on-primary shadow-md" data-path="job-discovery" href="#" title="Job Discovery"><span class="material-symbols-outlined text-[20px]">travel_explore</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="recruitment" href="#" title="Recruitment"><span class="material-symbols-outlined text-[20px]">group</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="search-mandate" href="#" title="Search Mandate"><span class="material-symbols-outlined text-[20px]">manage_search</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="work-queue" href="#" title="Work Queue"><span class="material-symbols-outlined text-[20px]">format_list_bulleted</span></a><a class="w-12 h-12 rounded-full bg-surface-card text-text-secondary hover:text-text-primary flex items-center justify-center shadow-[0_4px_16px_-2px_rgba(17,24,39,0.06)] border border-border-hairline transition-all hover:-translate-y-0.5" data-path="connections" href="#" title="Settings"><span class="material-symbols-outlined text-[20px]">tune</span></a></nav></aside><div class="flex-1 flex flex-col min-w-0"><div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md"><div class="flex flex-wrap items-center gap-space-xs text-text-secondary font-label-md text-label-md"><span class="text-text-tertiary">Workspace</span><span class="text-text-tertiary">/</span><span class="text-text-primary font-medium">Operations Console</span><span class="mx-2 text-text-tertiary">·</span><div class="flex items-center gap-1.5 px-2.5 py-1 bg-surface-card/80 backdrop-blur-sm rounded-full border border-border-hairline"><span class="w-2 h-2 rounded-full bg-status-success animate-pulse"></span><span class="font-label-sm text-label-sm text-text-primary">Singapore operations · Active</span></div></div><div class="flex items-center gap-space-xs"><button class="bg-primary text-on-primary px-space-lg py-2.5 rounded-full font-label-md text-label-md font-medium shadow-md hover:bg-surface-dark-card active:scale-[0.98] transition-all flex items-center gap-1.5" type="button"><span class="material-symbols-outlined text-[18px]">add</span><span>New Task</span></button></div></div><main class="w-full flex-1 flex flex-col min-w-0"><div class="flex flex-col w-full">
+<!-- Title & Editorial Banner -->
+<div class="flex flex-col lg:flex-row lg:items-end justify-between gap-space-md mb-space-xl">
+<div class="max-w-3xl">
+<div class="flex items-center gap-2 mb-1.5">
+<span class="w-2 h-2 rounded-full bg-status-success animate-ping"></span>
+<span class="font-label-sm text-label-sm uppercase tracking-widest text-text-tertiary">Realtime Crawler Node · SG-CENTRAL-01</span>
+</div>
+<h1 class="font-headline-xl text-headline-xl text-text-primary tracking-tight">Job Discovery</h1>
+<p class="font-body-lg text-body-lg text-text-secondary mt-1">Follow automated Singapore job searches, review discoveries and manage public sources.</p>
+</div>
+<!-- Quick Metrics Strip -->
+<div class="flex items-center gap-space-sm bg-surface-card rounded-full px-space-md py-space-xs shadow-sm">
+<div class="flex items-center gap-2 px-3 py-1 bg-surface-container-low rounded-full">
+<span class="material-symbols-outlined text-[16px] text-text-primary">radar</span>
+<span class="font-label-sm text-label-sm text-text-primary">14 Boards Active</span>
+</div>
+<div class="flex items-center gap-2 px-3 py-1 bg-surface-container-low rounded-full">
+<span class="material-symbols-outlined text-[16px] text-status-warning">pending_actions</span>
+<span class="font-label-sm text-label-sm text-text-primary">8 Under Review</span>
+</div>
+<div class="flex items-center gap-2 px-3 py-1 bg-brand-accent-mint/30 rounded-full">
+<span class="material-symbols-outlined text-[16px] text-text-primary">bolt</span>
+<span class="font-label-sm text-label-sm text-text-primary">0 Gemini Overhead</span>
+</div>
+</div>
+</div>
+<!-- Primary Grid Orchestration -->
+<div class="grid grid-cols-1 xl:grid-cols-12 gap-space-lg">
+<!-- Left Column (Panels A & B) -->
+<div class="xl:col-span-7 flex flex-col gap-space-lg">
+<!-- Panel A: Singapore Job Discovery (Live Monitoring) -->
+<section class="bg-surface-card rounded-lg p-space-lg shadow-md flex flex-col relative overflow-hidden">
+<!-- Ambient decorative pulse -->
+<div class="absolute -right-20 -top-20 w-64 h-64 bg-canvas-gradient-bottom/20 rounded-full blur-3xl pointer-events-none"></div>
+<div class="flex items-start justify-between gap-4 pb-space-md">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary shadow-sm">
+<span class="material-symbols-outlined text-[22px]">travel_explore</span>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-text-primary">Singapore Job Discovery</h2>
+<span class="px-2 py-0.5 rounded-full bg-status-success/15 text-text-primary font-label-sm text-label-sm flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success"></span>
+                  Live
+                </span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary">Automated domestic crawler daemon across ATS endpoints</p>
+</div>
+</div>
+<button class="w-8 h-8 rounded-full bg-surface-container-low hover:bg-surface-container-high flex items-center justify-center text-text-secondary transition-transform" id="togglePanelA" type="button">
+<span class="material-symbols-outlined text-[20px]" id="toggleIconA">expand_less</span>
+</button>
+</div>
+<div class="flex flex-col gap-space-md transition-all duration-300" id="contentPanelA">
+<!-- Action Controls Bar -->
+<div class="p-space-md bg-surface-container-low rounded-xl flex flex-wrap items-center justify-between gap-space-md">
+<div class="flex flex-wrap items-center gap-space-md">
+<button class="bg-primary text-on-primary px-5 py-2.5 rounded-full font-label-md text-label-md flex items-center gap-2 shadow-sm hover:bg-surface-dark-card active:scale-[0.98] transition-all" id="scanNowBtn" type="button">
+<span class="material-symbols-outlined text-[18px]">sync</span>
+<span>Scan now</span>
+</button>
+<!-- Discovery Toggle -->
+<div class="flex items-center gap-2.5 bg-surface-card px-3 py-1.5 rounded-full shadow-sm">
+<span class="font-label-sm text-label-sm text-text-primary">Auto-discovery</span>
+<label class="relative inline-flex items-center cursor-pointer">
+<input checked="" class="sr-only peer" id="autoDiscoveryToggle" type="checkbox"/>
+<div class="w-9 h-5 bg-surface-container-highest peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-card after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary"></div>
+</label>
+</div>
+</div>
+<!-- Interval Select -->
+<div class="flex flex-col items-end">
+<div class="flex items-center gap-2 bg-surface-card rounded-full px-3 py-1.5 shadow-sm">
+<span class="material-symbols-outlined text-[16px] text-text-secondary">schedule</span>
+<select class="bg-transparent font-label-sm text-label-sm text-text-primary outline-none cursor-pointer">
+<option selected="">Scan employer boards every 1 hour</option>
+<option>Scan employer boards every 3 hours</option>
+<option>Scan employer boards every 6 hours</option>
+<option>Daily consolidated run (02:00 SGT)</option>
+</select>
+</div>
+<span class="font-caption text-caption text-text-tertiary mt-1">Scheduled collection runs via backend worker; 0 Gemini tokens</span>
+</div>
+</div>
+<!-- Live Activity Bento Cards -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-space-sm">
+<!-- Where -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between text-text-secondary mb-2">
+<span class="font-caption text-caption uppercase tracking-wider font-semibold">Active Targets</span>
+<span class="material-symbols-outlined text-[18px] text-status-info">domain</span>
+</div>
+<p class="font-body-md text-body-md text-text-primary font-medium">Shopee SG, Grab Holdings</p>
+<div class="mt-2 flex items-center gap-1.5">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high font-caption text-caption text-text-secondary">Greenhouse</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high font-caption text-caption text-text-secondary">Lever</span>
+</div>
+</div>
+<!-- What -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between text-text-secondary mb-2">
+<span class="font-caption text-caption uppercase tracking-wider font-semibold">Daemon Action</span>
+<span class="material-symbols-outlined text-[18px] text-status-success">tune</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-primary">Collecting vacancies, verifying SG postal radius, deduplicating</p>
+<div class="mt-2 flex items-center gap-1.5 text-status-success font-caption text-caption">
+<span class="w-1.5 h-1.5 rounded-full bg-status-success"></span>
+<span>Active thread: PID #4092</span>
+</div>
+</div>
+<!-- Decision -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm flex flex-col justify-between">
+<div class="flex items-center justify-between text-text-secondary mb-2">
+<span class="font-caption text-caption uppercase tracking-wider font-semibold">Decision Queue</span>
+<span class="material-symbols-outlined text-[18px] text-status-warning">assignment_late</span>
+</div>
+<div>
+<span class="font-headline-md text-headline-md text-text-primary font-semibold">8 jobs</span>
+<p class="font-body-sm text-body-sm text-text-secondary">Awaiting recruiter qualification</p>
+</div>
+<a class="mt-2 text-status-info font-label-sm text-label-sm hover:underline flex items-center gap-1" href="#discoveredJobsSection">
+                Jump to queue <span class="material-symbols-outlined text-[14px]">pixel_4_4xl_4a_5_5a_5g</span>
+</a>
+</div>
+</div>
+<!-- Notice Status Bar -->
+<div class="px-4 py-2.5 rounded-full bg-surface-container-low flex flex-wrap items-center justify-between text-text-secondary font-label-sm text-label-sm gap-2">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+<span class="text-text-primary font-medium">Schedule enabled</span>
+<span class="text-text-tertiary">•</span>
+<span>Worker connected (sg-node-west-04)</span>
+</div>
+<div class="flex items-center gap-3">
+<span class="text-status-warning font-medium">8 pending pipeline inclusions</span>
+<span class="text-text-tertiary">Updated 3m ago</span>
+</div>
+</div>
+<!-- Timeline Accordion -->
+<div class="bg-surface-container-low rounded-xl p-space-md">
+<div class="flex items-center justify-between cursor-pointer" id="activityHeader">
+<div class="flex items-center gap-2 text-text-primary font-label-md text-label-md font-semibold">
+<span class="material-symbols-outlined text-[18px] text-text-secondary">timeline</span>
+<span>Recent Discovery Execution Stream</span>
+</div>
+<span class="material-symbols-outlined text-[18px] text-text-secondary transition-transform" id="activityChevron">expand_more</span>
+</div>
+<div class="mt-3 flex flex-col gap-2.5 pt-2" id="activityTimeline">
+<div class="flex items-start gap-3 text-body-sm font-body-sm">
+<div class="w-6 h-6 rounded-full bg-status-info/10 text-status-info flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">autorenew</span>
+</div>
+<div class="flex-1 flex items-center justify-between">
+<span class="text-text-primary font-medium">Scan started on Grab Holdings (Greenhouse payload: 42 fetched)</span>
+<span class="text-text-tertiary font-caption text-caption">Just now</span>
+</div>
+</div>
+<div class="flex items-start gap-3 text-body-sm font-body-sm">
+<div class="w-6 h-6 rounded-full bg-status-success/15 text-status-success flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">check</span>
+</div>
+<div class="flex-1 flex items-center justify-between">
+<span class="text-text-primary">Job approved: <strong class="font-medium">Staff Distributed Systems Engineer</strong> → Recruitment</span>
+<span class="text-text-tertiary font-caption text-caption">18m ago</span>
+</div>
+</div>
+<div class="flex items-start gap-3 text-body-sm font-body-sm">
+<div class="w-6 h-6 rounded-full bg-brand-accent-mint text-text-primary flex items-center justify-center shrink-0 mt-0.5">
+<span class="material-symbols-outlined text-[14px]">add_link</span>
+</div>
+<div class="flex-1 flex items-center justify-between">
+<span class="text-text-primary">Source added: <strong class="font-medium">Airwallex (Ashby API)</strong> assigned to schedule</span>
+<span class="text-text-tertiary font-caption text-caption">1h ago</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<!-- Panel B: Sources and Coverage -->
+<section class="bg-surface-card rounded-lg p-space-lg shadow-md flex flex-col">
+<div class="flex flex-wrap items-center justify-between gap-space-sm mb-space-md">
+<div>
+<div class="flex items-center gap-2">
+<h2 class="font-headline-sm text-headline-sm text-text-primary">Sources and Coverage</h2>
+<span class="px-2.5 py-0.5 rounded-full bg-surface-container-high text-text-primary font-label-sm text-label-sm font-semibold">14 configured</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary mt-0.5">Custom career board watchers mapped with Singapore regex geo-fencing</p>
+</div>
+<button class="bg-surface-card text-text-primary px-4 py-2 rounded-full font-label-md text-label-md shadow-sm hover:bg-surface-container-low transition-colors flex items-center gap-1.5" id="showAddBoardBtn" type="button">
+<span class="material-symbols-outlined text-[16px]">add_circle</span>
+<span>Add monitored board</span>
+</button>
+</div>
+<!-- Add Board Interactive Form (collapsible drawer) -->
+<div class="hidden mb-space-md p-space-md bg-surface-container-low rounded-xl flex flex-col gap-3 transition-all" id="addBoardForm">
+<div class="flex items-center justify-between">
+<span class="font-label-md text-label-md font-semibold text-text-primary">Configure New Ingestion Source</span>
+<button class="text-text-tertiary hover:text-text-primary" id="closeAddBoardBtn" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+<div>
+<label class="block font-label-sm text-label-sm text-text-secondary mb-1">Discovery Platform</label>
+<select class="w-full bg-surface-card px-3 py-2 rounded-xl text-text-primary font-body-sm text-body-sm outline-none shadow-sm">
+<option>Multi-Platform Aggregator</option>
+<option>Greenhouse (board token)</option>
+<option>Lever (site identifier)</option>
+<option>Ashby (organization slug)</option>
+<option>Workday SG Portal</option>
+</select>
+</div>
+<div>
+<label class="block font-label-sm text-label-sm text-text-secondary mb-1">Board or Search Identifier</label>
+<input class="w-full bg-surface-card px-3 py-2 rounded-xl text-text-primary font-body-sm text-body-sm outline-none shadow-sm" placeholder="e.g. grab, seaboard, carousellsg" type="text"/>
+</div>
+</div>
+<div class="flex justify-end gap-2 pt-1">
+<button class="px-4 py-1.5 rounded-full font-label-sm text-label-sm text-text-secondary hover:text-text-primary" id="cancelAddBtn" type="button">Cancel</button>
+<button class="bg-primary text-on-primary px-4 py-1.5 rounded-full font-label-sm text-label-sm font-semibold hover:bg-surface-dark-card shadow-sm" type="button">Confirm &amp; Validate</button>
+</div>
+</div>
+<!-- Monitored Boards List -->
+<div class="flex flex-col gap-space-sm">
+<!-- Board 1: Grab -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-status-success/15 flex items-center justify-center text-text-primary font-headline-sm text-headline-sm font-semibold">
+                G
+              </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-text-primary">Grab Holdings</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high font-caption text-caption text-text-secondary">Greenhouse</span>
+</div>
+<div class="flex items-center gap-3 font-caption text-caption text-text-tertiary mt-1">
+<span>Last scan: 14m ago</span>
+<span>•</span>
+<span>Next due: 46m</span>
+<span>•</span>
+<span class="text-text-secondary">19 duplicates filtered</span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 self-end sm:self-center">
+<span class="w-2 h-2 rounded-full bg-status-success" title="Healthy response code 200"></span>
+<button class="bg-surface-card text-text-primary hover:bg-surface-container-low px-3 py-1.5 rounded-full font-label-sm text-label-sm shadow-sm transition-transform active:scale-95 flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">refresh</span>
+<span>Queue scan now</span>
+</button>
+</div>
+</div>
+<!-- Board 2: Sea Group -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-status-info/20 flex items-center justify-center text-text-primary font-headline-sm text-headline-sm font-semibold">
+                S
+              </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-text-primary">Sea Group · Shopee</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high font-caption text-caption text-text-secondary">Lever</span>
+</div>
+<div class="flex items-center gap-3 font-caption text-caption text-text-tertiary mt-1">
+<span>Last scan: 38m ago</span>
+<span>•</span>
+<span>Next due: 22m</span>
+<span>•</span>
+<span class="text-text-secondary">42 duplicates filtered</span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 self-end sm:self-center">
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+<button class="bg-surface-card text-text-primary hover:bg-surface-container-low px-3 py-1.5 rounded-full font-label-sm text-label-sm shadow-sm transition-transform active:scale-95 flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">refresh</span>
+<span>Queue scan now</span>
+</button>
+</div>
+</div>
+<!-- Board 3: Carousell -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-status-error/15 flex items-center justify-center text-status-error font-headline-sm text-headline-sm font-semibold">
+                C
+              </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-text-primary">Carousell Group</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high font-caption text-caption text-text-secondary">Ashby</span>
+</div>
+<div class="flex items-center gap-3 font-caption text-caption text-text-tertiary mt-1">
+<span>Last scan: 55m ago</span>
+<span>•</span>
+<span>Next due: 5m</span>
+<span>•</span>
+<span class="text-text-secondary">8 duplicates filtered</span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 self-end sm:self-center">
+<span class="w-2 h-2 rounded-full bg-status-success"></span>
+<button class="bg-surface-card text-text-primary hover:bg-surface-container-low px-3 py-1.5 rounded-full font-label-sm text-label-sm shadow-sm transition-transform active:scale-95 flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">refresh</span>
+<span>Queue scan now</span>
+</button>
+</div>
+</div>
+<!-- Board 4: Razer -->
+<div class="bg-surface-card p-4 rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-brand-accent-mint/40 flex items-center justify-center text-text-primary font-headline-sm text-headline-sm font-semibold">
+                R
+              </div>
+<div>
+<div class="flex items-center gap-2">
+<span class="font-headline-sm text-headline-sm text-text-primary">Razer Singapore HQ</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-high font-caption text-caption text-text-secondary">Multi-Platform</span>
+</div>
+<div class="flex items-center gap-3 font-caption text-caption text-text-tertiary mt-1">
+<span>Last scan: 1h 05m ago</span>
+<span>•</span>
+<span>Next due: Idle queued</span>
+<span>•</span>
+<span class="text-text-secondary">3 duplicates filtered</span>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 self-end sm:self-center">
+<span class="w-2 h-2 rounded-full bg-status-warning" title="Rate limit threshold soft sleep"></span>
+<button class="bg-surface-card text-text-primary hover:bg-surface-container-low px-3 py-1.5 rounded-full font-label-sm text-label-sm shadow-sm transition-transform active:scale-95 flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">refresh</span>
+<span>Queue scan now</span>
+</button>
+</div>
+</div>
+</div>
+</section>
+<!-- Panel D: Public & Multi-Platform Job Sources -->
+<section class="bg-surface-card rounded-lg p-space-lg shadow-md flex flex-col">
+<div class="flex items-center justify-between cursor-pointer" id="panelDHeader">
+<div class="flex items-center gap-3">
+<div class="w-9 h-9 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary">
+<span class="material-symbols-outlined text-[20px]">public</span>
+</div>
+<div>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">Public &amp; Multi-Platform Job Sources</h2>
+<p class="font-body-sm text-body-sm text-text-secondary">National aggregators, government portals (MyCareersFuture), and tech boards</p>
+</div>
+</div>
+<button class="w-8 h-8 rounded-full bg-surface-container-low flex items-center justify-center text-text-secondary transition-transform" type="button">
+<span class="material-symbols-outlined text-[20px]" id="panelDChevron">expand_more</span>
+</button>
+</div>
+<div class="hidden mt-space-md flex-col gap-space-md pt-2" id="panelDContent">
+<!-- Visual Context Card with Atmospheric Data Map / Visual -->
+<div class="relative w-full h-44 rounded-xl overflow-hidden shadow-inner flex flex-col justify-end p-space-md">
+<img class="absolute inset-0 w-full h-full object-cover" data-alt="A clean, minimalist architectural photograph of Singapore's central business district with the Marina Bay financial skyline under soft overcast atmospheric daylight, rendered in cool slate-gray and steel-blue tones matching modern executive fintech aesthetics." src="https://lh3.googleusercontent.com/aida-public/AB6AXuCk5RdFTXMki6H14oQZXnrcmy6Ra68OkHjq9_DPQfNo8t7H5lF_rYIoq_4FKJl218Kmjf1F-IxZKT2xHqSE0suakiq6viJHPE6dAbGBltS2JFykjHDJF8dw-XOPXNntaLm3_FhOeBbqd7DxFqVO0e7PKb9e2gGyDcXhAusJQHglLzIfmkpt-wXKEdOQeIK4tRBaCofb0mIot4ve-2XaWl_9z5-K-XOi56rUAWhzCgOf"/>
+<div class="absolute inset-0 bg-gradient-to-t from-primary/80 via-primary/30 to-transparent"></div>
+<div class="relative z-10 flex flex-wrap items-center justify-between gap-2 text-on-primary">
+<div>
+<span class="font-label-sm text-label-sm uppercase tracking-wider text-brand-accent-mint font-semibold">Singapore Unified Aggregator Feed</span>
+<p class="font-headline-sm text-headline-sm font-semibold">1,490 Qualified Tech Vacancies in Island Territory</p>
+</div>
+<span class="px-3 py-1 rounded-full bg-surface-card/20 backdrop-blur-md font-label-sm text-label-sm">Active Polling</span>
+</div>
+</div>
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
+<div class="p-3.5 bg-surface-container-low rounded-xl flex items-center justify-between">
+<div>
+<span class="font-headline-sm text-headline-sm text-text-primary">MyCareersFuture SG</span>
+<p class="font-caption text-caption text-text-tertiary">MOM Fair Consideration Framework Mirror</p>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-success/15 font-label-sm text-label-sm text-text-primary font-medium">Synced</span>
+</div>
+<div class="p-3.5 bg-surface-container-low rounded-xl flex items-center justify-between">
+<div>
+<span class="font-headline-sm text-headline-sm text-text-primary">Tech in Asia SG Jobs</span>
+<p class="font-caption text-caption text-text-tertiary">Startup &amp; Series B+ domestic postings</p>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-success/15 font-label-sm text-label-sm text-text-primary font-medium">Synced</span>
+</div>
+<div class="p-3.5 bg-surface-container-low rounded-xl flex items-center justify-between">
+<div>
+<span class="font-headline-sm text-headline-sm text-text-primary">eFinancialCareers SG</span>
+<p class="font-caption text-caption text-text-tertiary">Tier-1 Quant &amp; Investment Banking</p>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-status-warning/20 font-label-sm text-label-sm text-text-primary font-medium">Rate Throttled</span>
+</div>
+<div class="p-3.5 bg-surface-container-low rounded-xl flex items-center justify-between">
+<div>
+<span class="font-headline-sm text-headline-sm text-text-primary">NodeJS Custom Webhooks</span>
+<p class="font-caption text-caption text-text-tertiary">Client direct ATS webhook listener</p>
+</div>
+<span class="px-2.5 py-1 rounded-full bg-surface-card font-label-sm text-label-sm text-text-primary font-medium shadow-sm">Listening :8090</span>
+</div>
+</div>
+</div>
+</section>
+</div>
+<!-- Right Column (Panel C: Discovered Jobs Awaiting Approval) -->
+<div class="xl:col-span-5 flex flex-col gap-space-lg" id="discoveredJobsSection">
+<section class="bg-surface-card rounded-lg p-space-lg shadow-md flex flex-col flex-1">
+<!-- Header -->
+<div class="flex items-center justify-between pb-space-md">
+<div class="flex items-center gap-2.5">
+<div class="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary shadow-sm">
+<span class="material-symbols-outlined text-[20px]">inbox</span>
+</div>
+<div>
+<h2 class="font-headline-sm text-headline-sm text-text-primary">Discovered Jobs</h2>
+<p class="font-body-sm text-body-sm text-text-secondary">Verified Singapore vacancies needing human review</p>
+</div>
+</div>
+<div class="px-3 py-1 rounded-full bg-status-warning/20 text-text-primary font-label-sm text-label-sm font-semibold flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-status-warning"></span>
+<span>8 awaiting review</span>
+</div>
+</div>
+<!-- Filter chips for jobs -->
+<div class="flex items-center gap-2 mb-space-md overflow-x-auto pb-1">
+<button class="bg-primary text-on-primary px-3 py-1 rounded-full font-label-sm text-label-sm shrink-0" type="button">All Discovered (8)</button>
+<button class="bg-surface-container-low text-text-secondary hover:text-text-primary px-3 py-1 rounded-full font-label-sm text-label-sm shrink-0" type="button">Engineering (5)</button>
+<button class="bg-surface-container-low text-text-secondary hover:text-text-primary px-3 py-1 rounded-full font-label-sm text-label-sm shrink-0" type="button">Product (2)</button>
+<button class="bg-surface-container-low text-text-secondary hover:text-text-primary px-3 py-1 rounded-full font-label-sm text-label-sm shrink-0" type="button">Executive (1)</button>
+</div>
+<!-- Job Discovery List -->
+<div class="flex flex-col gap-space-md">
+<!-- Job 1 (Grab) -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col gap-3 group">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-center gap-3">
+<div class="w-11 h-11 rounded-full bg-surface-container-low flex items-center justify-center text-text-primary font-headline-sm text-headline-sm font-bold">
+                  G
+                </div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-primary group-hover:text-status-info transition-colors">Lead Data Architect</h3>
+<div class="flex items-center gap-2 font-label-sm text-label-sm text-text-secondary mt-0.5">
+<span class="font-semibold text-text-primary">Grab Holdings</span>
+<span>•</span>
+<span class="flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">location_on</span> One-North, Singapore</span>
+</div>
+</div>
+</div>
+<span class="font-label-sm text-label-sm bg-surface-container-high px-2.5 py-1 rounded-full text-text-primary font-medium shrink-0">$14k – $18k SGD</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary line-clamp-2">
+              Oversee high-throughput lakehouse architecture across Southeast Asian mobility, deliveries, and digibank verticals. Requires extensive distributed data systems experience and Trino/Spark mastery.
+            </p>
+<div class="flex flex-wrap items-center gap-1.5 pt-1">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Lakehouse</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Distributed Storage</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Greenhouse Parser</span>
+<span class="ml-auto font-caption text-caption text-text-tertiary">Scanned 14m ago</span>
+</div>
+<!-- Actions -->
+<div class="flex items-center gap-2 pt-2">
+<a class="flex-1 bg-surface-card text-text-primary hover:bg-surface-container-low py-2 rounded-full font-label-sm text-label-sm text-center shadow-sm transition-colors flex items-center justify-center gap-1" href="#" target="_blank">
+<span class="material-symbols-outlined text-[14px]">open_in_new</span>
+<span>Original job announcement</span>
+</a>
+<button class="open-review-btn flex-1 bg-primary text-on-primary hover:bg-surface-dark-card py-2 rounded-full font-label-sm text-label-sm text-center shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">visibility</span>
+<span>Review job</span>
+</button>
+</div>
+</div>
+<!-- Job 2 (Sea Group) -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col gap-3 group">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-center gap-3">
+<div class="w-11 h-11 rounded-full bg-surface-container-low flex items-center justify-center text-text-primary font-headline-sm text-headline-sm font-bold">
+                  S
+                </div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-primary group-hover:text-status-info transition-colors">Principal Systems Engineer</h3>
+<div class="flex items-center gap-2 font-label-sm text-label-sm text-text-secondary mt-0.5">
+<span class="font-semibold text-text-primary">Sea Group · Shopee</span>
+<span>•</span>
+<span class="flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">location_on</span> Science Park, SG</span>
+</div>
+</div>
+</div>
+<span class="font-label-sm text-label-sm bg-surface-container-high px-2.5 py-1 rounded-full text-text-primary font-medium shrink-0">$16k – $22k SGD</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary line-clamp-2">
+              Design and scale underlying bare-metal Kubernetes and storage compute nodes across Shopee's multi-cloud infrastructure. Focus on low-latency e-commerce transaction rails.
+            </p>
+<div class="flex flex-wrap items-center gap-1.5 pt-1">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Bare-metal K8s</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">eBPF</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Lever Ingestion</span>
+<span class="ml-auto font-caption text-caption text-text-tertiary">Scanned 38m ago</span>
+</div>
+<!-- Actions -->
+<div class="flex items-center gap-2 pt-2">
+<a class="flex-1 bg-surface-card text-text-primary hover:bg-surface-container-low py-2 rounded-full font-label-sm text-label-sm text-center shadow-sm transition-colors flex items-center justify-center gap-1" href="#" target="_blank">
+<span class="material-symbols-outlined text-[14px]">open_in_new</span>
+<span>Original job announcement</span>
+</a>
+<button class="open-review-btn flex-1 bg-primary text-on-primary hover:bg-surface-dark-card py-2 rounded-full font-label-sm text-label-sm text-center shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">visibility</span>
+<span>Review job</span>
+</button>
+</div>
+</div>
+<!-- Job 3 (Carousell) -->
+<div class="bg-surface-card p-space-md rounded-xl shadow-sm hover:shadow-md transition-shadow flex flex-col gap-3 group">
+<div class="flex items-start justify-between gap-3">
+<div class="flex items-center gap-3">
+<div class="w-11 h-11 rounded-full bg-surface-container-low flex items-center justify-center text-text-primary font-headline-sm text-headline-sm font-bold">
+                  C
+                </div>
+<div>
+<h3 class="font-headline-sm text-headline-sm text-text-primary group-hover:text-status-info transition-colors">VP Product · Re-commerce</h3>
+<div class="flex items-center gap-2 font-label-sm text-label-sm text-text-secondary mt-0.5">
+<span class="font-semibold text-text-primary">Carousell</span>
+<span>•</span>
+<span class="flex items-center gap-1"><span class="material-symbols-outlined text-[13px]">location_on</span> Tanjong Pagar, SG</span>
+</div>
+</div>
+</div>
+<span class="font-label-sm text-label-sm bg-surface-container-high px-2.5 py-1 rounded-full text-text-primary font-medium shrink-0">Competitive</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary line-clamp-2">
+              Spearhead trust and circular economy monetization strategies across 6 regional markets from Singapore HQ. Lead product squads on luxury authentication and escrow checkout.
+            </p>
+<div class="flex flex-wrap items-center gap-1.5 pt-1">
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Product Leadership</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">C2C Escrow</span>
+<span class="px-2 py-0.5 rounded-md bg-surface-container-low font-caption text-caption text-text-tertiary">Ashby Scraper</span>
+<span class="ml-auto font-caption text-caption text-text-tertiary">Scanned 55m ago</span>
+</div>
+<!-- Actions -->
+<div class="flex items-center gap-2 pt-2">
+<a class="flex-1 bg-surface-card text-text-primary hover:bg-surface-container-low py-2 rounded-full font-label-sm text-label-sm text-center shadow-sm transition-colors flex items-center justify-center gap-1" href="#" target="_blank">
+<span class="material-symbols-outlined text-[14px]">open_in_new</span>
+<span>Original job announcement</span>
+</a>
+<button class="open-review-btn flex-1 bg-primary text-on-primary hover:bg-surface-dark-card py-2 rounded-full font-label-sm text-label-sm text-center shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1" type="button">
+<span class="material-symbols-outlined text-[14px]">visibility</span>
+<span>Review job</span>
+</button>
+</div>
+</div>
+</div>
+<!-- Pagination or Bulk Actions footer -->
+<div class="mt-space-md pt-space-sm flex items-center justify-between text-caption font-caption text-text-tertiary">
+<span>Showing 3 of 8 unassigned discoveries</span>
+<button class="text-text-primary hover:underline font-label-sm text-label-sm font-medium" type="button">Load remaining 5 jobs</button>
+</div>
+</section>
+</div>
+</div>
+<!-- Review Job Modal Overlay & Dialog -->
+<div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-primary/40 backdrop-blur-sm hidden opacity-0 transition-opacity duration-200" id="reviewJobModal">
+<div class="bg-surface-card w-full max-w-2xl rounded-2xl shadow-xl flex flex-col max-h-[921px] overflow-hidden transform scale-95 transition-transform duration-200" id="modalDialog">
+<!-- Modal Header -->
+<div class="p-space-lg pb-space-sm flex items-start justify-between">
+<div class="flex items-center gap-3">
+<div class="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center text-text-primary">
+<span class="material-symbols-outlined text-[20px]">assignment_turned_in</span>
+</div>
+<div>
+<div class="flex items-center gap-2">
+<h3 class="font-headline-md text-headline-md text-text-primary">Review: Lead Data Architect</h3>
+<span class="px-2 py-0.5 rounded-full bg-status-warning/20 font-label-sm text-label-sm text-text-primary font-medium">Prospect Status</span>
+</div>
+<p class="font-body-sm text-body-sm text-text-secondary">Scraped from Grab Holdings ATS · Verified Singapore Location</p>
+</div>
+</div>
+<button class="w-8 h-8 rounded-full bg-surface-container-low hover:bg-surface-container-high flex items-center justify-center text-text-secondary transition-colors" id="closeModalCross" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+<!-- Warning Notice Box -->
+<div class="mx-space-lg my-1 p-3 bg-surface-container-low rounded-xl flex items-start gap-2.5">
+<span class="material-symbols-outlined text-[18px] text-status-warning shrink-0 mt-0.5">info</span>
+<p class="font-caption text-caption text-text-secondary">
+<strong class="text-text-primary font-medium">Compliance &amp; Workflow Notice:</strong> Approval adds a prospect job to Recruitment. Client confirmation and contact verification remain separate before agent-led candidate reachouts begin.
+        </p>
+</div>
+<!-- Modal Body (Scrollable fields) -->
+<div class="p-space-lg pt-space-sm overflow-y-auto flex flex-col gap-space-md flex-1">
+<!-- Metadata 2x2 grid -->
+<div class="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
+<div class="p-3 bg-surface-container-low rounded-xl">
+<span class="font-caption text-caption uppercase text-text-tertiary block font-semibold">Job Title</span>
+<span class="font-body-md text-body-md font-medium text-text-primary">Lead Data Architect</span>
+</div>
+<div class="p-3 bg-surface-container-low rounded-xl">
+<span class="font-caption text-caption uppercase text-text-tertiary block font-semibold">Posting Company</span>
+<span class="font-body-md text-body-md font-medium text-text-primary">Grab Holdings Limited</span>
+</div>
+<div class="p-3 bg-surface-container-low rounded-xl">
+<span class="font-caption text-caption uppercase text-text-tertiary block font-semibold">Category &amp; Department</span>
+<span class="font-body-md text-body-md font-medium text-text-primary">Enterprise Data &amp; AI Infrastructure</span>
+</div>
+<div class="p-3 bg-surface-container-low rounded-xl">
+<span class="font-caption text-caption uppercase text-text-tertiary block font-semibold">Location &amp; Compensation</span>
+<span class="font-body-md text-body-md font-medium text-text-primary">Singapore (One-North) · $14k – $18k SGD / mo</span>
+</div>
+</div>
+<!-- Published Description -->
+<div>
+<h4 class="font-label-md text-label-md text-text-primary font-semibold mb-1">Published Description</h4>
+<div class="p-3.5 bg-surface-container-low rounded-xl font-body-sm text-body-sm text-text-secondary leading-relaxed">
+            Grab is seeking an exceptional Lead Data Architect to establish modern enterprise lakehouse standards powering our multi-market platform spanning Ride-Hailing, Deliveries, and Digital Financial Services across Southeast Asia. You will partner with principal infrastructure engineers to optimize petabyte-scale data pipelines and ensure sovereign data boundary compliance in accordance with MAS and regional guidelines.
+          </div>
+</div>
+<!-- Requirements List -->
+<div>
+<h4 class="font-label-md text-label-md text-text-primary font-semibold mb-1">Extracted Requirements &amp; Capabilities</h4>
+<ul class="p-3.5 bg-surface-container-low rounded-xl flex flex-col gap-2 font-body-sm text-body-sm text-text-primary">
+<li class="flex items-start gap-2">
+<span class="material-symbols-outlined text-[16px] text-status-success shrink-0 mt-0.5">check_circle</span>
+<span>10+ years architecting enterprise distributed data pipelines (Spark, Trino, Flink, Iceberg/Delta Lake).</span>
+</li>
+<li class="flex items-start gap-2">
+<span class="material-symbols-outlined text-[16px] text-status-success shrink-0 mt-0.5">check_circle</span>
+<span>Demonstrated track record handling petabyte-scale streaming workloads under low-latency SLAs.</span>
+</li>
+<li class="flex items-start gap-2">
+<span class="material-symbols-outlined text-[16px] text-status-success shrink-0 mt-0.5">check_circle</span>
+<span>In-depth familiarity with Singapore Monetary Authority (MAS) technology risk management guidelines (TRMG).</span>
+</li>
+<li class="flex items-start gap-2">
+<span class="material-symbols-outlined text-[16px] text-status-success shrink-0 mt-0.5">check_circle</span>
+<span>Fluency with AWS and hybrid on-premise compute topology in APAC availability zones.</span>
+</li>
+</ul>
+</div>
+</div>
+<!-- Modal Footer Action Bar -->
+<div class="p-space-lg pt-space-sm bg-surface-card flex flex-wrap items-center justify-between gap-3">
+<button class="px-4 py-2 rounded-full font-label-md text-label-md text-text-secondary hover:text-text-primary transition-colors" id="closeModalBtn" type="button">
+          Close review
+        </button>
+<div class="flex items-center gap-2">
+<button class="bg-surface-card text-status-error hover:bg-status-error/10 px-5 py-2 rounded-full font-label-md text-label-md shadow-sm transition-colors" id="rejectJobBtn" type="button">
+            Reject job
+          </button>
+<button class="bg-primary text-on-primary hover:bg-surface-dark-card px-5 py-2 rounded-full font-label-md text-label-md font-semibold shadow-md active:scale-95 transition-all flex items-center gap-1.5" id="approveJobBtn" type="button">
+<span class="material-symbols-outlined text-[16px]">how_to_reg</span>
+<span>Approve and add to Recruitment</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<!-- Interactive Logic -->
+<script>
+    (function initJobDiscoveryInteractive() {
+      // Panel A Collapse Toggle
+      const togglePanelA = document.getElementById('togglePanelA');
+      const contentPanelA = document.getElementById('contentPanelA');
+      const toggleIconA = document.getElementById('toggleIconA');
+      if (togglePanelA && contentPanelA && toggleIconA) {
+        togglePanelA.addEventListener('click', () => {
+          contentPanelA.classList.toggle('hidden');
+          toggleIconA.textContent = contentPanelA.classList.contains('hidden') ? 'expand_more' : 'expand_less';
+        });
+      }
+
+      // Panel A Stream Accordion
+      const activityHeader = document.getElementById('activityHeader');
+      const activityTimeline = document.getElementById('activityTimeline');
+      const activityChevron = document.getElementById('activityChevron');
+      if (activityHeader && activityTimeline && activityChevron) {
+        activityHeader.addEventListener('click', () => {
+          activityTimeline.classList.toggle('hidden');
+          activityChevron.classList.toggle('rotate-180');
+        });
+      }
+
+      // Panel D Expandable Section
+      const panelDHeader = document.getElementById('panelDHeader');
+      const panelDContent = document.getElementById('panelDContent');
+      const panelDChevron = document.getElementById('panelDChevron');
+      if (panelDHeader && panelDContent && panelDChevron) {
+        panelDHeader.addEventListener('click', () => {
+          panelDContent.classList.toggle('hidden');
+          panelDChevron.textContent = panelDContent.classList.contains('hidden') ? 'expand_more' : 'expand_less';
+        });
+      }
+
+      // Panel B Add Board Drawer
+      const showAddBoardBtn = document.getElementById('showAddBoardBtn');
+      const addBoardForm = document.getElementById('addBoardForm');
+      const closeAddBoardBtn = document.getElementById('closeAddBoardBtn');
+      const cancelAddBtn = document.getElementById('cancelAddBtn');
+      if (showAddBoardBtn && addBoardForm) {
+        showAddBoardBtn.addEventListener('click', () => {
+          addBoardForm.classList.remove('hidden');
+        });
+        if (closeAddBoardBtn) {
+          closeAddBoardBtn.addEventListener('click', () => addBoardForm.classList.add('hidden'));
+        }
+        if (cancelAddBtn) {
+          cancelAddBtn.addEventListener('click', () => addBoardForm.classList.add('hidden'));
+        }
+      }
+
+      // Review Modal Controls
+      const modal = document.getElementById('reviewJobModal');
+      const modalDialog = document.getElementById('modalDialog');
+      const openReviewBtns = document.querySelectorAll('.open-review-btn');
+      const closeModalCross = document.getElementById('closeModalCross');
+      const closeModalBtn = document.getElementById('closeModalBtn');
+      const approveJobBtn = document.getElementById('approveJobBtn');
+      const rejectJobBtn = document.getElementById('rejectJobBtn');
+
+      function openModal() {
+        if (!modal || !modalDialog) return;
+        modal.classList.remove('hidden');
+        requestAnimationFrame(() => {
+          modal.classList.remove('opacity-0');
+          modalDialog.classList.remove('scale-95');
+          modalDialog.classList.add('scale-100');
+        });
+      }
+
+      function closeModal() {
+        if (!modal || !modalDialog) return;
+        modal.classList.add('opacity-0');
+        modalDialog.classList.remove('scale-100');
+        modalDialog.classList.add('scale-95');
+        setTimeout(() => {
+          modal.classList.add('hidden');
+        }, 200);
+      }
+
+      openReviewBtns.forEach(btn => btn.addEventListener('click', openModal));
+      if (closeModalCross) closeModalCross.addEventListener('click', closeModal);
+      if (closeModalBtn) closeModalBtn.addEventListener('click', closeModal);
+      
+      if (approveJobBtn) {
+        approveJobBtn.addEventListener('click', () => {
+          approveJobBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">refresh</span><span>Adding...</span>';
+          setTimeout(() => {
+            closeModal();
+            approveJobBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">how_to_reg</span><span>Approve and add to Recruitment</span>';
+          }, 600);
+        });
+      }
+
+      if (rejectJobBtn) {
+        rejectJobBtn.addEventListener('click', closeModal);
+      }
+
+      // Scan Now micro-feedback
+      const scanNowBtn = document.getElementById('scanNowBtn');
+      if (scanNowBtn) {
+        scanNowBtn.addEventListener('click', () => {
+          const original = scanNowBtn.innerHTML;
+          scanNowBtn.innerHTML = '<span class="material-symbols-outlined text-[18px] animate-spin">sync</span><span>Scanning targets...</span>';
+          setTimeout(() => {
+            scanNowBtn.innerHTML = original;
+          }, 1200);
+        });
+      }
+    })();
+  </script>
+</div></main></div></div></div></body></html>

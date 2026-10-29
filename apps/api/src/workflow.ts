@@ -4,6 +4,8 @@ import { fixtureJobs } from "./seed.js";
 import { matchEvidence } from "./recruitment.js";
 import { config } from "./config.js";
 import { provider, ProviderError, type AiProvider } from "./provider.js";
+import { boardFromJobUrl, fetchPublicBoard, publishedContactEmail } from "./sources.js";
+import { recordSourceRequest } from "./discovery-metrics.js";
 export const terminal = ["completed", "failed", "cancelled"];
 export function assertTransition(from: string, to: string) {
   const allowed: Record<string, string[]> = {
@@ -182,7 +184,7 @@ export async function tick(db: Database, ai?: AiProvider) {
     if (t.result?.context?.mandateId && t.step !== 3)
       return await mandateReview(db, t);
     if (t.result?.context?.operational && t.step !== 3)
-      return await operationalTick(db, t);
+      return await operationalTick(db, t, ai);
     if (!ai && t.step !== 3)
       throw new ProviderError(
         "configuration",
@@ -429,7 +431,7 @@ export function startWorker(db: Database) {
     if (busy) return;
     busy = true;
     try {
-      await tick(db);
+      await tick(db, config.provider === "disabled" ? undefined : provider());
     } catch {
       console.error("Worker database operation failed; will retry polling.");
     } finally {
@@ -439,7 +441,48 @@ export function startWorker(db: Database) {
   return () => clearInterval(timer);
 }
 
-async function operationalTick(db: Database, t: any) {
+async function operationalTick(db: Database, t: any, ai?: AiProvider) {
+  let liveContact: { contactEmail?: string; contactEvidenceUrl?: string } = {};
+  let sourceCheck = "This source does not support automatic contact refresh.";
+  let aiDraft: {result: {draft: string; missingInformation: string[]}; inputTokens?: number; outputTokens?: number} | undefined;
+  if (!t.parent_id && t.step === 1 && ai) {
+    if (!ai.draftPublicJob) throw new ProviderError("configuration", "Configured provider does not support public job drafts");
+    const stored = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [t.result.context.jobId])).rows[0]?.data;
+    const board = boardFromJobUrl(stored?.sourceUrl || "");
+    if (!board) throw new ProviderError("configuration", "AI drafting requires a supported public job board; use local templates for other sources.");
+    let published;
+    try { published = (await fetchPublicBoard(board, () => recordSourceRequest(db, board.provider))).proposals.find((p: any) => p.sourceUrl === stored.sourceUrl); }
+    catch { throw new ProviderError("temporary", "Public board unavailable; retry scheduled."); }
+    if (!published) throw new ProviderError("configuration", "Job is no longer available in the public board response.");
+    const reserved = await db.transaction(async tx => {
+      const current = await owned(tx, t);
+      if (!current) return false;
+      const agent = (await tx.query("SELECT * FROM agents WHERE id=$1", [t.agent_id])).rows[0];
+      checkTool(agent, "draft_communication");
+      if (current.model_calls >= Math.min(config.maxCalls, agent.max_calls)) throw new ProviderError("configuration", "Model call limit exhausted");
+      await tx.query("UPDATE tasks SET model_calls=model_calls+1 WHERE id=$1", [t.id]);
+      await tx.query("INSERT INTO usage(id,task_id,provider,model,outcome) VALUES($1,$2,$3,$4,$5)", [t.lease_token, t.id, ai.name, ai.model, "reserved"]);
+      return true;
+    });
+    if (!reserved) return true;
+    aiDraft = await ai.draftPublicJob({title: published.title.slice(0,160), company: board.board, location: published.location.slice(0,160)});
+  }
+  if (t.parent_id && t.agent_id === "discovery") {
+    const agent = (await db.query("SELECT * FROM agents WHERE id=$1", [t.agent_id])).rows[0];
+    checkTool(agent, "review_records");
+    const job = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [t.result.context.jobId])).rows[0]?.data;
+    const board = boardFromJobUrl(job?.sourceUrl || "");
+    if (board) {
+      try {
+        const data = await fetchPublicBoard(board, () => recordSourceRequest(db, board.provider));
+        const published = data.proposals.find((p: any) => p.sourceUrl === job.sourceUrl);
+        if (published) {
+          liveContact = publishedContactEmail(published.description || "", published.sourceUrl);
+          sourceCheck = "Public board refreshed. Review any published contact against the source.";
+        } else sourceCheck = "Job was not found in the supported board response; review its source manually.";
+      } catch { sourceCheck = "Public board could not be refreshed; saved evidence remains available."; }
+    }
+  }
   await db.transaction(async (tx) => {
     if (!(await owned(tx, t))) return;
     const context = t.result.context;
@@ -459,7 +502,7 @@ async function operationalTick(db: Database, t: any) {
     if (t.step === 0 && !t.parent_id) {
       checkTool(agent, "decompose");
       const research = randomUUID(),
-        intake = randomUUID();
+        intake = randomUUID(), matching = randomUUID();
       for (const [id, title, a, dep] of [
         [
           research,
@@ -467,7 +510,8 @@ async function operationalTick(db: Database, t: any) {
           "discovery",
           null,
         ],
-        [intake, "Review documented candidate criteria", "intake", research],
+        [intake, "Find consented applications for this vacancy", "intake", research],
+        [matching, "Compare documented candidate criteria", "matcher", intake],
       ]) {
         await tx.query(
           "INSERT INTO tasks(id,title,status,agent_id,parent_id,depends_on,created_by,result) VALUES($1,$2,'queued',$3,$4,$5,$6,$7)",
@@ -476,47 +520,57 @@ async function operationalTick(db: Database, t: any) {
       }
       await tx.query(
         "UPDATE tasks SET status='queued',step=1,attempts=0,agent_id='coordination',depends_on=$3,lease_token=NULL,lease_until=NULL WHERE id=$1 AND lease_token=$2",
-        [t.id, t.lease_token, intake],
+        [t.id, t.lease_token, matching],
       );
       await audit(
         tx,
         "coordinator",
         "task.decomposed",
         t.id,
-        "Source review and local candidate evidence subtasks assigned for the selected job.",
+        "Source review, candidate intake and local matching assigned with dependencies.",
       );
     } else if (t.parent_id) {
       checkTool(
         agent,
-        t.agent_id === "discovery" ? "review_records" : "suggest_match",
+        t.agent_id === "discovery" ? "review_records" : t.agent_id === "intake" ? "read_application" : "suggest_match",
       );
       let result: any;
-      if (t.agent_id === "discovery")
+      if (t.agent_id === "discovery") {
+        const published = typeof job.description === "string" && typeof job.sourceUrl === "string" && job.sourceUrl.startsWith("https://")
+          ? publishedContactEmail(job.description, job.sourceUrl)
+          : {};
         result = {
           context,
           summary:
-            "Saved source and contact evidence reviewed. This step does not fetch or verify external pages.",
+            sourceCheck,
           jobId: context.jobId,
           sourceUrl: job.sourceUrl,
           contactEvidenceUrl: job.contactEvidenceUrl || null,
           contactVerification: job.contactVerification || "Missing evidence",
+          publishedContactSuggestion: liveContact.contactEmail || published.contactEmail || null,
+          publishedContactEvidence: liveContact.contactEvidenceUrl || published.contactEvidenceUrl || null,
           missingInformation: [
             ...(!job.contactEvidenceUrl ? ["Published contact evidence"] : []),
             ...(!job.vacancyConfirmed ? ["Vacancy confirmation"] : []),
             ...(!job.serviceAgreed ? ["Service agreement"] : []),
           ],
         };
-      else {
-        const candidates = (
+      } else if (t.agent_id === "intake") {
+        const applicants = (await tx.query("SELECT id FROM records WHERE kind='candidate' AND data->>'jobId'=$1 AND data->>'consent'='true' LIMIT 100", [context.jobId])).rows;
+        result = { context, summary: applicants.length ? `${applicants.length} consented applications found for this vacancy.` : "No consented applications found for this vacancy.", applications: applicants.length, source: "Native applications and imported records", decision: "Recruiter review required" };
+      } else {
+        const candidates = job.vacancyConfirmed && job.serviceAgreed ? (
           await tx.query(
-            "SELECT id,data FROM records WHERE kind='candidate' AND data->>'jobId'=$1 AND data->>'synthetic' IS DISTINCT FROM 'true' LIMIT 100",
+            "SELECT id,data FROM records WHERE kind='candidate' AND data->>'jobId'=$1 AND data->>'consent'='true' AND data->>'synthetic' IS DISTINCT FROM 'true' LIMIT 100",
             [context.jobId],
           )
-        ).rows;
+        ).rows : [];
         // Counts only in task results: private resume quotations remain in authenticated match records.
         result = {
           context,
-          summary: candidates.length
+          summary: !job.vacancyConfirmed || !job.serviceAgreed
+            ? "Matching waits until the vacancy and service agreement are confirmed."
+            : candidates.length
             ? "Local evidence comparison completed. Recruiter review remains required."
             : "No applications linked to this vacancy. Candidate assessment awaits intake.",
           applications: candidates.length,
@@ -557,10 +611,10 @@ async function operationalTick(db: Database, t: any) {
       );
     } else if (t.step === 1) {
       checkTool(agent, "draft_communication");
-      const draft =
-        "Subject: Enquiry about your " +
-        job.title +
-        " vacancy\n\nDear hiring team,\n\nWe saw your " +
+      const channel = job.contactEvidenceUrl && job.contactEmail ? "email" : job.contactEvidenceUrl && job.contactProfileUrl ? "profile message" : job.contactEvidenceUrl && job.contactWhatsApp && job.contactPhone ? "WhatsApp" : job.contactEvidenceUrl && job.contactPhone ? "phone message" : "contact method needed";
+      const draft = aiDraft?.result.draft ||
+        (channel === "email" ? "Subject: Enquiry about your " + job.title + " vacancy\n\n" : "") +
+        "Dear " + (job.contactEvidenceUrl && job.contactName ? job.contactName : "hiring team") + ",\n\nWe saw your " +
         job.title +
         " vacancy in " +
         job.location +
@@ -569,9 +623,11 @@ async function operationalTick(db: Database, t: any) {
         "). Could you confirm whether this vacancy is still open and whether you would consider Talentor’s recruitment service?\n\nWe would be pleased to discuss your hiring requirements and service terms.\n\nKind regards,\nTalentor Recruitment";
       const evidence = {
         jobId: context.jobId,
+        channel,
         sourceUrl: job.sourceUrl,
         contactEvidenceUrl: job.contactEvidenceUrl || null,
-        contactVerified: !!job.contactVerifiedBy,
+        contactVerified: job.contactVerification === "Verified by recruiter",
+        contactSnapshot: { email: job.contactEmail || "", profileUrl: job.contactProfileUrl || "", phone: job.contactPhone || "", whatsapp: job.contactWhatsApp === true, evidenceUrl: job.contactEvidenceUrl || "" },
         missingInformation: [
           ...(!job.contactEvidenceUrl ? ["Published contact evidence"] : []),
           ...(!job.contactEmail ? ["Recipient email"] : []),
@@ -591,7 +647,8 @@ async function operationalTick(db: Database, t: any) {
             summary:
               "Template-based client enquiry prepared from the selected job. Review the source and recipient before approval.",
             draft,
-            method: "Backend template; no model call",
+            method: aiDraft ? `${ai!.name} public-job draft; recruiter review required` : "Backend template; no model call",
+            channel,
           }),
         ],
       );
@@ -602,6 +659,7 @@ async function operationalTick(db: Database, t: any) {
         t.id,
         "Client enquiry draft requires human review; external delivery is disabled.",
       );
+      if (aiDraft) await tx.query("UPDATE usage SET outcome='success',input_tokens=$2,output_tokens=$3 WHERE id=$1", [t.lease_token, aiDraft.inputTokens ?? null, aiDraft.outputTokens ?? null]);
     } else throw new ProviderError("invalid", "Unknown operational step");
   });
   return true;

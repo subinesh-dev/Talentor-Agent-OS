@@ -5,9 +5,9 @@ const storageKey = "talentor.appearance";
 function storedAppearance(): Appearance {
   try {
     const value = localStorage.getItem(storageKey);
-    return value === "light" || value === "system" ? value : "dark";
+    return value === "dark" || value === "system" ? value : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 export function ThemeControl() {

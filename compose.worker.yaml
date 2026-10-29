@@ -1,0 +1,9 @@
+services:
+  worker:
+    build: .
+    command: ["node", "apps/api/dist/worker-main.js"]
+    env_file: .env
+    environment:
+      DATABASE_MODE: postgres
+      WORKER_ENABLED: "true"
+    restart: unless-stopped

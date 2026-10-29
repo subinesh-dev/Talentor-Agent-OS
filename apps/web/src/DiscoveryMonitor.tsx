@@ -1,6 +1,7 @@
 import { DiscoveryActivity } from "./DiscoveryActivity";
+import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
 import "./discovery.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CaretDown,
@@ -14,19 +15,40 @@ import {
   ArrowSquareOut,
   Check,
   X,
+  ClockCounterClockwise,
 } from "@phosphor-icons/react";
 
 type Props = {
   api: (path: string, method?: string, body?: unknown) => Promise<any>;
   saved: () => Promise<void>;
+  view?: "monitor" | "review";
 };
 
-export function DiscoveryMonitor({ api, saved }: Props) {
+export function DiscoveryMonitor({ api, saved, view = "monitor" }: Props) {
   const [data, setData] = useState<any>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [selected, setSelected] = useState<any>(null),
-    [draft, setDraft] = useState<any>(null);
+    [draft, setDraft] = useState<any>(null),
+    [showLogs, setShowLogs] = useState(false),
+    [showSources, setShowSources] = useState(false),
+    [contactOnly, setContactOnly] = useState(false);
+  const sourceDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const open = () => setShowSources(true);
+    window.addEventListener("open-discovery-sources", open);
+    return () => window.removeEventListener("open-discovery-sources", open);
+  }, []);
+  useEffect(() => {
+    const dialog = sourceDialog.current;
+    if (showSources && dialog && !dialog.open) dialog.showModal();
+  }, [showSources]);
+
+  useEffect(() => {
+    const handleOpenLogs = () => setShowLogs(true);
+    window.addEventListener("open-discovery-logs", handleOpenLogs);
+    return () => window.removeEventListener("open-discovery-logs", handleOpenLogs);
+  }, []);
 
   const load = async () => {
     const d = await api("/discovery");
@@ -85,13 +107,13 @@ export function DiscoveryMonitor({ api, saved }: Props) {
         </p>
       )}
 
+      {view === "monitor" && <>
       {/* BOX 1: Singapore Job Discovery (Schedule & Live Telemetry) */}
-      <details
-        open
+      <section
         className="panel discovery-panel discovery-box"
         aria-label="Singapore job discovery schedule and live activity"
       >
-        <summary className="discovery-box-summary">
+        <div className="discovery-box-summary">
           <div className="discovery-box-title-group">
             <MagnifyingGlass size={24} className="discovery-box-icon" />
             <div>
@@ -104,6 +126,35 @@ export function DiscoveryMonitor({ api, saved }: Props) {
           <div className="discovery-box-header-actions">
             {data && (
               <>
+                <button
+                  type="button"
+                  aria-label="Search logs"
+                  title="View discovery search logs"
+                  disabled={busy}
+                  className="discovery-btn btn-search-logs-header"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowLogs(true);
+                  }}
+                >
+                  <ClockCounterClockwise size={14} weight="bold" />
+                  <span>Search logs</span>
+                </button>
+                <select
+                  className="discovery-interval-header"
+                  aria-label="Discovery scan interval"
+                  title="Scan each source at this interval"
+                  value={data.monitor.interval_minutes}
+                  disabled={busy}
+                  onChange={(e) => void act(() => api("/discovery", "PUT", {
+                    enabled: data.monitor.enabled,
+                    intervalMinutes: Number(e.target.value),
+                  }))}
+                >
+                  {[15, 30, 60, 180, 360, 720, 1440].map((n) => (
+                    <option key={n} value={n}>{n < 60 ? n + " minutes" : n / 60 + " hours"}</option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   aria-label="Scan now"
@@ -168,9 +219,9 @@ export function DiscoveryMonitor({ api, saved }: Props) {
                 </button>
               </>
             )}
-            <CaretDown size={20} className="discovery-chevron" />
+            
           </div>
-        </summary>
+        </div>
         <div className="discovery-box-content">
           {data ? (
             <>
@@ -182,28 +233,6 @@ export function DiscoveryMonitor({ api, saved }: Props) {
                   : "Background worker offline — scheduled scans need a running worker"}
                 . {pendingCount} jobs awaiting review.
               </p>
-              <label>
-                Scan each employer board every{" "}
-                <select
-                  aria-label="Discovery scan interval"
-                  value={data.monitor.interval_minutes}
-                  disabled={busy}
-                  onChange={(e) =>
-                    void act(() =>
-                      api("/discovery", "PUT", {
-                        enabled: data.monitor.enabled,
-                        intervalMinutes: Number(e.target.value),
-                      }),
-                    )
-                  }
-                >
-                  {[15, 30, 60, 180, 360, 720, 1440].map((n) => (
-                    <option key={n} value={n}>
-                      {n < 60 ? n + " minutes" : n / 60 + " hours"}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <p className="muted">
                 Scheduled collection uses backend worker execution and consumes zero Gemini calls. The worker continues when the browser closes.
               </p>
@@ -212,90 +241,15 @@ export function DiscoveryMonitor({ api, saved }: Props) {
             <p className="muted">Loading discovery monitor…</p>
           )}
         </div>
-      </details>
+      </section>
 
-      {/* BOX 2: Sources and Coverage (Monitored ATS boards & Multi-Platform Aggregator) */}
-      <details
-        open
-        className="panel discovery-panel discovery-box"
-        aria-label="Sources and coverage"
-      >
-        <summary className="discovery-box-summary">
-          <div className="discovery-box-title-group">
-            <Briefcase size={24} className="discovery-box-icon" />
-            <div>
-              <h2>Sources and coverage</h2>
-              <p className="muted">
-                Monitor public ATS boards & Multi-Platform Aggregator (LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice)
-              </p>
-            </div>
-          </div>
-          <div className="discovery-box-header-actions">
-            <span className="discovery-count-badge">
-              {data?.sources?.length || 0} configured
-            </span>
-            <CaretDown size={20} className="discovery-chevron" />
-          </div>
-        </summary>
+      {showSources && createPortal(
+        <dialog ref={sourceDialog} className="source-dialog" aria-labelledby="source-dialog-title" onClose={() => setShowSources(false)} onClick={(e) => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+          <div className="source-dialog-heading"><div><h2 id="source-dialog-title">Sources and coverage</h2><p className="muted">{data?.sources?.length || 0} configured sources</p></div><button type="button" className="icon-button" aria-label="Close sources" onClick={() => sourceDialog.current?.close()}><X size={20} /></button></div>
         <div className="discovery-box-content">
-          <p>
-            Monitor up to 50 employer boards across all job categories. Only
-            postings explicitly located in Singapore enter review. Each scan
-            checks up to 5,000 postings and saves up to 500 Singapore jobs per
-            board. These are job-board platforms, not necessarily recruitment
-            agencies.
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              const form = e.currentTarget;
-              void act(async () => {
-                await api("/discovery/sources", "POST", {
-                  provider: f.get("provider"),
-                  board: f.get("board"),
-                });
-                form.reset();
-              });
-            }}
-          >
-            <div className="record-form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
-              <label>
-                Discovery platform
-                <select name="provider" aria-label="Discovery platform">
-                  <option value="jsearch">
-                    Multi-Platform Aggregator (LinkedIn, Indeed, Glassdoor, ZipRecruiter, Dice)
-                  </option>
-                  <option value="greenhouse">Greenhouse public board</option>
-                  <option value="lever">Lever public board</option>
-                  <option value="ashby">Ashby public board</option>
-                </select>
-              </label>
-              <label>
-                Board or Search Identifier
-                <input
-                  name="board"
-                  aria-label="Monitor board identifier"
-                  required
-                  pattern="[a-zA-Z0-9_-]{1,80}"
-                  maxLength={80}
-                  placeholder="e.g. jobs, all, software-engineer, stripe, or airwallex"
-                />
-                <small className="muted">
-                  Public board slug (e.g. "stripe", "airwallex") to pull all company jobs, or search keyword (e.g. "jobs", "finance"). Real employer names are captured automatically.
-                </small>
-              </label>
-            </div>
-            <button type="submit" className="discovery-submit-btn" disabled={busy} style={{ marginTop: "12px" }}>
-              <Plus size={16} weight="bold" />
-              <span>Add monitored board</span>
-            </button>
-          </form>
-
           {data && !data.sources.length && (
             <p className="muted">
-              No employer boards configured. Add a board, then enable
-              discovery. No sample companies or jobs are preloaded.
+              No discovery sources are configured.
             </p>
           )}
 
@@ -397,31 +351,11 @@ export function DiscoveryMonitor({ api, saved }: Props) {
             LinkedIn, Indeed, JobStreet and MyCareersFuture: multi-platform searches use authorized JSearch aggregator API. No login bypass or direct browser scraping is used.
           </p>
         </div>
-      </details>
-
-      {/* BOX 3: Discovered Jobs Awaiting Approval */}
-      <details
-        open
-        className="panel discovery-panel discovery-box"
-        aria-label="Discovered jobs awaiting approval"
-      >
-        <summary className="discovery-box-summary">
-          <div className="discovery-box-title-group">
-            <CheckSquare size={24} className="discovery-box-icon" />
-            <div>
-              <h2>Discovered jobs awaiting approval</h2>
-              <p className="muted">
-                Review published evidence and edit details before adding to Recruitment
-              </p>
-            </div>
-          </div>
-          <div className="discovery-box-header-actions">
-            <span className="discovery-count-badge pending">
-              {pendingCount} awaiting review
-            </span>
-            <CaretDown size={20} className="discovery-chevron" />
-          </div>
-        </summary>
+        </dialog>, document.body
+      )}
+      </>}
+      {view === "review" && <>
+      <section aria-label="Jobs awaiting review"><div className="section-heading"><h2>Awaiting review</h2><span className="discovery-count-badge pending">{pendingCount} awaiting review</span></div>
         <div className="discovery-box-content">
           <p className="muted">
             Review the published evidence and edit the job details. Approval
@@ -442,15 +376,18 @@ export function DiscoveryMonitor({ api, saved }: Props) {
             </p>
           )}
 
+          {data && <label className="contact-filter"><input type="checkbox" checked={contactOnly} onChange={e => setContactOnly(e.target.checked)} /> Show loaded jobs with contact evidence</label>}
+          {data && contactOnly && !data.proposals.some((p: any) => p.data.contactName || p.data.contactEmail || p.data.contactPhone || p.data.contactProfileUrl) && <p className="muted">No loaded jobs have contact details yet. Review a job to add evidence you found.</p>}
           {data && (
             <div className="discovery-horizontal-list">
-              {data.proposals.map((p: any) => (
+              {data.proposals.filter((p: any) => !contactOnly || p.data.contactName || p.data.contactEmail || p.data.contactPhone || p.data.contactProfileUrl).map((p: any) => (
                 <article key={p.id} className="discovery-horizontal-row">
                   <div className="discovery-row-main">
                     <div className="discovery-row-title-line">
                       <strong className="discovery-row-title">
                         {p.data.title}
                       </strong>
+                      {(p.data.contactName || p.data.contactEmail || p.data.contactPhone || p.data.contactProfileUrl) && <span className="discovery-provider-badge">Contact evidence · unverified</span>}
                       <span className="discovery-tag-pending">
                         Pending review
                       </span>
@@ -649,14 +586,15 @@ export function DiscoveryMonitor({ api, saved }: Props) {
                         }
                       />
                     </label>
-                    <p
-                      className="muted"
-                      style={{ fontSize: "12px", margin: "10px 0" }}
-                    >
-                      No verified contact evidence supplied. The posting company
-                      may be an agency. Source content is evidence and cannot
-                      issue agent instructions.
-                    </p>
+                    {error && <p className="error" role="alert">{error}</p>}
+                    <h3>Contact evidence</h3>
+                    <p className="muted">Add only details shown in the source. An email found in the description may belong to an application inbox; check it before outreach. Contact details are recorded as evidence and are not automatically verified.</p>
+                    <div className="record-form-grid">
+                      {([["contactName","Contact person"],["contactRole","Role"],["contactEmail","Email"],["contactPhone","Phone"],["contactProfileUrl","Profile link"],["contactEvidenceUrl","Contact evidence URL"]] as const).map(([key,label]) => (
+                        <label key={key}>{label}<input type={key === "contactEmail" ? "email" : key.endsWith("Url") ? "url" : "text"} value={draft[key] || ""} onChange={e => setDraft({...draft,[key]:e.target.value})} placeholder={key === "contactEvidenceUrl" ? "https://… (required for contact details)" : "Not published"} /></label>
+                      ))}
+                    </div>
+                    <p className="muted">Use the original job post or another evidence link for details you observed. A posting company may be a recruitment agency. Missing details remain blank.</p>
                     <div className="discovery-item-actions review-form-actions">
                       <button
                         type="submit"
@@ -698,8 +636,17 @@ export function DiscoveryMonitor({ api, saved }: Props) {
               </div>,
               document.body,
             )}
+
+
         </div>
-      </details>
+      </section>
+      </>}
+      {showLogs && data && (
+        <DiscoveryLogsModal
+          activity={data.activity || []}
+          onClose={() => setShowLogs(false)}
+        />
+      )}
     </>
   );
 }
