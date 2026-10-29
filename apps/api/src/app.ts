@@ -40,8 +40,14 @@ export function createApp(db: Database) {
     res.setHeader("Cache-Control", "no-store");
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       const origin = req.headers.origin;
+      // Vite may use 5174+ when 5173 is already occupied. Permit only
+      // loopback development origins; do not expand production access.
+      const localViteOrigin =
+        process.env.NODE_ENV !== "production" &&
+        /^http:\/\/(?:127\.0\.0\.1|localhost):517[3-9]$/.test(origin || "");
       if (
         origin &&
+        !localViteOrigin &&
         ![
           "http://127.0.0.1:5173",
           "http://localhost:5173",
