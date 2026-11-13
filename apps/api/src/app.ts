@@ -1,3 +1,4 @@
+import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
@@ -87,7 +88,7 @@ export function createApp(db: Database) {
   );
   app.post(
     "/api/setup",
-    rateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }),
+    rateLimit({ keyGenerator: requestRateKey, windowMs: 15 * 60 * 1000, limit: 10 }),
     async (req, res) => {
       const i = z
         .object({
@@ -142,7 +143,7 @@ export function createApp(db: Database) {
   );
   app.post(
     "/api/login",
-    rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 }),
+    rateLimit({ keyGenerator: requestRateKey, windowMs: 15 * 60 * 1000, limit: 20 }),
     async (req, res) => {
       const input = z
         .object({ email: z.email(), password: z.string().min(1).max(200) })
@@ -179,7 +180,7 @@ export function createApp(db: Database) {
     },
   );
   // Each open visitor receives a distinct audit identity and an expiring session.
-  app.post("/api/guest-session", rateLimit({windowMs:15*60*1000,limit:40}), async (req,res)=>{
+  app.post("/api/guest-session", rateLimit({ keyGenerator: requestRateKey,windowMs:15*60*1000,limit:40}), async (req,res)=>{
     const existing=req.headers.cookie?.split(";").map(x=>x.trim()).find(x=>x.startsWith("talentor_session="))?.slice("talentor_session=".length);
     if(existing){
       const current=(await db.query("SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",[tokenHash(existing)])).rows[0];
@@ -219,7 +220,7 @@ export function createApp(db: Database) {
   });
   app.post(
     "/api/public/jobs/:id/apply",
-    rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }),
+    rateLimit({ keyGenerator: requestRateKey, windowMs: 60 * 60 * 1000, limit: 10 }),
     upload.single("resume"),
     async (req, res) => {
       const input = z
@@ -379,7 +380,7 @@ export function createApp(db: Database) {
         )
       ).rows.map((p) => p.id),
     );
-    const safeRecords = records.rows
+    const safeRecords = records.rows.filter(r => !r.data?.retiredDiscoveryProvider && !r.data?.removedByRecruiter)
       .map((r) => ({
         ...r,
         version: versions.find((v) => v.id === r.id)?.version || 1,
@@ -713,12 +714,12 @@ export function createApp(db: Database) {
   );
   app.post(
     "/api/sources/import",
-    rateLimit({ windowMs: 60000, limit: 6 }),
+    rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 6 }),
     async (req, res) => {
       requireRole(res.locals.user.role, ["admin", "recruiter"]);
       const input = z
         .object({
-          provider: z.enum(["greenhouse", "lever", "ashby", "jsearch"]),
+          provider: z.enum(["greenhouse", "lever", "ashby"]),
           board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
           companyName: z.string().trim().min(2).max(200),
         })

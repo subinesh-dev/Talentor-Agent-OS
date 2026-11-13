@@ -379,3 +379,19 @@
     animation: none;
   }
 }
+
+.discovery-worker-terminal { grid-column: 1 / -1; }
+.discovery-transcript { max-height: 300px; overflow-y: auto; }
+
+.discovery-transcript.expanded { max-height:none; }
+.discovery-header-controls {display:flex;gap:10px;flex-wrap:wrap;}
+.discovery-history-toggle {align-self:flex-start;}
+.discovery-row-actions button:disabled {opacity:.35;box-shadow:none;}
+.discovery-row-actions button.contact-available {color:#087f71;box-shadow:0 0 10px #18b99a30;}
+
+.saved-search-prompts {padding:20px 0;min-width:0;}
+.saved-search-prompts h3 {margin-right:auto;}
+.saved-search-prompts .discovery-chat-examples {display:flex;gap:12px;flex-wrap:wrap;}
+.saved-search-prompts button {white-space:normal;overflow-wrap:anywhere;text-align:left;}
+.suggestion-editor {display:grid;gap:18px;margin-top:20px;}
+.suggestion-editor textarea {display:block;width:100%;box-sizing:border-box;margin:8px 0;}

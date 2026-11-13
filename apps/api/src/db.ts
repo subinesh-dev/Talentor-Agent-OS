@@ -79,6 +79,10 @@ export async function migrate(db: Database) {
       "018_remove_enrich",
       "019_mantiks_scan_budget",
       "020_discovered_job_stages",
+      "021_discovery_queue",
+      "022_supported_discovery_only",
+      "023_discovery_execution_backend",
+      "024_discovery_auto",
     ]) {
       if (
         !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))

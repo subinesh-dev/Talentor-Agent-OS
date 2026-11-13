@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-test.use({channel:'chrome',baseURL:'http://127.0.0.1:5174'});
+test.use({channel:'chrome',baseURL:'http://127.0.0.1:5173'});
 for(const width of [1440,390])test(`discovered jobs filters and verification separation at ${width}`,async({page})=>{
  await page.setViewportSize({width,height:960});const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
  let moved=false;

@@ -93,7 +93,7 @@ test("search plan rejects excessive counts, unknown tools, wrong provider, unsup
       /count/,
     );
     assert.throws(
-      () => validateSearchPlan(plan, "Find 3 accounting jobs using JSearch"),
+      () => validateSearchPlan(plan, "Find 3 accounting jobs using Lever"),
       /provider you requested/,
     );
     assert.throws(
@@ -323,17 +323,17 @@ test("a recovered non-idempotent provider request is not sent twice", async () =
       const { id } = await enqueue(db);
       const source = randomUUID(),
         request = randomUUID();
-      const jp = { ...plan, searches: [{ ...search, provider: "jsearch" }] };
+      const jp = { ...plan, searches: [{ ...search, provider: "lever", board: "synthetic" }] };
       await db.query(
         "UPDATE discovery_chat_runs SET plan=$2,status='running' WHERE id=$1",
         [id, JSON.stringify(jp)],
       );
       await db.query(
-        "INSERT INTO discovery_sources(id,provider,board,company_name) VALUES($1,'jsearch','synthetic','Synthetic')",
+        "INSERT INTO discovery_sources(id,provider,board,company_name) VALUES($1,'lever','synthetic','Synthetic')",
         [source],
       );
       await db.query(
-        "INSERT INTO discovery_chat_requests(id,run_id,position,provider,source_id,status) VALUES($1,$2,0,'jsearch',$3,'running')",
+        "INSERT INTO discovery_chat_requests(id,run_id,position,provider,source_id,status) VALUES($1,$2,0,'lever',$3,'running')",
         [request, id, source],
       );
       let calls = 0;
@@ -435,3 +435,26 @@ test("chat endpoints enforce recruiter roles, owner-only logs, and cancellation"
       await db.close();
     }
   }));
+
+test("repeated employer-board searches use unique internal sources and preserve the requested board", async () => mocked(async () => {
+  const db = await setup();
+  try {
+    const boardPlan = { ...plan, searches: [{ ...search, provider: "lever", board: "synthetic", keyword: "jobs", maxJobs: 1 }] };
+    const boardPlanner: Planner = async () => ({ plan: boardPlan as any });
+    let calls = 0;
+    const fetcher = async (input: any) => {
+      assert.equal(input.board, "synthetic"); calls++;
+      return { proposals: [], examined: 0, skipped: 0, invalid: 0 } as any;
+    };
+    for (let i = 0; i < 2; i++) {
+      await enqueue(db, "Find 1 job in Singapore using Lever board synthetic");
+      await discoveryChatTick(db, boardPlanner, fetcher);
+    }
+    assert.equal(calls, 2);
+    const sources = (await db.query("SELECT board FROM discovery_sources")).rows;
+    assert.equal(new Set(sources.map((s: any) => s.board)).size, 2);
+    assert.ok(sources.every((s: any) => s.board.startsWith("chat-")));
+    assert.ok((await db.query("SELECT status FROM discovery_chat_runs")).rows.every((r: any) => r.status === "completed"));
+  } finally { await db.close(); }
+}));
+

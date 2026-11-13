@@ -1539,3 +1539,5 @@
 .job-filter-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:16px;margin:20px 0;padding:18px;border:1px solid var(--line);border-radius:16px}
 .job-filter-controls label{display:grid;gap:8px;min-width:0}.job-filter-controls input,.job-filter-controls select{width:100%;min-width:0}.job-filter-controls p{grid-column:1/-1;margin:0}.job-list-pagination{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:14px;margin:18px 0}.discovery-row-actions{flex-wrap:wrap}.discovery-row-main{min-width:0}
 @media(max-width:960px){.discovery-job-card .discovery-row-main{flex:0 1 auto;width:100%}.discovery-job-card .discovery-row-actions{min-width:0}.discovery-job-card .discovery-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}}
+
+.discovery-row-title { display: block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

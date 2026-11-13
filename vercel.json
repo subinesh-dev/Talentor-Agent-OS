@@ -5,6 +5,14 @@
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {
+      "source": "/api/discovery-worker",
+      "destination": "/api/discovery-worker"
+    },
+    {
+      "source": "/api/discovery-recovery",
+      "destination": "/api/discovery-recovery"
+    },
+    {
       "source": "/api/:path*",
       "destination": "/api/proxy?route=:path*"
     },
@@ -17,6 +25,27 @@
     "api/proxy.ts": {
       "includeFiles": "apps/api/migrations/**",
       "maxDuration": 60
+    },
+    "api/discovery-worker.ts": {
+      "includeFiles": "apps/api/migrations/**",
+      "maxDuration": 120,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "talentor-discovery",
+          "retryAfterSeconds": 10
+        }
+      ]
+    },
+    "api/discovery-recovery.ts": {
+      "includeFiles": "apps/api/migrations/**",
+      "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/discovery-recovery",
+      "schedule": "* * * * *"
+    }
+  ]
 }

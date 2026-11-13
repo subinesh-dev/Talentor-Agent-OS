@@ -6,14 +6,14 @@ const rowsSql = `SELECT p.id,p.data,p.retrieved_at,p.fingerprint,p.source_id,
  'proposal' AS kind,COALESCE(s.provider,p.data->>'provider','unknown') AS provider,
  'discovered' AS stage,p.agency_restriction_status,p.agency_restriction_evidence,p.is_reposted
  FROM discovery_proposals p LEFT JOIN discovery_sources s ON s.id=p.source_id
- WHERE p.status='pending' AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job' AND (r.id=p.record_id OR r.fingerprint=p.fingerprint))
+ WHERE p.status='pending' AND s.provider IN ('mindcase','greenhouse','lever','ashby') AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true' AND (r.id=p.record_id OR r.fingerprint=p.fingerprint))
  UNION ALL SELECT r.id,r.data,COALESCE(p.retrieved_at,r.created_at),r.fingerprint,NULL::text,
  'record',COALESCE(r.data->>'provider',s.provider,'unknown'),
  CASE WHEN r.data->>'workflowStage'='verification' THEN 'verification' ELSE 'discovered' END,
  r.data->>'agencyRestrictionStatus',r.data->>'agencyRestrictionEvidence',false
  FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
  LEFT JOIN discovery_sources s ON s.id=p.source_id
- WHERE r.kind='job' AND COALESCE(r.data->>'vacancyConfirmed','false')<>'true'`;
+ WHERE r.kind='job' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(r.data->>'vacancyConfirmed','false')<>'true'`;
 
 export async function listDiscoveryJobs(db: Database, input: unknown) {
  const q=z.object({stage:z.enum(['discovered','verification']).default('discovered'),company:z.string().max(300).default(''),provider:z.string().max(50).default(''),contact:z.enum(['all','any','email','phone','missing']).default('all'),search:z.string().max(300).default(''),page:z.coerce.number().int().min(1).max(100000).default(1)}).parse(input);

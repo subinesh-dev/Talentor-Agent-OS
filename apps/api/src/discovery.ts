@@ -1,3 +1,4 @@
+import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
 import { randomUUID } from "node:crypto";
 import { mantiksLimit } from "./providers/mantiks/discovery.js";
@@ -18,10 +19,6 @@ export const sourceSchema = z
       "greenhouse",
       "lever",
       "ashby",
-      "mantiks",
-      "jsearch",
-      "serpapi",
-      "jooble",
       "mindcase",
     ]),
     board: z.string().regex(/^[a-z0-9_.-]{1,100}$/i),
@@ -76,45 +73,9 @@ export async function addSource(
   requireRole(user.role, ["admin", "recruiter"]);
   const v = sourceSchema.parse(input);
   if (v.provider === "mindcase" && v.searchMode !== "broad_jobs") throw fail("Mindcase currently supports keyword job searches. Choose Broad jobs.", 422);
-  const domain = (
-    v.companyDomain ||
-    (v.board.includes(".") ? v.board : null) ||
-    ""
-  )
-    .trim()
-    .toLowerCase();
-  const searchMode =
-    v.searchMode !== "broad_jobs"
-      ? v.searchMode
-      : domain && v.provider === "mantiks"
-        ? "company_jobs"
-        : "broad_jobs";
-
-  const companyName =
-    v.companyName && v.companyName.trim().length > 0
-      ? v.companyName.trim()
-      : v.provider === "mindcase"
-        ? `Mindcase · ${v.searchKeyword || v.board}`
-        : v.provider === "mantiks"
-          ? searchMode === "company_jobs" && domain
-            ? domain
-                .split(".")[0]
-                .replace(/[-_]/g, " ")
-                .replace(/\b\w/g, (c) => c.toUpperCase())
-            : "Mantiks"
-          : v.provider === "jsearch"
-            ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
-              ? "Multi-Platform Aggregator"
-              : `Multi-Platform (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
-            : v.provider === "serpapi"
-              ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
-                ? "Google Jobs (SerpAPI)"
-                : `Google Jobs · SerpAPI (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
-              : v.provider === "jooble"
-                ? v.board.toLowerCase() === "all" || v.board.toLowerCase() === "jobs"
-                  ? "Jooble Jobs"
-                  : `Jooble (${v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())})`
-                : v.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const domain = "";
+  const searchMode = "broad_jobs";
+  const companyName = v.companyName?.trim() || (v.provider === "mindcase" ? `Mindcase · ${v.searchKeyword || v.board}` : v.board);
 
   return db.transaction(async (tx) => {
     await tx.query("SELECT id FROM discovery_monitor WHERE id=1 FOR UPDATE");
@@ -193,7 +154,7 @@ export async function discoveryTick(
     } else {
       row = (
         await tx.query(
-          "SELECT * FROM discovery_sources WHERE enabled=true AND provider<>'enrichlayer' AND NOT (provider_config ? 'chatRunId') AND (provider<>'mindcase' OR $1) AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY CASE WHEN provider='mindcase' THEN 0 WHEN provider='mantiks' THEN 2 ELSE 3 END,next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+          "SELECT * FROM discovery_sources WHERE enabled=true AND provider IN ('mindcase','greenhouse','lever','ashby') AND NOT (provider_config ? 'chatRunId') AND (provider<>'mindcase' OR $1) AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY CASE WHEN provider='mindcase' THEN 0 WHEN provider='mantiks' THEN 2 ELSE 3 END,next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED",
           [manual],
         )
       ).rows[0];
@@ -214,6 +175,7 @@ export async function discoveryTick(
     return row;
   });
   if (!source) return false;
+  assertDiscoveryProvider(source.provider);
 
   let mantiksStaged = 0, mantiksDuplicates = 0, contactFailures = 0;
   const scanKey = source.provider_config?.chatRunId || token;
@@ -779,7 +741,7 @@ export function discoveryRoutes(app: Express, db: Database) {
   app.post("/api/discovery/jobs/:id/verification",async(req,res)=>res.json(await moveJobToVerification(db,String(req.params.id),res.locals.user)));
 
   app.get("/api/discovery/proposals/:id/mantiks-contact", async (req, res) => {
-    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    throw fail("Mantiks integration has been removed.",410);
     const rows = (
       await db.query(
         "SELECT action,status,result FROM mantiks_contact_actions WHERE proposal_id=$1",
@@ -790,7 +752,9 @@ export function discoveryRoutes(app: Express, db: Database) {
   });
 
   app.post("/api/discovery/proposals/:id/mantiks-contact", async (req, res) => {
-    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    throw fail("Mantiks integration has been removed.",410);
+    throw fail("Mantiks integration has been removed.",410);
+  requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const { action } = z
       .object({ action: z.enum(["find", "email", "phone"]) })
       .strict()
@@ -819,7 +783,7 @@ export function discoveryRoutes(app: Express, db: Database) {
         `SELECT id, provider, board, company_name, enabled, next_run_at, last_run_at,
                 last_error, last_summary, failures, lease_until, scan_phase, scan_started_at,
                 search_mode, company_domain, search_keyword, publication_window_days, target_job_url
-         FROM discovery_sources WHERE provider<>'enrichlayer'
+         FROM discovery_sources WHERE provider IN ('mindcase','greenhouse','lever','ashby')
          ORDER BY CASE WHEN provider='mantiks' THEN 0 ELSE 1 END, company_name`,
       )
     ).rows;

@@ -49,7 +49,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
   const setFilter = (name: string, value: string) => setFilters(f => ({ ...f, [name]: value, page: 1 }));
   const sourcesSectionRef = useRef<HTMLElement>(null);
   const [formSearchMode, setFormSearchMode] = useState<"company_jobs" | "broad_jobs" | "exact_verification">("company_jobs");
-  const [formProvider, setFormProvider] = useState("mantiks");
+  const [formProvider, setFormProvider] = useState("mindcase");
   const [formCompanyName, setFormCompanyName] = useState("");
   const [formCompanyDomain, setFormCompanyDomain] = useState("");
   const [formKeyword, setFormKeyword] = useState("");
@@ -58,7 +58,6 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
   const [formTargetUrl, setFormTargetUrl] = useState("");
   const [contactActions, setContactActions] = useState<any[]>([]);
   const [contactError, setContactError] = useState('');
-  useEffect(() => { let active = true; setContactActions([]); setContactError(''); if (selected?.id && selected.data?.provider !== "mindcase") void api('/discovery/proposals/' + encodeURIComponent(selected.id) + '/mantiks-contact').then(x => { if (!active) return; const actions = x.actions || []; setContactActions(actions); const person = actions.find((a: any) => a.action === 'find' && a.status === 'completed')?.result; const email = actions.find((a: any) => a.action === 'email' && a.status === 'completed')?.result?.email; const phone = actions.find((a: any) => a.action === 'phone' && a.status === 'completed')?.result?.phones?.[0]; setDraft((d: any) => d ? { ...d, contactName: d.contactName || person?.name || '', contactRole: d.contactRole || person?.role || '', contactProfileUrl: d.contactProfileUrl || person?.profile || '', contactEmail: d.contactEmail || email || '', contactPhone: d.contactPhone || phone || '' } : d) }).catch(() => { if (active) setContactError('Contact lookup status unavailable.') }); return () => { active = false } }, [selected?.id, api]);
   const descTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
@@ -618,7 +617,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
       </>}
       {(view === "review" || view === "verification") && <>
         <section aria-label={view === "review" ? "Discovered jobs" : "In verification"}>
-          <div className="section-heading"><h2>{view === "review" ? "Discovered jobs" : "In verification"}</h2><span className="discovery-count-badge pending">{jobList.total} jobs</span><button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button></div>
+          <div className="section-heading"><div style={{display:"flex",alignItems:"center",gap:12}}><h2>{view === "review" ? "Discovered jobs" : "In verification"}</h2><span className="discovery-count-badge pending">{jobList.total} jobs</span></div><button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button></div>
           <div className="discovery-box-content">
             <p className="muted">{view === "review" ? "All fetched jobs are saved here. Review a job before moving it to client verification." : "Jobs your team has moved here for vacancy confirmation and service agreement."}</p>
             {showFilters && <div id="job-filters" className="job-filter-controls">
@@ -663,9 +662,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                               ✉️ {p.data.contactEmail}
                             </span>
                           )}
-                          <span className="discovery-tag-pending">
-                            {view === "review" ? "Discovered" : "In verification"}
-                          </span>
+                          {view !== "review" && <span className="discovery-tag-pending">In verification</span>}
                           {p.data.salary && p.data.salary !== "Not published" && (
                             <span className="discovery-salary-badge">
                               💰 {p.data.salary}
@@ -702,6 +699,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                       </div>
 
                       <div className="discovery-row-actions">
+                        {view === "review" && <><button type="button" className={"secondary" + (p.data.contactEmail ? " contact-available" : "")} disabled={!p.data.contactEmail} onClick={() => openJob(p)}>Email</button><button type="button" className={"secondary" + (p.data.contactProfileUrl ? " contact-available" : "")} disabled={!p.data.contactProfileUrl} onClick={() => openJob(p)}>Profile</button></>}
                         {view === "review" && p.kind === "record" && <button type="button" className="secondary" disabled={busy} onClick={() => void act(async () => { await api("/discovery/jobs/" + p.id + "/verification", "POST"); await saved(); })}>Move to verification</button>}
                         <a
                           href={p.data.sourceUrl}
@@ -1049,104 +1047,14 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                       </div>
                       {error && <p className="error" role="alert">{error}</p>}
 
-                      {/* Recruitment Restrictions Banner */}
-                      <div className={`agency-restriction-box ${selected.agency_restriction_status === "agency_restricted" ? "" : selected.agency_restriction_status === "requires_manual_review" ? "review" : "clear"}`}>
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                          <strong>
-                            {selected.agency_restriction_status === "agency_restricted"
-                              ? "🚫 Recruitment Agency Restriction Detected"
-                              : selected.agency_restriction_status === "requires_manual_review"
-                                ? "⚠️ Manual Agency Review Required"
-                                : "✅ No Recruitment Restrictions Detected"}
-                          </strong>
-                          <span className={`discovery-badge ${selected.agency_restriction_status === "agency_restricted" ? "paused" : "active"}`}>
-                            {selected.agency_restriction_status === "agency_restricted" ? "Restricted" : selected.agency_restriction_status === "requires_manual_review" ? "Review" : "Clean"}
-                          </span>
-                        </div>
-                        {selected.agency_restriction_evidence && (
-                          <p style={{ margin: "6px 0 0", fontStyle: "italic", fontSize: "12px" }}>
-                            &ldquo;{selected.agency_restriction_evidence}&rdquo;
-                          </p>
-                        )}
-                        {selected.agency_restriction_status === "agency_restricted" && (
-                          <p style={{ margin: "6px 0 0", fontSize: "11px", opacity: 0.9 }}>
-                            Direct applicants only. Automated headhunter and agency outreach is restricted for this position.
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Contact Intelligence Section */}
-                      <h3 style={{ marginTop: "24px" }}>Contact Intelligence</h3>
-                      <div className="contact-intel-grid">
-                        {/* Category A: Published Application Contact */}
-                        <div className="contact-intel-card">
-                          <h4>
-                            <span>✉️ Published Application Contact</span>
-                            <span className="discovery-badge active">In Description</span>
-                          </h4>
-                          {draft.contactEmail ? (
-                            <>
-                              <p style={{ margin: "4px 0" }}><strong>Email:</strong> {draft.contactEmail}</p>
-                              <p style={{ margin: "4px 0" }}><strong>Status:</strong> Published in vacancy announcement</p>
-                              {selected.contact_evidence?.find((c: any) => c.email === draft.contactEmail)?.evidenceSnippet && (
-                                <div className="contact-intel-snippet">
-                                  &ldquo;{selected.contact_evidence.find((c: any) => c.email === draft.contactEmail).evidenceSnippet}&rdquo;
-                                </div>
-                              )}
-                            </>
-                          ) : (
-                            <p className="muted">No public application email was found inside the job description.</p>
-                          )}
-                        </div>
-
-                        {/* Category B: Verified Job Poster */}
-                        <div className="contact-intel-card">
-                          <h4>
-                            <span>👤 {selected.data?.provider === "mindcase" ? "Provider-reported recruiter" : "Verified Job Poster"}</span>
-                            <span className="discovery-badge paused">Unverified</span>
-                          </h4>
-                          <p className="muted" style={{ margin: "4px 0" }}>
-                            {selected.data?.provider === "mindcase" ? "Mindcase recruiter details are shown below when supplied. Verify the person and their connection to this vacancy before outreach." : "No independently verified poster was proven from direct platform signatures. Published description contacts above are recorded as applicant inquiries, not verified posters."}
-                          </p>
-                        </div>
-
-                        {/* Category C: Recommended Hiring Contacts */}
-                        <div className="contact-intel-card">
-                          <h4>
-                            <span>🤝 Recommended Hiring Contacts</span>
-                            <span className="discovery-provider-badge">{selected.data?.provider === "mindcase" ? "Mindcase API" : "Mantiks API"}</span>
-                          </h4>
-                          {contactError && <p className="error" role="alert">{contactError}</p>}
-                          {selected.data?.provider === "mindcase" ? (
-                            <>
-                              {draft.contactName && <p>{draft.contactName} · Provider reported</p>}
-                              {draft.contactProfileUrl && <p><a href={draft.contactProfileUrl} target="_blank" rel="noreferrer">Open recruiter profile</a></p>}
-                              {!draft.contactName && !draft.contactProfileUrl && <p className="muted">Mindcase did not return a recruiter for this vacancy.</p>}
-                            </>
-                          ) : contactActions.length > 0 ? (
-                            contactActions.map((item) => (
-                              <div key={item.action} style={{ marginBottom: "6px" }}>
-                                <strong>{item.action}: {item.status}</strong>
-                                {item.result?.found === false && <p className="muted">No suggested contact found.</p>}
-                                {item.result?.name && <p>{item.result.name} · {item.result.role}</p>}
-                                {item.result?.profile && <p><a href={item.result.profile} target="_blank" rel="noreferrer">Open profile</a></p>}
-                                {item.result?.email && <p>Email: {item.result.email} ({item.result.status})</p>}
-                                {item.result?.phones?.length > 0 && <p>Phone: {item.result.phones.join(", ")}</p>}
-                              </div>
-                            ))
-                          ) : (
-                            <p className="muted">Automatic contact enrichment is available when authorized.</p>
-                          )}
-                        </div>
-                      </div>
-
-                      <h4 style={{ margin: "16px 0 8px" }}>Auditable Contact Fields</h4>
+                      {selected.agency_restriction_status !== "clear" && selected.agency_restriction_evidence && <p className="error">{selected.agency_restriction_evidence}</p>}
+                      <h4 style={{ margin: "16px 0 8px", color: "#111827" }}>Auditable Contact Fields</h4>
                       <div className="record-form-grid">
                         {([["contactName", "Contact person"], ["contactRole", "Role"], ["contactEmail", "Email"], ["contactPhone", "Phone"], ["contactProfileUrl", "Profile link"], ["contactEvidenceUrl", "Contact evidence URL"]] as const).map(([key, label]) => (
                           <label key={key}>{label}<input type={key === "contactEmail" ? "email" : key.endsWith("Url") ? "url" : "text"} value={draft[key] || ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} placeholder={key === "contactEvidenceUrl" ? "https://… (required for contact details)" : "Not published"} /></label>
                         ))}
                       </div>
-                      <p className="muted">Use the original job post or another evidence link for details you observed. Missing details remain blank.</p>
+                      
                       <div className="discovery-item-actions review-form-actions">
                         <button
                           type="submit"

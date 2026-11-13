@@ -1,3 +1,5 @@
+import {cloudQueueEnabled,dispatchDiscoveryQueue} from "./discovery-queue.js";
+import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Express } from "express";
@@ -82,8 +84,8 @@ export async function enqueueDiscoveryChat(
       throw fail("Previous search was not found", 404);
     const id = randomUUID();
     await tx.query(
-      "INSERT INTO discovery_chat_runs(id,actor,client_key,parent_id,message) VALUES($1,$2,$3,$4,$5)",
-      [id, user.id, v.clientKey, v.parentId || null, message],
+      "INSERT INTO discovery_chat_runs(id,actor,client_key,parent_id,message,execution_backend) VALUES($1,$2,$3,$4,$5,$6)",
+      [id, user.id, v.clientKey, v.parentId || null, message,cloudQueueEnabled()?"vercel_queue":"local_worker"],
     );
     await audit(
       tx,
@@ -92,6 +94,7 @@ export async function enqueueDiscoveryChat(
       id,
       "Natural-language job search queued",
     );
+    await tx.query('INSERT INTO discovery_queue_outbox(run_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
     return { id };
   });
 }
@@ -99,12 +102,15 @@ export async function discoveryChatTick(
   db: Database,
   planner: Planner = planDiscovery,
   fetcher = fetchPublicBoard,
+  targetRunId?: string,
 ) {
   const token = randomUUID();
   const run = await db.transaction(async (tx) => {
+    if(targetRunId && db.mode === "postgres")await tx.query("SELECT pg_advisory_xact_lock(724023)");
     const row = (
       await tx.query(
-        "SELECT * FROM discovery_chat_runs WHERE status IN ('queued','planning','running','waiting') AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+        `SELECT * FROM discovery_chat_runs WHERE status IN ('queued','planning','running','waiting') AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now())
+ AND ($1::text IS NOT NULL OR execution_backend='local_worker') AND ($1::text IS NULL OR id=$1) AND ($1::text IS NULL OR NOT EXISTS(SELECT 1 FROM discovery_chat_runs busy WHERE busy.id<>$1 AND busy.status IN ('planning','running','waiting') AND busy.lease_until>now())) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED`,[targetRunId||null],
       )
     ).rows[0];
     if (!row) return;
@@ -197,6 +203,7 @@ export async function discoveryChatTick(
                 search.windowDays,
                 JSON.stringify({
                   location: search.location,
+                  board: search.board || null,
                   chatRunId: run.id,
                 }),
               ],
@@ -220,6 +227,7 @@ export async function discoveryChatTick(
     ).rows[0];
     if (request) {
       const search = run.plan.searches[request.position];
+      assertDiscoveryProvider(search.provider);
       if (request.attempts >= 20)
         throw Error(
           "The provider run reached its check limit. Inspect the provider console before starting another search.",
@@ -271,7 +279,7 @@ export async function discoveryChatTick(
             fetcher(
               {
                 ...input,
-                board: input.board,
+                board: search.board || input.board,
                 location: search.location,
                 trace,
               },
@@ -436,6 +444,13 @@ export function startDiscoveryChatWorker(db: Database) {
 }
 export function discoveryChatRoutes(app: Express, db: Database) {
   const access = (role: string) => requireRole(role, ["admin", "recruiter"]);
+  app.put("/api/discovery/auto", async (req,res) => {
+    access(res.locals.user.role);
+    const {enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body);
+    if(enabled && !cloudQueueEnabled()) throw fail("Automatic search requires the Vercel queue",503);
+    await db.query("INSERT INTO discovery_auto(actor,enabled,next_run_at) VALUES($1,$2,now()) ON CONFLICT(actor) DO UPDATE SET enabled=$2,next_run_at=now(),last_error=NULL",[res.locals.user.id,enabled]);
+    res.json({enabled});
+  });
   app.get("/api/discovery/chat", async (_req, res) => {
     access(res.locals.user.role);
     const runs = (
@@ -446,17 +461,20 @@ export function discoveryChatRoutes(app: Express, db: Database) {
     ).rows.reverse();
     res.json({
       runs,
+      auto: (await db.query("SELECT enabled,last_error FROM discovery_auto WHERE actor=$1",[res.locals.user.id])).rows[0] || {enabled:false},
       capabilities: discoveryCapabilities(),
       gemini: {
         configured: !!process.env.GEMINI_API_KEY,
         model: process.env.DISCOVERY_GEMINI_MODEL || config.model,
       },
-      workerRequired: process.env.VERCEL === "1",
-      workerEnabled: process.env.WORKER_ENABLED !== "false",
+      workerRequired: process.env.VERCEL === "1" && !cloudQueueEnabled(),
+      execution: cloudQueueEnabled() ? "vercel_queue" : "local_worker",
+      workerEnabled: cloudQueueEnabled() || process.env.WORKER_ENABLED !== "false",
     });
   });
   app.post("/api/discovery/chat", async (req, res) => {
     const result = await enqueueDiscoveryChat(db, req.body, res.locals.user);
+    if(cloudQueueEnabled())await dispatchDiscoveryQueue(db,result.id);
     res.status(202).json(result);
   });
   app.get("/api/discovery/chat/:id/events", async (req, res) => {

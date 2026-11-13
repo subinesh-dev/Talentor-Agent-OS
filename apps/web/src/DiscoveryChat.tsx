@@ -40,10 +40,9 @@ const working = (status: string) =>
 const names: Record<string, string> = {
   gemini: "Gemini",
   mindcase: "Mindcase",
-  jsearch: "JSearch",
-  serpapi: "SerpAPI",
-  jooble: "Jooble",
-  mantiks: "Mantiks",
+  greenhouse: "Greenhouse",
+  lever: "Lever",
+  ashby: "Ashby",
   system: "Search worker",
 };
 const statusLabel: Record<string, string> = {
@@ -64,6 +63,15 @@ export function DiscoveryChat({ api, saved }: Props) {
       configured: boolean;
       model: string;
     } | null>(null);
+  const [showPrompts, setShowPrompts] = useState(false);
+  const [prompts, setPrompts] = useState<string[]>(() => {
+    const defaults = ["Find 10 jobs in Singapore using Mindcase", "Find 10 accounting jobs in Singapore", "Find 10 sales jobs in Singapore"];
+    try { const saved = JSON.parse(localStorage.getItem("talentor.discovery.prompts") || "null"); return Array.isArray(saved) && saved.every(p => typeof p === "string" && p.length <= 1200) ? saved : defaults; } catch { return defaults; }
+  });
+  const [editingPrompts, setEditingPrompts] = useState(false);
+  const [promptDrafts, setPromptDrafts] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [auto, setAuto] = useState(false);
   const [message, setMessage] = useState(""),
     [error, setError] = useState(""),
     [connectionError, setConnectionError] = useState(""),
@@ -80,6 +88,7 @@ export function DiscoveryChat({ api, saved }: Props) {
   const load = useCallback(async () => {
     const result = await api("/discovery/chat");
     setRuns(result.runs || []);
+    setAuto(!!result.auto?.enabled);
     setCapabilities(result.capabilities || []);
     setGemini(result.gemini || null);
     setWorkerRequired(
@@ -166,10 +175,11 @@ export function DiscoveryChat({ api, saved }: Props) {
     }
   };
   const providers = [
+    "system",
     "gemini",
     ...new Set([
       ...(current?.plan?.searches?.map((s) => s.provider) || []),
-      ...events.map((e) => e.provider).filter((p) => p !== "gemini"),
+      ...events.map((e) => e.provider).filter((p) => p !== "gemini" && p !== "system"),
     ]),
   ];
   return (
@@ -183,17 +193,9 @@ export function DiscoveryChat({ api, saved }: Props) {
             <ChatCircleText size={21} />
             <h2>Let’s find your next opportunity.</h2>
           </div>
-          <span
-            className={
-              gemini?.configured
-                ? "chat-connection connected"
-                : "chat-connection"
-            }
-          >
-            {gemini?.configured ? "Gemini configured" : "Gemini setup required"}
-          </span>
+          <div className="discovery-header-controls"><button type="button" className="secondary" aria-pressed={auto} title="Search up to 10 Singapore jobs every 10 minutes using Mindcase; provider credits apply" onClick={() => { void api("/discovery/auto", "PUT", {enabled: !auto}).then(r => setAuto(r.enabled)).catch(e => setError(e.message)); }}>Auto {auto ? "On" : "Off"}</button><button type="button" role="switch" aria-checked={showPrompts} className="secondary" aria-pressed={showPrompts} onClick={() => setShowPrompts(v => !v)}>{showPrompts ? "Suggestions" : "Chat"}</button></div>
         </div>
-        <div className="discovery-transcript" aria-label="Search conversation">
+        {!showPrompts && <div className={"discovery-transcript" + (expanded ? " expanded" : "")} aria-label="Search conversation">
           {!runs.length && (
             <div className="discovery-chat-intro">
               <p>
@@ -206,7 +208,7 @@ export function DiscoveryChat({ api, saved }: Props) {
               </p>
             </div>
           )}
-          {runs.map((run) => (
+          {(expanded ? runs : runs.slice(-1)).map((run) => (
             <article key={run.id} className="discovery-turn">
               <div className="discovery-user-message">
                 <span>You</span>
@@ -217,7 +219,7 @@ export function DiscoveryChat({ api, saved }: Props) {
                 <p>
                   {run.reply ||
                     (working(run.status)
-                      ? "Your request is saved. The search worker will pick it up shortly."
+                      ? "Your request is saved and queued for processing."
                       : "No response was saved.")}
                 </p>
                 <div className="discovery-turn-meta">
@@ -239,7 +241,8 @@ export function DiscoveryChat({ api, saved }: Props) {
             </article>
           ))}
           <div ref={tail} />
-        </div>
+        </div>}
+        {!showPrompts && runs.length > 1 && <button type="button" className="secondary discovery-history-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>{expanded ? "Show latest exchange" : "Show conversation history"}</button>}
         {(error || connectionError) && (
           <div className="discovery-chat-error" role="alert">
             {error || connectionError}
@@ -251,7 +254,16 @@ export function DiscoveryChat({ api, saved }: Props) {
             search.
           </p>
         )}
-        <form
+        {showPrompts && <section className="saved-search-prompts" aria-label="Saved search suggestions">
+          <div className="discovery-header-controls"><h3>Saved suggestions</h3>{!editingPrompts && <button type="button" className="secondary" onClick={() => { setPromptDrafts([...prompts]); setEditingPrompts(true); }}>Edit</button>}</div>
+          {editingPrompts ? <div className="suggestion-editor">
+            {promptDrafts.map((prompt, index) => <div key={index}><label>Suggestion {index + 1}<textarea rows={2} maxLength={1200} value={prompt} onChange={e => setPromptDrafts(rows => rows.map((row, i) => i === index ? e.target.value : row))} /></label><button type="button" className="secondary" onClick={() => setPromptDrafts(rows => rows.filter((_, i) => i !== index))}>Remove suggestion {index + 1}</button></div>)}
+            <div className="discovery-header-controls"><button type="button" className="secondary" disabled={promptDrafts.length >= 30} onClick={() => setPromptDrafts(rows => [...rows, ""])}>Add suggestion</button><button type="button" className="secondary" onClick={() => { const next = promptDrafts.map(p => p.trim()).filter(Boolean); try { localStorage.setItem("talentor.discovery.prompts", JSON.stringify(next)); setPrompts(next); setEditingPrompts(false); } catch { setError("Suggestions could not be saved in this browser."); } }}>Save suggestions</button><button type="button" className="secondary" onClick={() => setEditingPrompts(false)}>Cancel</button></div>
+            <p className="muted">Saved in this browser.</p>
+          </div> : <div className="discovery-chat-examples">{prompts.map((prompt, index) => <button type="button" className="secondary" key={index} onClick={() => { setMessage(prompt); setShowPrompts(false); }}>{prompt}</button>)}{!prompts.length && <p>No suggestions yet. Choose Edit suggestions to add one.</p>}</div>}
+        </section>}
+
+        {!showPrompts && <form
           className="discovery-composer"
           onSubmit={(e) => {
             e.preventDefault();
@@ -313,7 +325,7 @@ export function DiscoveryChat({ api, saved }: Props) {
               </button>
             )}
           </div>
-        </form>
+        </form>}
         <p className="discovery-chat-note">
           Source APIs may use prepaid credits. The assistant uses configured
           providers, keeps source evidence and saves jobs for human review.
@@ -343,7 +355,7 @@ export function DiscoveryChat({ api, saved }: Props) {
             return (
               <section
                 key={provider}
-                className="discovery-terminal"
+                className={"discovery-terminal" + (provider === "system" ? " discovery-worker-terminal" : "")}
                 aria-label={`${names[provider] || provider} API console`}
               >
                 <header>
