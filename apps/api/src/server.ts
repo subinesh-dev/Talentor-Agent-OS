@@ -2,19 +2,13 @@ import { startDiscoveryWorker } from "./discovery.js";
 import { openDb, migrate } from "./db.js";
 import { bootstrap } from "./bootstrap.js";
 import { config } from "./config.js";
+import { startDiscoveryChatWorker } from "./discovery-chat.js";
 import { createApp } from "./app.js";
 import { startWorker } from "./workflow.js";
 const db = await openDb();
 await migrate(db);
 await bootstrap(db);
-await db.transaction(async (tx) => {
-  await tx.query(
-    "DELETE FROM discovery_proposals WHERE source_id IN (SELECT id FROM discovery_sources WHERE (provider='greenhouse' AND board IN ('adyen', 'stripe')) OR (provider='ashby' AND board='airwallex'))",
-  );
-  await tx.query(
-    "DELETE FROM discovery_sources WHERE (provider='greenhouse' AND board IN ('adyen', 'stripe')) OR (provider='ashby' AND board='airwallex')",
-  );
-});
+const stopChat = process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryChatWorker(db);
 const stopDiscovery =
   process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryWorker(db);
 const stop =
@@ -31,6 +25,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => {
     stop();
     stopDiscovery();
+    stopChat();
     server.close(() => {
       void db.close().then(() => process.exit(0));
     });

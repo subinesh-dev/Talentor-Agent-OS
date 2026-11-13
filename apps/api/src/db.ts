@@ -70,6 +70,15 @@ export async function migrate(db: Database) {
       "009_discovery_visibility",
       "010_aggregator_discovery",
       "011_source_request_metrics",
+      "012_contact_research",
+      "013_discovery_providers",
+      "014_mantiks_tracking",
+      "015_discovery_intelligence",
+      "016_mindcase",
+      "017_discovery_chat",
+      "018_remove_enrich",
+      "019_mantiks_scan_budget",
+      "020_discovered_job_stages",
     ]) {
       if (
         !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))

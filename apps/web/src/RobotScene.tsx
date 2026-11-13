@@ -46,24 +46,24 @@ function GlassCapsule({
 
   const uniforms = useMemo(
     () => ({
-      color: { value: new THREE.Color("#ffffff") },
-      power: { value: 2.5 },
-      intensity: { value: 0.6 },
+      color: { value: new THREE.Color(color) },
+      power: { value: power },
+      intensity: { value: intensity },
     }),
     [],
   );
 
-  useFrame(() => {
+  useEffect(() => {
     if (materialRef.current) {
       materialRef.current.uniforms.color.value.set(color);
       materialRef.current.uniforms.power.value = power;
       materialRef.current.uniforms.intensity.value = intensity;
     }
-  });
+  }, [color, power, intensity]);
 
   return (
     <mesh>
-      <sphereGeometry args={[0.3, 64, 64, 0, Math.PI * 2, 0, Math.PI]} />
+      <sphereGeometry args={[0.3, 36, 36, 0, Math.PI * 2, 0, Math.PI]} />
       <shaderMaterial
         ref={materialRef}
         uniforms={uniforms}
@@ -351,51 +351,59 @@ function generatePbrTexturesAsync(): Promise<{
   bumpMap: THREE.CanvasTexture;
 }> {
   return new Promise((resolve) => {
-    setTimeout(() => {
-      const size = 256;
-      const canvasC = document.createElement("canvas");
-      const canvasB = document.createElement("canvas");
-      canvasC.width = canvasB.width = size;
-      canvasC.height = canvasB.height = size;
-      const ctxC = canvasC.getContext("2d");
-      const ctxB = canvasB.getContext("2d");
+    const size = 256;
+    const canvasC = document.createElement("canvas");
+    const canvasB = document.createElement("canvas");
+    canvasC.width = canvasB.width = size;
+    canvasC.height = canvasB.height = size;
+    const ctxC = canvasC.getContext("2d");
+    const ctxB = canvasB.getContext("2d");
 
-      if (ctxC && ctxB) {
-        ctxC.fillStyle = "#dcdcdc";
-        ctxC.fillRect(0, 0, size, size);
-        ctxB.fillStyle = "#808080";
-        ctxB.fillRect(0, 0, size, size);
+    if (ctxC && ctxB) {
+      const imgC = ctxC.createImageData(size, size);
+      const imgB = ctxB.createImageData(size, size);
+      const dataC = new Uint32Array(imgC.data.buffer);
+      const dataB = new Uint32Array(imgB.data.buffer);
 
-        for (let i = 0; i < 2500; i++) {
-          const x = Math.random() * size;
-          const y = Math.random() * size;
-          const r = 0.5 + Math.random() * 1.5;
-          const isDark = Math.random() > 0.15;
+      // Base: light speckled chassis (#dcdcdc), bump (#808080)
+      dataC.fill(0xffdcdcdc);
+      dataB.fill(0xff808080);
 
-          ctxC.beginPath();
-          ctxC.arc(x, y, r, 0, Math.PI * 2);
-          ctxC.fillStyle = isDark ? "#222222" : "#dddddd";
-          ctxC.fill();
+      // Fast speckled flecks without blocking the main thread
+      for (let i = 0; i < 3000; i++) {
+        const px = Math.floor(Math.random() * size);
+        const py = Math.floor(Math.random() * size);
+        const isDark = Math.random() > 0.18;
+        const colC = isDark ? 0xff252525 : 0xffeeeeee;
+        const colB = isDark ? 0xff050505 : 0xffffffff;
 
-          ctxB.beginPath();
-          ctxB.arc(x, y, r, 0, Math.PI * 2);
-          ctxB.fillStyle = isDark ? "#000000" : "#ffffff";
-          ctxB.fill();
+        const idx = py * size + px;
+        dataC[idx] = colC;
+        dataB[idx] = colB;
+        if (px + 1 < size) {
+          dataC[idx + 1] = colC;
+          dataB[idx + 1] = colB;
+        }
+        if (py + 1 < size) {
+          dataC[idx + size] = colC;
+          dataB[idx + size] = colB;
         }
       }
 
-      const texC = new THREE.CanvasTexture(canvasC);
-      const texB = new THREE.CanvasTexture(canvasB);
-      texC.wrapS = texB.wrapS = THREE.RepeatWrapping;
-      texC.wrapT = texB.wrapT = THREE.RepeatWrapping;
+      ctxC.putImageData(imgC, 0, 0);
+      ctxB.putImageData(imgB, 0, 0);
+    }
 
-      texC.repeat.set(6, 3);
-      texB.repeat.set(6, 3);
-      texC.needsUpdate = true;
-      texB.needsUpdate = true;
+    const texC = new THREE.CanvasTexture(canvasC);
+    const texB = new THREE.CanvasTexture(canvasB);
+    texC.wrapS = texB.wrapS = THREE.RepeatWrapping;
+    texC.wrapT = texB.wrapT = THREE.RepeatWrapping;
+    texC.repeat.set(6, 3);
+    texB.repeat.set(6, 3);
+    texC.generateMipmaps = true;
+    texB.generateMipmaps = true;
 
-      resolve({ colorMap: texC, bumpMap: texB });
-    }, 0);
+    resolve({ colorMap: texC, bumpMap: texB });
   });
 }
 
@@ -433,6 +441,7 @@ function RobotPrototype({
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
   const bodyRef = useRef<THREE.Group>(null);
   const headRef = useRef<THREE.Group>(null);
+  const pointerPos = useRef({ x: 0, y: 0 });
 
   const [textures, setTextures] = useState<{
     colorMap: THREE.CanvasTexture | null;
@@ -447,73 +456,95 @@ function RobotPrototype({
     tamañoOrejas: 1.3,
     escalaOjos: 1.1,
     parpadeoFrecuencia: blinkCycle,
-    parpadeoDuracion: 0.45,
+    parpadeoDuracion: 0.18,
     colorChasis: color,
     alturaCabeza: 0.6,
   };
 
-  const config = {
-    moveSpeed: 0.35,
-    bodyRotSpeed: 10.0,
-    headRotSpeed: 20.0,
-    bodyTiltX: 0.0,
-    bodyTiltY: 0.95,
-    headLookX: 0.3,
-    headLookY: 1.8,
-  };
+  useEffect(() => {
+    const handlePointer = (e: PointerEvent) => {
+      // Normalize pointer to [-1, 1] range across entire window
+      pointerPos.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointerPos.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    };
+    window.addEventListener("pointermove", handlePointer, { passive: true });
+    return () => window.removeEventListener("pointermove", handlePointer);
+  }, []);
 
   useFrame((state, delta) => {
     if (!bodyRef.current || !headRef.current) return;
 
-    const dt = Math.min(delta, 0.1);
+    // Guard against large frame spikes
+    const dt = Math.min(delta, 0.05);
 
-    const tx = state.pointer.x;
-    const ty = state.pointer.y;
+    // Prefer window-level pointer, fallback to state.pointer
+    const tx = pointerPos.current.x || state.pointer.x;
+    const ty = pointerPos.current.y || state.pointer.y;
 
-    const maxMoveX = state.viewport.width / 3.5;
-    const targetPosX = tx * maxMoveX;
-    bodyRef.current.position.x = THREE.MathUtils.lerp(
+    const time = state.clock.getElapsedTime();
+
+    // Natural organic idle breathing & hover floating
+    const idleHoverY = Math.sin(time * 2.2) * 0.035;
+    const idleSwayX = Math.cos(time * 1.1) * 0.018;
+    const idleTiltZ = Math.sin(time * 1.4) * 0.02;
+    const idleHeadPitch = Math.sin(time * 2.2) * 0.015;
+
+    // Smooth, responsive position damping (no 5-second lag or stuck feeling)
+    const targetPosX = tx * 0.45 + idleSwayX;
+    const targetPosY = -0.3 + ty * 0.12 + idleHoverY;
+
+    bodyRef.current.position.x = THREE.MathUtils.damp(
       bodyRef.current.position.x,
       targetPosX,
-      config.moveSpeed * dt,
+      5.5,
+      dt
+    );
+    bodyRef.current.position.y = THREE.MathUtils.damp(
+      bodyRef.current.position.y,
+      targetPosY,
+      5.5,
+      dt
     );
 
-    const relativeX = tx - bodyRef.current.position.x / 2.5;
+    // Natural banking & tilt for body
+    const bodyTargetRotY = -tx * 0.45 + idleTiltZ;
+    const bodyTargetRotX = -ty * 0.2;
+    const bodyTargetRotZ = -tx * 0.12 + idleTiltZ;
 
-    const bodyTargetRotY = -relativeX * config.bodyTiltY;
-
-    const bodyTargetRotX = relativeX * relativeX * config.bodyTiltX - ty * 0.25;
-
-    const bodyTargetRotZ = -relativeX * 0.15;
-
-    bodyRef.current.rotation.y = THREE.MathUtils.lerp(
+    bodyRef.current.rotation.y = THREE.MathUtils.damp(
       bodyRef.current.rotation.y,
       bodyTargetRotY,
-      config.bodyRotSpeed * dt,
+      6.0,
+      dt
     );
-    bodyRef.current.rotation.x = THREE.MathUtils.lerp(
+    bodyRef.current.rotation.x = THREE.MathUtils.damp(
       bodyRef.current.rotation.x,
       bodyTargetRotX,
-      config.bodyRotSpeed * dt,
+      6.0,
+      dt
     );
-    bodyRef.current.rotation.z = THREE.MathUtils.lerp(
+    bodyRef.current.rotation.z = THREE.MathUtils.damp(
       bodyRef.current.rotation.z,
       bodyTargetRotZ,
-      config.bodyRotSpeed * dt,
+      6.0,
+      dt
     );
 
-    const headTargetRotY = relativeX * config.headLookY;
-    const headTargetRotX = -ty * config.headLookX;
+    // Head smoothly turns to look at the cursor with lively curiosity
+    const headTargetRotY = tx * 0.7;
+    const headTargetRotX = -ty * 0.45 + idleHeadPitch;
 
-    headRef.current.rotation.y = THREE.MathUtils.lerp(
+    headRef.current.rotation.y = THREE.MathUtils.damp(
       headRef.current.rotation.y,
       headTargetRotY,
-      config.headRotSpeed * dt,
+      8.0,
+      dt
     );
-    headRef.current.rotation.x = THREE.MathUtils.lerp(
+    headRef.current.rotation.x = THREE.MathUtils.damp(
       headRef.current.rotation.x,
       headTargetRotX,
-      config.headRotSpeed * dt,
+      8.0,
+      dt
     );
   });
 
@@ -600,7 +631,7 @@ function RobotPrototype({
     >
       <mesh castShadow receiveShadow>
         <sphereGeometry
-          args={[0.43, 64, 64, 0, Math.PI * 2, Math.PI * 0.15, Math.PI * 0.85]}
+          args={[0.43, 48, 48, 0, Math.PI * 2, Math.PI * 0.15, Math.PI * 0.85]}
         />
         <meshStandardMaterial
           color={design.colorChasis}
@@ -636,7 +667,7 @@ function RobotPrototype({
       )}
 
       <mesh position={[0, 0.38, 0]} receiveShadow castShadow>
-        <latheGeometry args={[neckProfile, 64]} />
+        <latheGeometry args={[neckProfile, 48]} />
         <meshStandardMaterial
           color={design.colorChasis}
           map={textures.colorMap || undefined}
@@ -650,7 +681,7 @@ function RobotPrototype({
 
       <group ref={headRef} position={[0, design.alturaCabeza, 0]}>
         <mesh material={headMat} castShadow receiveShadow>
-          <sphereGeometry args={[0.28, 64, 64, 0, Math.PI * 2, 0, Math.PI]} />
+          <sphereGeometry args={[0.28, 48, 48, 0, Math.PI * 2, 0, Math.PI]} />
         </mesh>
 
         <GlassCapsule
@@ -696,7 +727,7 @@ function RobotPrototype({
 
 export default function RobotScene({reducedMotion}: {reducedMotion: boolean}) {
   const [ready, setReady] = useState(false);
-  return <div className="loading-robot-scene"><Canvas className="loading-robot-canvas" dpr={[1, 1.5]} frameloop={reducedMotion ? "demand" : "always"} camera={{position:[0,0.2,3.2],fov:40}} gl={{antialias:true,powerPreference:"low-power"}} fallback={<div className="loading-robot-fallback" aria-hidden="true"><span /></div>}>
+  return <div className="loading-robot-scene"><Canvas className="loading-robot-canvas" dpr={[1, 2]} frameloop={reducedMotion ? "demand" : "always"} camera={{position:[0,0.2,3.2],fov:40}} gl={{antialias:true,powerPreference:"high-performance",alpha:true}} fallback={<div className="loading-robot-fallback" aria-hidden="true"><span /></div>}>
     <ambientLight intensity={1.8} />
     <directionalLight position={[3,5,5]} intensity={2.4} />
     <directionalLight position={[-4,1,3]} intensity={1.2} />

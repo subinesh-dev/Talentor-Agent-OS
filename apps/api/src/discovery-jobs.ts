@@ -1,0 +1,38 @@
+import { z } from "zod";
+import { audit, type Database } from "./db.js";
+import { requireRole } from "./auth.js";
+
+const rowsSql = `SELECT p.id,p.data,p.retrieved_at,p.fingerprint,p.source_id,
+ 'proposal' AS kind,COALESCE(s.provider,p.data->>'provider','unknown') AS provider,
+ 'discovered' AS stage,p.agency_restriction_status,p.agency_restriction_evidence,p.is_reposted
+ FROM discovery_proposals p LEFT JOIN discovery_sources s ON s.id=p.source_id
+ WHERE p.status='pending' AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job' AND (r.id=p.record_id OR r.fingerprint=p.fingerprint))
+ UNION ALL SELECT r.id,r.data,COALESCE(p.retrieved_at,r.created_at),r.fingerprint,NULL::text,
+ 'record',COALESCE(r.data->>'provider',s.provider,'unknown'),
+ CASE WHEN r.data->>'workflowStage'='verification' THEN 'verification' ELSE 'discovered' END,
+ r.data->>'agencyRestrictionStatus',r.data->>'agencyRestrictionEvidence',false
+ FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
+ LEFT JOIN discovery_sources s ON s.id=p.source_id
+ WHERE r.kind='job' AND COALESCE(r.data->>'vacancyConfirmed','false')<>'true'`;
+
+export async function listDiscoveryJobs(db: Database, input: unknown) {
+ const q=z.object({stage:z.enum(['discovered','verification']).default('discovered'),company:z.string().max(300).default(''),provider:z.string().max(50).default(''),contact:z.enum(['all','any','email','phone','missing']).default('all'),search:z.string().max(300).default(''),page:z.coerce.number().int().min(1).max(100000).default(1)}).parse(input);
+ const contact=`(NULLIF(trim(COALESCE(data->>'contactName','')),'') IS NOT NULL OR NULLIF(trim(COALESCE(data->>'contactEmail','')),'') IS NOT NULL OR NULLIF(trim(COALESCE(data->>'contactPhone','')),'') IS NOT NULL OR NULLIF(trim(COALESCE(data->>'contactProfileUrl','')),'') IS NOT NULL)`;
+ const where=`stage=$1 AND ($2='' OR data->>'company'=$2) AND ($3='' OR provider=$3) AND ($4='all' OR ($4='any' AND ${contact}) OR ($4='missing' AND NOT ${contact}) OR ($4='email' AND NULLIF(trim(data->>'contactEmail'),'') IS NOT NULL) OR ($4='phone' AND NULLIF(trim(data->>'contactPhone'),'') IS NOT NULL)) AND ($5='' OR strpos(lower(COALESCE(data->>'title','')||' '||COALESCE(data->>'company','')||' '||COALESCE(data->>'location','')),lower($5))>0)`;
+ const args=[q.stage,q.company,q.provider,q.contact,q.search];
+ const total=(await db.query(`WITH jobs AS (${rowsSql}) SELECT count(*)::int AS count FROM jobs WHERE ${where}`,args)).rows[0].count;
+ const jobs=(await db.query(`WITH jobs AS (${rowsSql}) SELECT * FROM jobs WHERE ${where} ORDER BY retrieved_at DESC,id LIMIT 25 OFFSET $6`,[...args,(q.page-1)*25])).rows;
+ const facets=(await db.query(`WITH jobs AS (${rowsSql}) SELECT DISTINCT data->>'company' AS company,provider FROM jobs WHERE stage=$1`,[q.stage])).rows;
+ return {jobs,total,page:q.page,pageSize:25,companies:[...new Set(facets.map(x=>x.company).filter(Boolean))].sort(),providers:[...new Set(facets.map(x=>x.provider))].sort()};
+}
+export async function moveJobToVerification(db:Database,id:string,user:{id:string;role:string}) {
+ requireRole(user.role,['admin','recruiter']);
+ return db.transaction(async tx=>{
+ const r=(await tx.query("SELECT * FROM records WHERE id=$1 AND kind='job' FOR UPDATE",[id])).rows[0];
+ if(!r) throw Object.assign(new Error('Job not found'),{status:404});
+ if(r.data.vacancyConfirmed) throw Object.assign(new Error('This vacancy is already confirmed'),{status:409});
+ await tx.query(`UPDATE records SET data=data || '{"workflowStage":"verification"}'::jsonb WHERE id=$1`,[id]);
+ await audit(tx,user.id,'job.verification_started',id,'Human moved job to client verification');
+ return {stage:'verification'};
+ });
+}

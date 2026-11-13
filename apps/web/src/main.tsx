@@ -43,10 +43,12 @@ import { OrchestrationConsole } from "./OrchestrationConsole";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
 import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
 import { LoadingLanding } from "./LoadingLanding";
+import { Waveform } from "@/components/ui/waveform";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
 import "@fontsource/dm-sans/700.css";
+import "./index.css";
 import "./redesign.css";
 type Row = Record<string, any>;
 type Workspace = {
@@ -263,7 +265,8 @@ function App() {
     [taskFilter, setTaskFilter] = useState("all"),
     [queueView, setQueueView] = useState("records"),
     [busy, setBusy] = useState(false),
-    [moreNavOpen, setMoreNavOpen] = useState(false);
+    [moreNavOpen, setMoreNavOpen] = useState(false),
+    [agentsHovered, setAgentsHovered] = useState(false);
   const refresh = async () => {
     const me = await api("/me");
     if (me.role === "client") return;
@@ -312,7 +315,7 @@ function App() {
     }
   };
   const go = (p: string) => {
-    const recordTabs = ["Discovered jobs","Pending jobs","Confirmed jobs","Clients","Candidates","Resumes","Placements","Suggested matches"];
+    const recordTabs = ["Discovered jobs","In verification","Pending jobs","Confirmed jobs","Clients","Candidates","Resumes","Placements","Suggested matches"];
     if (recordTabs.includes(p)) { setPage("Recruitment"); setQueueView("records"); setTab(p); }
     else if (p === "Tasks" || p === "Approvals" || p === "Work Queue") { setQueueView(p === "Approvals" ? "reviews" : "tasks"); setPage("Recruitment"); }
     else { if (p === "Recruitment") setQueueView("records"); setPage(p); }
@@ -325,7 +328,7 @@ function App() {
     else { setPage("Recruitment"); setTab(next === "match" ? "Suggested matches" : "Candidates"); }
   };
   const workflowNav: Array<[string, typeof SquaresFour]> = workflow === "jobs"
-    ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["Pending jobs",Clock],["Confirmed jobs",CheckCircle],["Clients",UsersThree]]
+    ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["In verification",Clock],["Confirmed jobs",CheckCircle],["Clients",UsersThree]]
     : workflow === "match"
     ? [["Dashboard",SquaresFour],["Confirmed jobs",CheckCircle],["Candidates",UsersThree],["Suggested matches",MagnifyingGlass],["Placements",Briefcase]]
     : [["Dashboard",SquaresFour],["Candidates",UsersThree],["Resumes",FileText]];
@@ -460,10 +463,38 @@ function App() {
           <SidebarSimple size={21} />
         </button>
         </div>
-        <button type="button" className="agents-launch" aria-label="Agents" title="Agents" onClick={() => go("Agent Team")}>
-          <span className="workspace-avatar"><Robot size={18} aria-hidden="true" /></span>
-          <span className="agents-launch-label">Agents<small>View the agent team</small></span>
-          <ArrowRight className="agents-launch-arrow" size={17} aria-hidden="true" />
+        <button
+          type="button"
+          className={`agents-launch ${page === "Agent Team" ? "active" : ""}`}
+          aria-label="Agents"
+          title="Agents"
+          onClick={() => go("Agent Team")}
+          onMouseEnter={() => setAgentsHovered(true)}
+          onMouseLeave={() => setAgentsHovered(false)}
+        >
+          <div className="agents-launch-content">
+            <span className="workspace-avatar"><Robot size={18} aria-hidden="true" /></span>
+            <span className="agents-launch-label">
+              <span className="agents-launch-title-row">
+                <span>Agents</span>
+                <span className={`agents-live-pill ${agentsHovered || page === "Agent Team" ? "live" : ""}`}>
+                  Live
+                </span>
+              </span>
+              <small>View the agent team</small>
+            </span>
+            <ArrowRight className="agents-launch-arrow" size={17} aria-hidden="true" />
+          </div>
+          <div className="agents-launch-waveform-container" aria-hidden="true">
+            <Waveform
+              bars={22}
+              playing={true}
+              variant="default"
+              intensity={agentsHovered ? "high" : "low"}
+              containerHeight={22}
+              className="agents-button-waveform"
+            />
+          </div>
         </button>
         <div className="nav-label">{workflow === "jobs" ? "FIND JOBS" : workflow === "match" ? "MATCH" : "FIND CANDIDATES"}</div>
         <nav>
@@ -538,7 +569,7 @@ function App() {
               </h1>
               <p>
                 {
-                  page === "Recruitment" && queueView === "records" && workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? ({ "Suggested matches":"Review evidence-based suggestions and missing information.", Placements:"Track the progress of candidate placements." } as Row)[tab] : page === "Recruitment" && queueView === "records" && (workflow === "candidates" || (workflow === "match" && tab === "Candidates")) ? ({Candidates:"Manage candidate profiles and application details.",Resumes:"View and download resumes received from candidates."} as Row)[tab] : page === "Recruitment" && (workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs")) && queueView === "records" ? ({ "Discovered jobs": "Manage saved job opportunities.", "Pending jobs": "Review discovered jobs before adding them to your records.", "Confirmed jobs": "Manage vacancies confirmed by clients.", "Clients": "Manage companies and their recruitment details." } as Row)[tab] : (
+                  page === "Recruitment" && queueView === "records" && workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? ({ "Suggested matches":"Review evidence-based suggestions and missing information.", Placements:"Track the progress of candidate placements." } as Row)[tab] : page === "Recruitment" && queueView === "records" && (workflow === "candidates" || (workflow === "match" && tab === "Candidates")) ? ({Candidates:"Manage candidate profiles and application details.",Resumes:"View and download resumes received from candidates."} as Row)[tab] : page === "Recruitment" && (workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs")) && queueView === "records" ? ({ "Discovered jobs": "Manage saved job opportunities.", "In verification": "Coordinate client confirmation for reviewed jobs.", "Pending jobs": "Coordinate client confirmation for reviewed jobs.", "Confirmed jobs": "Manage vacancies confirmed by clients.", "Clients": "Manage companies and their recruitment details." } as Row)[tab] : (
                     {
                       Dashboard:
                         "A clear view of your pipeline, your team, and what needs you next.",
@@ -549,7 +580,7 @@ function App() {
                       "Agent Team":
                         "Monitor the team, inspect active work and manage agent controls.",
                       "Job Discovery":
-                        "Follow automated Singapore job searches, review discoveries and manage public sources.",
+                        "Describe the jobs you need. Follow the search and inspect every API request.",
                       "Work Queue":
                         "Track agent tasks and review proposed actions in one place.",
                       Connections:
@@ -561,18 +592,19 @@ function App() {
                 }
               </p>
             </div>
-            {page === "Job Discovery" && <button className="secondary sources-action" onClick={() => window.dispatchEvent(new Event("open-discovery-sources"))}><Briefcase size={18} /> Sources and controls</button>}
+          </div>
+          <div className="topbar-actions">
+            <nav className="workflow-switcher" aria-label="Recruitment workflows">
+              {([["jobs","Find jobs"],["match","Match"],["candidates","Find candidates"]] as const).map(([id,title]) => (
+                <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
+              ))}
+            </nav>
             {page !== "Job Discovery" && workflow !== "jobs" && workflow !== "candidates" && (
               <button className="primary" onClick={() => setModal("newtask")}>
                 <Plus size={18} /> New task
               </button>
             )}
           </div>
-          <nav className="workflow-switcher" aria-label="Recruitment workflows">
-            {([["jobs","Find jobs"],["match","Match"],["candidates","Find candidates"]] as const).map(([id,title]) => (
-              <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
-            ))}
-          </nav>
         </header>
         <main>
           {error && (
@@ -695,7 +727,10 @@ function App() {
           {page === "Recruitment" && queueView === "records" && (
             <>
               {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? <MatchRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} /> : <section className="panel">
-                {workflow === "jobs" && tab === "Pending jobs" ? <DiscoveryMonitor api={api} saved={refresh} view="review" /> : <>
+                {workflow === "jobs" && (tab === "Discovered jobs" || tab === "In verification" || tab === "Pending jobs") ? (
+                  <DiscoveryMonitor key={tab} api={api} saved={refresh} onRecord={r => {setSelected({...r,kind:"job"}); setModal("record");}} view={tab === "Discovered jobs" ? "review" : "verification"} />
+                ) : (
+                  <>
                 <div className="section-heading">
                   <h2>{workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs") ? tab : "Recruitment records"}</h2>
                   <button
@@ -774,8 +809,9 @@ function App() {
                     setModal("record");
                   }}
                 />
-                </>}
-              </section>}
+                </>
+              )}
+            </section>}
             </>
           )}
           {page === "Connections" && (

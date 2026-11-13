@@ -21,11 +21,13 @@ test("metrics report unique staged jobs and actual outbound source requests", as
     assert.equal(metrics.days.at(-1)!.jobs,1);
     assert.equal(metrics.days.at(-1)!.requests,1);
     assert.equal(metrics.days[0].requests,null);
-    assert.deepEqual(metrics.counts,{discovered:0,pending:1,confirmed:0});
+    assert.deepEqual(metrics.counts,{discovered:1,pending:0,confirmed:0});
     await db.query("INSERT INTO records(id,kind,data) VALUES('metric-job-1','job',$1),('metric-job-2','job',$2)", [JSON.stringify({vacancyConfirmed:false}),JSON.stringify({vacancyConfirmed:true})]);
-    assert.deepEqual((await discoveryMetrics(db)).counts,{discovered:2,pending:1,confirmed:1});
+    assert.deepEqual((await discoveryMetrics(db)).counts,{discovered:2,pending:0,confirmed:1});
+    await db.query(`UPDATE records SET data=data || '{"workflowStage":"verification"}'::jsonb WHERE id='metric-job-1'`);
+    assert.deepEqual((await discoveryMetrics(db)).counts,{discovered:1,pending:1,confirmed:1});
     await db.query("UPDATE discovery_proposals SET status='approved'");
-    assert.equal((await discoveryMetrics(db)).counts.pending,0);
+    assert.equal((await discoveryMetrics(db)).counts.pending,1);
     await db.query("UPDATE discovery_sources SET next_run_at=now()");
     await discoveryTick(db);
     metrics = await discoveryMetrics(db);

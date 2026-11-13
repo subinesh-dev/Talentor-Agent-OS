@@ -1,5 +1,6 @@
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
+import { discoveryChatRoutes } from "./discovery-chat.js";
 import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
 import helmet from "helmet";
@@ -304,6 +305,7 @@ export function createApp(db: Database) {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     next();
   });
+  discoveryChatRoutes(app, db);
   discoveryRoutes(app, db);
   app.use("/api/tasks/:id", async (req, res, next) => {
     const t = (

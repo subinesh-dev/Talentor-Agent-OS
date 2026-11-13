@@ -1,0 +1,509 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Express } from "express";
+import { audit, type Database } from "./db.js";
+import { requireRole } from "./auth.js";
+import { config } from "./config.js";
+import { discoveryTick } from "./discovery.js";
+import { fetchPublicBoard, type Input } from "./sources.js";
+import { redactDiscovery, type DiscoveryTrace } from "./discovery-transport.js";
+import {
+  discoveryCapabilities,
+  planDiscovery,
+  validateSearchMessage,
+  validateSearchPlan,
+  type Planner,
+} from "./discovery-planner.js";
+const active = ["queued", "planning", "running", "waiting"];
+const fail = (message: string, status = 409) =>
+  Object.assign(new Error(message), { status });
+async function event(
+  db: Database,
+  runId: string,
+  requestId: string | null,
+  provider: string,
+  kind: string,
+  payload: unknown,
+) {
+  await db.query(
+    "INSERT INTO discovery_chat_events(run_id,request_id,provider,kind,payload) VALUES($1,$2,$3,$4,$5)",
+    [
+      runId,
+      requestId,
+      provider,
+      kind,
+      JSON.stringify(redactDiscovery(payload)),
+    ],
+  );
+}
+export async function enqueueDiscoveryChat(
+  db: Database,
+  input: unknown,
+  user: { id: string; role: string },
+) {
+  requireRole(user.role, ["admin", "recruiter"]);
+  const v = z
+    .object({
+      message: z.string(),
+      clientKey: z.string().uuid(),
+      parentId: z.string().uuid().optional(),
+    })
+    .strict()
+    .parse(input);
+  const message = validateSearchMessage(v.message);
+  return db.transaction(async (tx) => {
+    const prior = (
+      await tx.query(
+        "SELECT id FROM discovery_chat_runs WHERE actor=$1 AND client_key=$2",
+        [user.id, v.clientKey],
+      )
+    ).rows[0];
+    if (prior) return prior;
+    if (
+      (
+        await tx.query(
+          "SELECT id FROM discovery_chat_runs WHERE actor=$1 AND status IN ('queued','planning','running','waiting')",
+          [user.id],
+        )
+      ).rows.length
+    )
+      throw fail(
+        "A search is already running. Wait for it to finish or stop it before sending another.",
+      );
+    if (
+      v.parentId &&
+      !(
+        await tx.query(
+          "SELECT id FROM discovery_chat_runs WHERE id=$1 AND actor=$2",
+          [v.parentId, user.id],
+        )
+      ).rows.length
+    )
+      throw fail("Previous search was not found", 404);
+    const id = randomUUID();
+    await tx.query(
+      "INSERT INTO discovery_chat_runs(id,actor,client_key,parent_id,message) VALUES($1,$2,$3,$4,$5)",
+      [id, user.id, v.clientKey, v.parentId || null, message],
+    );
+    await audit(
+      tx,
+      user.id,
+      "discovery.chat_queued",
+      id,
+      "Natural-language job search queued",
+    );
+    return { id };
+  });
+}
+export async function discoveryChatTick(
+  db: Database,
+  planner: Planner = planDiscovery,
+  fetcher = fetchPublicBoard,
+) {
+  const token = randomUUID();
+  const run = await db.transaction(async (tx) => {
+    const row = (
+      await tx.query(
+        "SELECT * FROM discovery_chat_runs WHERE status IN ('queued','planning','running','waiting') AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+      )
+    ).rows[0];
+    if (!row) return;
+    await tx.query(
+      "UPDATE discovery_chat_runs SET lease_token=$2,lease_until=now()+interval '120 seconds',status=$3,updated_at=now() WHERE id=$1",
+      [row.id, token, row.plan ? "running" : "planning"],
+    );
+    return row;
+  });
+  if (!run) return false;
+  const stillActive = async () =>
+    !!(
+      await db.query(
+        "SELECT id FROM discovery_chat_runs WHERE id=$1 AND lease_token=$2 AND status<>'cancelled'",
+        [run.id, token],
+      )
+    ).rows.length;
+  try {
+    if (!run.plan) {
+      if (run.model_calls >= 2)
+        throw Error(
+          "The planner reached its recovery limit. Start a new search.",
+        );
+      await db.query(
+        "UPDATE discovery_chat_runs SET model_calls=model_calls+1 WHERE id=$1 AND lease_token=$2",
+        [run.id, token],
+      );
+      const previous = run.parent_id
+        ? (
+            await db.query(
+              "SELECT plan,reply FROM discovery_chat_runs WHERE id=$1 AND actor=$2",
+              [run.parent_id, run.actor],
+            )
+          ).rows[0]
+        : null;
+      let planned;
+      try {
+        planned = await planner(run.message, previous, (kind, payload) =>
+          event(db, run.id, null, "gemini", kind, payload),
+        );
+      } catch (e) {
+        await db.query(
+          "INSERT INTO usage(id,provider,model,outcome) VALUES($1,'gemini',$2,'error')",
+          [randomUUID(), process.env.DISCOVERY_GEMINI_MODEL || config.model],
+        );
+        throw e;
+      }
+      const plan = validateSearchPlan(planned.plan, run.message);
+      await db.transaction(async (tx) => {
+        const owned = (
+          await tx.query(
+            "SELECT id FROM discovery_chat_runs WHERE id=$1 AND lease_token=$2 AND status<>'cancelled' FOR UPDATE",
+            [run.id, token],
+          )
+        ).rows.length;
+        if (!owned) return;
+        await tx.query(
+          "INSERT INTO usage(id,provider,model,outcome,input_tokens,output_tokens) VALUES($1,'gemini',$2,'success',$3,$4)",
+          [
+            randomUUID(),
+            process.env.DISCOVERY_GEMINI_MODEL || config.model,
+            planned.inputTokens || null,
+            planned.outputTokens || null,
+          ],
+        );
+        await tx.query(
+          "UPDATE discovery_chat_runs SET plan=$3,reply=$4,status=$5,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [
+            run.id,
+            token,
+            JSON.stringify(plan),
+            plan.reply,
+            plan.clarification ? "clarification" : "running",
+          ],
+        );
+        if (!plan.clarification)
+          for (const [position, search] of plan.searches.entries()) {
+            const id = randomUUID(),
+              sourceId = randomUUID();
+            await tx.query(
+              "INSERT INTO discovery_sources(id,provider,board,company_name,enabled,search_mode,search_keyword,company_domain,publication_window_days,provider_config) VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9)",
+              [
+                sourceId,
+                search.provider,
+                `chat-${id}`,
+                `${search.provider} · ${search.keyword}`,
+                search.companyDomain ? "company_jobs" : "broad_jobs",
+                search.keyword,
+                search.companyDomain || null,
+                search.windowDays,
+                JSON.stringify({
+                  location: search.location,
+                  chatRunId: run.id,
+                }),
+              ],
+            );
+            await tx.query(
+              "INSERT INTO discovery_chat_requests(id,run_id,position,provider,source_id) VALUES($1,$2,$3,$4,$5)",
+              [id, run.id, position, search.provider, sourceId],
+            );
+          }
+      });
+      await event(db, run.id, null, "gemini", "plan", plan);
+      run.plan = plan;
+      if (plan.clarification) return true;
+    }
+    if (!(await stillActive())) return true;
+    const request = (
+      await db.query(
+        "SELECT * FROM discovery_chat_requests WHERE run_id=$1 AND status IN ('queued','running','waiting') ORDER BY position LIMIT 1",
+        [run.id],
+      )
+    ).rows[0];
+    if (request) {
+      const search = run.plan.searches[request.position];
+      if (request.attempts >= 20)
+        throw Error(
+          "The provider run reached its check limit. Inspect the provider console before starting another search.",
+        );
+      // A crash after SQL staging must not replay a completed paid source scan.
+      const source = (
+        await db.query(
+          "SELECT last_summary,last_run_at,scan_started_at FROM discovery_sources WHERE id=$1",
+          [request.source_id],
+        )
+      ).rows[0];
+      let summary = source.last_summary;
+      const recoveredComplete =
+        summary &&
+        !summary.pending &&
+        !summary.error &&
+        source.last_run_at &&
+        new Date(source.last_run_at) >= new Date(source.scan_started_at || 0);
+      if (!recoveredComplete) {
+        // Non-idempotent provider requests with an uncertain outcome are never reissued after recovery.
+        if (request.status === "running" && request.provider !== "mindcase" && request.provider !== "mantiks") {
+          await db.query(
+            "UPDATE discovery_chat_requests SET status='failed',summary=$2 WHERE id=$1",
+            [
+              request.id,
+              JSON.stringify({
+                error:
+                  "Previous provider outcome is uncertain. Check its console before starting another search.",
+              }),
+            ],
+          );
+          await event(db, run.id, request.id, request.provider, "error", {
+            message:
+              "Interrupted request was not repeated because its billing outcome is uncertain.",
+          });
+        } else {
+          await db.query(
+            "UPDATE discovery_chat_requests SET status='running',attempts=attempts+1 WHERE id=$1",
+            [request.id],
+          );
+          const trace: DiscoveryTrace = (kind, payload) =>
+            event(db, run.id, request.id, request.provider, kind, payload);
+          const wrapped = async (
+            input: Input,
+            before?: () => Promise<void>,
+            guard?: any,
+            maxJobs?: number,
+          ) =>
+            fetcher(
+              {
+                ...input,
+                board: input.board,
+                location: search.location,
+                trace,
+              },
+              async () => {
+                const owner=await db.query("UPDATE discovery_chat_runs SET lease_until=now()+interval '120 seconds' WHERE id=$1 AND lease_token=$2 AND status<>'cancelled' AND lease_until>now() RETURNING id",[run.id,token]);
+                if(!owner.rows.length)throw Error("Search stopped or its lease expired");
+                await before?.();
+              },
+              guard,
+              maxJobs,
+            );
+          try {
+            const scanned = await discoveryTick(
+              db,
+              wrapped,
+              true,
+              search.maxJobs,
+              false,
+              run.actor,
+              request.source_id,
+            );
+            if (!scanned) {
+              await db.query(
+                "UPDATE discovery_chat_requests SET status='waiting' WHERE id=$1",
+                [request.id],
+              );
+              return true;
+            }
+            summary = (
+              await db.query(
+                "SELECT last_summary FROM discovery_sources WHERE id=$1",
+                [request.source_id],
+              )
+            ).rows[0].last_summary;
+            await db.query(
+              "UPDATE discovery_chat_requests SET status=$2,summary=$3 WHERE id=$1 AND status<>'cancelled'",
+              [
+                request.id,
+                summary?.pending ? "waiting" : "completed",
+                JSON.stringify(summary),
+              ],
+            );
+            await event(
+              db,
+              run.id,
+              request.id,
+              request.provider,
+              summary?.pending ? "progress" : "result",
+              summary,
+            );
+          } catch (e) {
+            const message = String(
+              (e as Error).message || "Provider request failed",
+            ).slice(0, 400);
+            const pendingMindcase =
+              request.provider === "mindcase" &&
+              (
+                await db.query(
+                  "SELECT state FROM mindcase_runs WHERE source_id=$1",
+                  [request.source_id],
+                )
+              ).rows[0]?.state === "pending" &&
+              request.attempts < 19;
+            await db.query(
+              "UPDATE discovery_chat_requests SET status=$2,summary=$3 WHERE id=$1 AND status<>'cancelled'",
+              [
+                request.id,
+                pendingMindcase ? "waiting" : "failed",
+                JSON.stringify({ ...(await db.query("SELECT last_summary FROM discovery_sources WHERE id=$1", [request.source_id])).rows[0]?.last_summary, error: redactDiscovery(message) }),
+              ],
+            );
+            await event(db, run.id, request.id, request.provider, "error", {
+              message,
+            });
+          }
+        }
+      } else {
+        await db.query(
+          "UPDATE discovery_chat_requests SET status='completed',summary=$2 WHERE id=$1",
+          [request.id, JSON.stringify(summary)],
+        );
+        await event(
+          db,
+          run.id,
+          request.id,
+          request.provider,
+          "result",
+          summary,
+        );
+      }
+    }
+    const requests = (
+      await db.query(
+        "SELECT status,summary FROM discovery_chat_requests WHERE run_id=$1",
+        [run.id],
+      )
+    ).rows;
+    if (
+      requests.some((x) => ["queued", "running", "waiting"].includes(x.status))
+    ) {
+      await db.query(
+        "UPDATE discovery_chat_runs SET status='waiting',next_run_at=now()+interval '5 seconds' WHERE id=$1 AND lease_token=$2 AND status<>'cancelled'",
+        [run.id, token],
+      );
+    } else {
+      const count = requests.reduce(
+          (n, x) => n + Number(x.summary?.staged || 0),
+          0,
+        ),
+        errors = requests.filter((x) => x.status === "failed").length;
+      const reply = `${count} new job${count === 1 ? "" : "s"} saved to Discovered jobs for review.${errors ? ` ${errors} provider request${errors === 1 ? "" : "s"} failed; see the API consoles.` : ""} Requested counts are a maximum; available unique matches may be fewer.`;
+      await db.query(
+        "UPDATE discovery_chat_runs SET status=$3,reply=$4 WHERE id=$1 AND lease_token=$2 AND status<>'cancelled'",
+        [
+          run.id,
+          token,
+          errors === requests.length && count === 0
+            ? "failed"
+            : errors
+              ? "partial"
+              : "completed",
+          reply,
+        ],
+      );
+      await event(db, run.id, null, "system", "complete", { message: reply });
+    }
+  } catch (e) {
+    const message = String(
+      redactDiscovery((e as Error).message || "Search failed"),
+    ).slice(0, 800);
+    await db.query(
+      "UPDATE discovery_chat_runs SET status='failed',reply=$3 WHERE id=$1 AND lease_token=$2 AND status<>'cancelled'",
+      [run.id, token, message],
+    );
+    await event(db, run.id, null, "system", "error", { message });
+  } finally {
+    await db.query(
+      "UPDATE discovery_chat_runs SET lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+      [run.id, token],
+    );
+  }
+  return true;
+}
+export function startDiscoveryChatWorker(db: Database) {
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await discoveryChatTick(db);
+    } catch {
+      console.error(
+        "Discovery chat worker could not complete its database operation",
+      );
+    } finally {
+      running = false;
+    }
+  };
+  const timer = setInterval(() => void tick(), 2000);
+  void tick();
+  return () => clearInterval(timer);
+}
+export function discoveryChatRoutes(app: Express, db: Database) {
+  const access = (role: string) => requireRole(role, ["admin", "recruiter"]);
+  app.get("/api/discovery/chat", async (_req, res) => {
+    access(res.locals.user.role);
+    const runs = (
+      await db.query(
+        "SELECT id,parent_id,message,reply,status,plan,model_calls,created_at,updated_at FROM discovery_chat_runs WHERE actor=$1 ORDER BY created_at DESC LIMIT 30",
+        [res.locals.user.id],
+      )
+    ).rows.reverse();
+    res.json({
+      runs,
+      capabilities: discoveryCapabilities(),
+      gemini: {
+        configured: !!process.env.GEMINI_API_KEY,
+        model: process.env.DISCOVERY_GEMINI_MODEL || config.model,
+      },
+      workerRequired: process.env.VERCEL === "1",
+      workerEnabled: process.env.WORKER_ENABLED !== "false",
+    });
+  });
+  app.post("/api/discovery/chat", async (req, res) => {
+    const result = await enqueueDiscoveryChat(db, req.body, res.locals.user);
+    res.status(202).json(result);
+  });
+  app.get("/api/discovery/chat/:id/events", async (req, res) => {
+    access(res.locals.user.role);
+    if (
+      !(
+        await db.query(
+          "SELECT id FROM discovery_chat_runs WHERE id=$1 AND actor=$2",
+          [req.params.id, res.locals.user.id],
+        )
+      ).rows.length
+    )
+      throw fail("Search not found", 404);
+    const events = (
+      await db.query(
+        "SELECT id,request_id,provider,kind,payload,created_at FROM discovery_chat_events WHERE run_id=$1 ORDER BY id DESC LIMIT 250",
+        [req.params.id],
+      )
+    ).rows;
+    res.json({ events: events.reverse() });
+  });
+  app.post("/api/discovery/chat/:id/cancel", async (req, res) => {
+    access(res.locals.user.role);
+    await db.transaction(async (tx) => {
+      const run = (
+        await tx.query(
+          "UPDATE discovery_chat_runs SET status='cancelled',reply='Search stopped. Requests already sent may still be billed by the provider.',updated_at=now() WHERE id=$1 AND actor=$2 AND status IN ('queued','planning','running','waiting') RETURNING id",
+          [req.params.id, res.locals.user.id],
+        )
+      ).rows[0];
+      if (!run) throw fail("Active search not found", 404);
+      await tx.query(
+        "UPDATE discovery_sources SET enabled=false WHERE id IN (SELECT source_id FROM discovery_chat_requests WHERE run_id=$1)",
+        [run.id],
+      );
+      await tx.query(
+        "UPDATE discovery_chat_requests SET status='cancelled' WHERE run_id=$1 AND status IN ('queued','running','waiting')",
+        [run.id],
+      );
+      await audit(
+        tx,
+        res.locals.user.id,
+        "discovery.chat_cancelled",
+        run.id,
+        "Recruiter stopped job search",
+      );
+    });
+    res.json({ ok: true });
+  });
+}

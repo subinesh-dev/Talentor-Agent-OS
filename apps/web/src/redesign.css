@@ -68,14 +68,86 @@ body { color: var(--ink); }
 }
 :root[data-theme="dark"] .shell { background: linear-gradient(160deg, #262c33, #202832 70%, #26374a); }
 .sidebar, .topbar { background: transparent; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
-.sidebar { top: 24px; height: calc(100dvh - 48px); padding: 32px 18px 20px; border-right: 1px solid rgba(108, 119, 132, .12); }
+.sidebar { top: 24px; height: calc(100dvh - 48px); padding: 32px 18px 20px; border-right: none; }
 .brand-mark { border-radius: 12px; background: #111; color: #fff; box-shadow: none; }
 .brand strong { letter-spacing: -.04em; }
 .sidebar-brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .sidebar-brand-row .brand { min-width: 0; margin: 0; }
 .sidebar-collapse { flex: none; color: var(--muted); }
 .collapsed .sidebar-brand-row { flex-direction: column; align-items: center; gap: 8px; }
-.agents-launch { border-radius: 16px; background: var(--glass); border-color: transparent; box-shadow: var(--shadow); }
+.agents-launch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin: 22px 0 20px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+.agents-launch:hover {
+  background: var(--wash);
+  border-color: rgba(69, 182, 193, 0.35);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+  transform: translateY(-1px);
+}
+.agents-launch.active {
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 2px var(--accent-wash);
+}
+.agents-launch-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+.agents-launch-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.agents-live-pill {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.15);
+  color: #22c55e;
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  text-transform: uppercase;
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.agents-launch-waveform-container {
+  width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-top: 2px;
+}
+.agents-button-waveform {
+  width: 100%;
+  padding: 4px 8px !important;
+  background: rgba(10, 25, 30, 0.35) !important;
+  border-color: rgba(69, 182, 193, 0.25) !important;
+  border-radius: 8px !important;
+}
+.collapsed .agents-launch {
+  justify-content: center;
+  align-items: center;
+  padding: 10px 0;
+}
+.collapsed .agents-launch-label,
+.collapsed .agents-launch-arrow,
+.collapsed .agents-launch-waveform-container {
+  display: none !important;
+}
 .workspace-avatar, .avatar, .agent-icon { background: var(--wash); color: var(--ink); }
 .sidebar nav button { border-radius: 999px; color: var(--muted); }
 .sidebar nav button.active, .sidebar nav button.nav-sub-btn.active { color: var(--accent-ink); background: var(--accent-bg); box-shadow: none; }
@@ -83,6 +155,8 @@ body { color: var(--ink); }
 .topbar { position: relative; top: auto; height: auto; min-height: 76px; padding: 30px 36px 0; align-items: flex-start; flex-wrap: wrap; border: 0; }
 .topbar .page-heading { flex: 1 1 430px; min-width: 0; margin: 0; flex-wrap: wrap; }
 .topbar .page-heading > div { min-width: 0; }
+.topbar .topbar-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; flex-shrink: 0; margin-left: auto; }
+.topbar .topbar-actions .sources-action { white-space: nowrap; }
 .topbar .workflow-switcher { flex-shrink: 0; }
 .workflow-switcher { background: var(--glass); border: 0; border-radius: 999px; padding: 5px; box-shadow: var(--shadow); color: var(--muted); }
 .workflow-switcher button { border-radius: 999px; font-weight: 500; }
@@ -110,10 +184,20 @@ td, .history-row, .team-row { border-color: var(--line); }
 .modal { border-radius: 22px; }
 .discovery-panel .discovery-live, .discovery-panel .discovery-item, .evidence-box { background: var(--glass-soft); border-color: var(--line); }
 .discovery-live-grid small { opacity: 1; }
-.discovery-panel .btn-search-logs-header, .discovery-panel .btn-scan-now-header { background: var(--wash); color: var(--ink); border-color: transparent; }
+.discovery-panel .btn-search-logs-header, .discovery-panel .btn-scan-now-header, .discovery-panel .btn-count-select-header { background: var(--wash); color: var(--ink); border-color: transparent; }
+.discovery-panel .btn-count-select-header option { background: var(--card, #fff); color: var(--ink, #111519); }
 .discovery-panel .discovery-submit-btn { background: var(--accent-bg); color: var(--accent-ink); box-shadow: none; border: 0; }
 .discovery-panel .discovery-submit-btn:hover:not(:disabled) { background: var(--accent-hover); }
-.source-dialog { background: var(--glass-strong); color: var(--ink); border-color: var(--line); border-radius: 20px; }
+.source-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto !important;
+  background: var(--glass-strong);
+  color: var(--ink);
+  border-color: var(--line);
+  border-radius: 20px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.18);
+}
 .orchestra { --orch-line: var(--line); --orch-muted: var(--muted); }
 .orch-workspace, .orch-queue, .orch-activity { background: var(--glass); border-color: transparent; border-radius: 20px; box-shadow: var(--shadow); }
 .orch-canvas { background-image: radial-gradient(rgba(94, 107, 121, .1) 1px, transparent 1px); }
@@ -135,6 +219,8 @@ td, .history-row, .team-row { border-color: var(--line); }
   .collapsed .sidebar-brand-row { flex-direction: row; }
   .topbar { top: auto; padding: 20px 20px 0; background: transparent; }
   .topbar .page-heading { flex: 1 1 240px; }
+  .topbar .topbar-actions { width: 100%; margin-left: 0; margin-top: 14px; align-items: stretch; }
+  .topbar .topbar-actions .sources-action { align-self: flex-start; }
   .topbar .mobile-toggle { margin-top: 2px; }
   .panel, .metric { border-radius: 18px; }
   .page-heading h1 { font-size: 28px; }

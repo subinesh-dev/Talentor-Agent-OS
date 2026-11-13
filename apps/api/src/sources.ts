@@ -1,4 +1,7 @@
+import { fetchMantiksDiscovery } from "./providers/mantiks/discovery.js";
 import { z } from "zod";
+import { tracedDiscoveryFetch, type DiscoveryTrace } from "./discovery-transport.js";
+import { fetchMindcaseJobs, type MindcaseRun } from "./providers/mindcase.js";
 import {
   greenhouse,
   importJob,
@@ -7,13 +10,30 @@ import {
 } from "./recruitment.js";
 import type { Database } from "./db.js";
 import { recordSourceRequest } from "./discovery-metrics.js";
+import { fetchMantiksCompanyJobs } from "./providers/mantiks/company-jobs.js";
+import { extractPublishedContacts } from "./contact-intelligence.js";
+import { detectAgencyRestrictions } from "./agency-restrictions.js";
+import {
+  extractLinkedInJobId,
+  computeRepostGroupId,
+} from "./job-deduplication.js";
+
 export type Input = {
-  provider: "greenhouse" | "lever" | "ashby" | "jsearch" | "serpapi" | "jooble";
+  provider: "greenhouse" | "lever" | "ashby" | "jsearch" | "serpapi" | "jooble" | "mantiks" | "mindcase";
   board: string;
   companyName?: string;
+  searchMode?: "company_jobs" | "broad_jobs" | "exact_verification";
+  companyDomain?: string | null;
+  searchKeyword?: string | null;
+  publicationWindowDays?: number;
+  targetJobUrl?: string | null;
+  providerConfig?: Record<string, unknown>;
+  mindcaseRun?: MindcaseRun;
+  trace?: DiscoveryTrace;
+  location?: string;
 };
-const fail = (message: string) =>
-  Object.assign(new Error(message), { status: 422 });
+const fail = (message: string, status = 422) =>
+  Object.assign(new Error(message), { status });
 export async function readPublicJson(url: string, beforeRequest?: () => Promise<void>) {
   let r: Response;
   try {
@@ -57,9 +77,13 @@ export async function readPublicJson(url: string, beforeRequest?: () => Promise<
   }
 }
 export function publishedContactEmail(description: string, sourceUrl: string) {
-  const matches = [...description.matchAll(/(?:contact|email|e-mail|reach out)[^\n@]{0,80}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi)];
-  const emails = [...new Set(matches.map(m => m[1]))];
-  if (emails.length !== 1 || !z.email().safeParse(emails[0]).success) return {};
+  const matches = [
+    ...description.matchAll(
+      /(?:contact|email|e-mail|reach out|how to apply|send your (?:resume|cv)|send (?:resume|cv)|apply to|applications to)[^\n@]{0,140}?([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/gi
+    ),
+  ];
+  const emails = [...new Set(matches.map((m) => m[1]))];
+  if (emails.length !== 1 || !z.string().email().safeParse(emails[0]).success) return {};
   return { contactEmail: emails[0], contactEvidenceUrl: sourceUrl };
 }
 // Convert only supported public ATS posting URLs to known API endpoints. Never fetch arbitrary links.
@@ -77,15 +101,27 @@ export function boardFromJobUrl(value: string): Input | null {
     return {provider, board: parts[0]};
   } catch { return null; }
 }
-export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promise<void>) {
+export type MantiksGuard = { claim:(id:string, title:string, company:string, sourceUrl?:string)=>Promise<boolean>; remaining?:()=>Promise<number>; received:(id:string,url:string,job:any)=>Promise<void> };
+export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promise<void>, mantiksGuard?: MantiksGuard, maxJobs = 1) {
+  const fetch = tracedDiscoveryFetch(input.trace);
   z.object({
-    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch", "serpapi", "jooble"]),
-    board: z.string().regex(/^[a-z0-9_-]{1,80}$/i),
+    provider: z.enum(["greenhouse", "lever", "ashby", "jsearch", "serpapi", "jooble", "mantiks", "mindcase"]),
+    board: z.string().regex(/^[a-z0-9_.-]{1,100}$/i),
     companyName: z.string().trim().max(200).optional(),
+    searchMode: z.enum(["company_jobs", "broad_jobs", "exact_verification"]).optional(),
+    companyDomain: z.string().trim().max(200).nullish(),
+    searchKeyword: z.string().trim().max(200).nullish(),
+    publicationWindowDays: z.number().int().min(1).max(365).optional(),
+    targetJobUrl: z.union([z.string().url(), z.literal(""), z.null()]).optional(),
+    providerConfig: z.record(z.string(), z.unknown()).optional(),
   })
-    .strict()
     .parse(input);
 
+  if (input.provider === "mindcase") {
+    if (!input.mindcaseRun) throw fail("Mindcase scans must use the discovery queue for duplicate-charge protection.");
+    return fetchMindcaseJobs(input.mindcaseRun, beforeRequest, input.trace);
+  }
+  if (input.provider === "mantiks") return fetchMantiksDiscovery(input, beforeRequest, mantiksGuard, maxJobs);
   if (input.provider === "jsearch") {
     const key = process.env.JSEARCH_API_KEY || process.env.RAPIDAPI_KEY;
     if (!key) {
@@ -97,12 +133,12 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
     const query =
       b === "all" || b === "jobs" || b === "singapore"
         ? "jobs in Singapore"
-        : `${input.board.replace(/[-_]/g, " ")} in Singapore`;
+        : `${(input.searchKeyword || input.board.replace(/[-_]/g, " "))} in ${input.location || "Singapore"}`;
 
     const isOpenWebNinja = key.startsWith("ak_") || !!process.env.OPENWEBNINJA_KEY;
     const url = isOpenWebNinja
-      ? `https://api.openwebninja.com/jsearch/search?query=${encodeURIComponent(query)}&page=1&num_pages=1&country=SG`
-      : `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(query)}&page=1&num_pages=1&country=SG`;
+      ? `https://api.openwebninja.com/jsearch/search?query=${encodeURIComponent(query)}&page=1&num_pages=${Math.max(1,Math.min(5,Math.ceil(maxJobs/10)))}&country=SG`
+      : `https://jsearch.p.rapidapi.com/search?query=${encodeURIComponent(query)}&page=1&num_pages=${Math.max(1,Math.min(5,Math.ceil(maxJobs/10)))}&country=SG`;
 
     const headers: Record<string, string> = isOpenWebNinja
       ? { "x-api-key": key }
@@ -165,7 +201,7 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
       const publisher = j.job_publisher ? ` [via ${j.job_publisher}]` : "";
       const fallback = (
         input.companyName ||
-        input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+        (input.searchKeyword || input.board.replace(/[-_]/g, " ")).replace(/\b\w/g, (c) => c.toUpperCase())
       ).trim();
       const normalized = {
         title: (j.job_title || "Untitled Role") + publisher,
@@ -206,10 +242,10 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
     const query =
       b === "all" || b === "jobs" || b === "singapore"
         ? "jobs in Singapore"
-        : `${input.board.replace(/[-_]/g, " ")} in Singapore`;
+        : `${(input.searchKeyword || input.board.replace(/[-_]/g, " "))} in ${input.location || "Singapore"}`;
 
     let res: Response;
-    const url = `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(query)}&location=Singapore&gl=sg&hl=en&api_key=${encodeURIComponent(key)}`;
+    const url = `https://serpapi.com/search.json?engine=google_jobs&q=${encodeURIComponent(query)}&location=${encodeURIComponent(input.location || "Singapore")}&gl=sg&hl=en&api_key=${encodeURIComponent(key)}`;
     try {
       await beforeRequest?.();
       res = await fetch(url, { signal: AbortSignal.timeout(20000) });
@@ -239,7 +275,7 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
       if (source.protocol !== "https:") { invalid++; continue; }
 
       const fallback = (
-        input.companyName || input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+        input.companyName || (input.searchKeyword || input.board.replace(/[-_]/g, " ")).replace(/\b\w/g, (c) => c.toUpperCase())
       ).trim();
 
       const normalized = {
@@ -281,9 +317,9 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
     const keywords =
       b === "all" || b === "jobs" || b === "singapore"
         ? "jobs"
-        : input.board.replace(/[-_]/g, " ");
+        : (input.searchKeyword || input.board.replace(/[-_]/g, " "));
 
-    const body = JSON.stringify({ keywords, location: "Singapore", page: 1, resultsOnPage: 100 });
+    const body = JSON.stringify({ keywords, location: input.location || "Singapore", page: 1, resultsOnPage: Math.max(1,Math.min(50,maxJobs)) });
     let res: Response;
     try {
       await beforeRequest?.();
@@ -318,7 +354,7 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
       if (source.protocol !== "https:") { invalid++; continue; }
 
       const fallback = (
-        input.companyName || input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+        input.companyName || (input.searchKeyword || input.board.replace(/[-_]/g, " ")).replace(/\b\w/g, (c) => c.toUpperCase())
       ).trim();
 
       let salary = "Not published";
@@ -424,7 +460,7 @@ export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promi
       title: j.title || j.text,
       company: (
         input.companyName ||
-        input.board.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+        (input.searchKeyword || input.board.replace(/[-_]/g, " ")).replace(/\b\w/g, (c) => c.toUpperCase())
       ).trim(),
       category:
         input.provider === "greenhouse"

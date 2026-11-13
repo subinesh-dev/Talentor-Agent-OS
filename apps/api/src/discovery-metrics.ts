@@ -17,7 +17,7 @@ export async function discoveryMetrics(db: Database, now = new Date()) {
     db.query("SELECT to_char(retrieved_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,count(*)::int AS count FROM discovery_proposals WHERE retrieved_at >= $1 AND retrieved_at < $2 GROUP BY 1", [start.toISOString(), end.toISOString()]),
     db.query("SELECT to_char(request_day,'YYYY-MM-DD') AS day,sum(request_count)::int AS count FROM source_request_metrics WHERE request_day >= $1::date AND request_day < $2::date GROUP BY 1", [start.toISOString().slice(0,10), end.toISOString().slice(0,10)]),
     db.query("SELECT started_at FROM source_request_tracking WHERE id=1"),
-    db.query("SELECT (SELECT count(*)::int FROM records WHERE kind='job') AS discovered, (SELECT count(*)::int FROM discovery_proposals WHERE status='pending') AS pending, (SELECT count(*)::int FROM records WHERE kind='job' AND data->>'vacancyConfirmed'='true') AS confirmed"),
+    db.query("SELECT ((SELECT count(*) FROM discovery_proposals p WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job' AND (r.id=p.record_id OR r.fingerprint=p.fingerprint))) + (SELECT count(*) FROM records WHERE kind='job' AND COALESCE(data->>'vacancyConfirmed','false')<>'true' AND COALESCE(data->>'workflowStage','discovered')<>'verification'))::int AS discovered, (SELECT count(*)::int FROM records WHERE kind='job' AND COALESCE(data->>'vacancyConfirmed','false')<>'true' AND data->>'workflowStage'='verification') AS pending, (SELECT count(*)::int FROM records WHERE kind='job' AND data->>'vacancyConfirmed'='true') AS confirmed"),
   ]);
   const trackingSince = new Date(tracking.rows[0].started_at).toISOString();
   const startedDay = trackingSince.slice(0,10);

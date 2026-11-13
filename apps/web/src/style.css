@@ -169,7 +169,7 @@ code {
   top: 0;
   height: 100dvh;
   background: #fff;
-  border-right: 1px solid var(--line);
+  border-right: none;
   padding: 30px 18px 16px;
   display: flex;
   flex-direction: column;
