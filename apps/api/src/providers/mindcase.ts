@@ -4,8 +4,9 @@ import { cleanHtmlText, jobSchema } from "../recruitment.js";
 import { extractPublishedContacts } from "../contact-intelligence.js";
 import { detectAgencyRestrictions } from "../agency-restrictions.js";
 
-const endpoint = "https://api.mindcase.co/v1/data/linkedin/jobs/run";
+import {mindcaseRequest} from "./mindcase-sources.js";
 export type MindcaseRun = {
+  source?: string; board?: string;
   idempotencyKey: string;
   jobId?: string | null;
   params: { jobTitles: string; locations: string; maxResults: number; postedLimit: string };
@@ -32,7 +33,8 @@ const rowSchema = z.object({
 export function normalizeMindcaseJobs(rows: unknown[], limit: number) {
   const proposals: any[] = []; let skipped = 0, invalid = 0;
   for (const raw of rows.slice(0, limit)) {
-    const parsed = rowSchema.safeParse(raw);
+    const x=raw as any;
+    const parsed = rowSchema.safeParse({...x,companyName:x?.companyName || (typeof x?.company==="string"?x.company:x?.company?.name) || x?.client?.companyName,description:x?.description||x?.jobDescription,country:x?.country || (Array.isArray(x?.locations)?x.locations.join(", "):x?.location),recruiterName:x?.recruiterName||x?.walkInContact});
     if (!parsed.success) { invalid++; continue; }
     const r = parsed.data;
     const location = [r.city, r.state, r.country].filter(Boolean).join(", ");
@@ -45,7 +47,7 @@ export function normalizeMindcaseJobs(rows: unknown[], limit: number) {
     if (r.recruiterName || recruiterUrl) contacts.unshift({
       relationship: "unverified_candidate", name: r.recruiterName || undefined,
       linkedinUrl: recruiterUrl, sourceProvider: "mindcase", evidenceUrl: sourceUrl,
-      evidenceSnippet: "Recruiter reported in Mindcase LinkedIn Jobs response",
+      evidenceSnippet: "Recruiter reported in Mindcase Jobs response",
       verificationStatus: "provider_reported", observedAt: new Date().toISOString(),
     });
     const email = contacts.filter(c => c.email);
@@ -67,7 +69,7 @@ export function normalizeMindcaseJobs(rows: unknown[], limit: number) {
     proposals.push({ ...job, ...checked.data });
   }
   return { proposals, imported: 0, duplicates: 0, skipped, invalid, examined: rows.length, limit,
-    coverage: "Mindcase LinkedIn jobs; recruiter fields when supplied, emails only when published in the description." };
+    coverage: "Mindcase job sources; recruiter fields when supplied, emails only when published in the description." };
 }
 
 export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
@@ -78,13 +80,14 @@ export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => 
   // The provider retains idempotency keys for 24 hours. Never replay an uncertain POST after that window.
   if (!run.jobId && Date.now() - new Date(run.createdAt).getTime() > 23 * 3600000)
     throw new MindcaseError("Mindcase run outcome is uncertain and its safe retry window has expired. Check the provider console before retrying.");
+  const {endpoint,params}=mindcaseRequest(run.source || "linkedin",run.params,run.board);
   const started = Date.now();
   const request = async (url: string, method: "GET" | "POST") => {
     await beforeRequest?.();
     let res: Response;
     try { res = await fetch(url, { method, redirect: "error", signal: AbortSignal.timeout(25000),
       headers: { Authorization: `Bearer ${key}`, Accept: "application/json", "Content-Type": "application/json", ...(method === "POST" ? { "Idempotency-Key": run.idempotencyKey } : {}) },
-      ...(method === "POST" ? { body: JSON.stringify({ params: run.params }) } : {}),
+      ...(method === "POST" ? { body: JSON.stringify({ params }) } : {}),
     }); } catch { throw new MindcaseError("Mindcase connection interrupted. Scan again to resume the same saved run safely."); }
     if (!res.ok) {
       const message = res.status === 401 || res.status === 403 ? "Mindcase authentication failed; check the backend API key."

@@ -225,3 +225,6 @@ td, .history-row, .team-row { border-color: var(--line); }
   .panel, .metric { border-radius: 18px; }
   .page-heading h1 { font-size: 28px; }
 }
+.brand-mark.sidebar-circle-logo {background:transparent;box-shadow:none;border-radius:0;object-fit:contain;flex-shrink:0;}
+
+

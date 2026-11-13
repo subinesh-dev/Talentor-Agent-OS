@@ -22,3 +22,6 @@
 .loading-robot-fallback span { display:block; position:absolute; left:29px; top:50px; width:54px; height:19px; background:linear-gradient(to right,#8bf1d6 0 5px,transparent 5px calc(100% - 5px),#8bf1d6 calc(100% - 5px)); filter:drop-shadow(0 0 4px #80e7ce); }
 @media(max-width:600px) { .landing-brand {top:22px;} .landing-watermark {top:35%;font-size:clamp(4.4rem,19vw,7rem);} .landing-robot {top:38%;width:100vw;height:52vh;} .landing-ground {top:61%;} .landing-status {bottom:74px;} .landing-footer {left:24px;right:auto;bottom:25px;} }
 @media(max-height:520px) { .landing-brand {top:14px;} .landing-status {bottom:34px;} .landing-footer {display:none;} .landing-robot {height:65vh;top:44%;} }
+.landing-brand-mark.landing-circle-logo {background:transparent;border-radius:0;object-fit:contain;}
+.landing-retry {background:#111;}
+

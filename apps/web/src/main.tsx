@@ -447,7 +447,7 @@ function App() {
             go("Dashboard");
           }}
         >
-          <span className="brand-mark">T</span>
+          <img className="brand-mark sidebar-circle-logo" src="/favicon.png?v=3" alt="" />
           <span className="brand-copy">
             <strong>Talentor</strong>
             <small>AGENT OS</small>
@@ -733,7 +733,7 @@ function App() {
                   <>
                 <div className="section-heading">
                   <h2>{workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs") ? tab : "Recruitment records"}</h2>
-                  <button
+                  {tab !== "Confirmed jobs" && <button
                     className="primary"
                     onClick={() => {
                       setSelected(null);
@@ -741,7 +741,7 @@ function App() {
                     }}
                   >
                     Add record <Plus size={18} />
-                  </button>
+                  </button>}
                 </div>
                 <div className="toolbar">
                   {workflow !== "jobs" && !(workflow === "match" && tab === "Confirmed jobs") && <div className="tabs">
@@ -775,7 +775,7 @@ function App() {
                       onChange={(e) => setFilter(e.target.value)}
                     />
                   </div>
-                  {tab.includes("jobs") && (
+                  {tab.includes("jobs") && tab !== "Confirmed jobs" && (
                     <button
                       className="secondary"
                       onClick={() => setModal("import")}
@@ -1323,6 +1323,7 @@ function App() {
             data={data}
             act={act}
             busy={busy}
+            isConfirmedPage={tab === "Confirmed jobs"}
           />
         </Modal>
       )}
@@ -1567,11 +1568,13 @@ function RecordDetail({
   data,
   act,
   busy,
+  isConfirmedPage,
 }: {
   record: Row;
   data: Workspace;
   act: (fn: () => Promise<any>, success?: string) => Promise<boolean>;
   busy: boolean;
+  isConfirmedPage?: boolean;
 }) {
   const d = r.data;
   return (
@@ -1614,7 +1617,7 @@ function RecordDetail({
           </div>
         </div>
       )}
-      {r.kind === "job" && (
+      {r.kind === "job" && !isConfirmedPage && (
         <>
           <h3>Requirements</h3>
           <ul>
@@ -1915,3 +1918,4 @@ createRoot(document.getElementById("root")!).render(
     )}
   </React.StrictMode>,
 );
+

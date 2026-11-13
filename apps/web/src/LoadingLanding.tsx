@@ -1,7 +1,7 @@
 import "./loading-landing.css";
 export function LoadingLanding({message = "Opening your workspace…", error = false, onRetry}: {message?: string; error?: boolean; onRetry?: () => void}) {
   return <div className="loading-landing">
-    <div className="landing-brand" aria-label="Talentor Agent OS"><span className="landing-brand-mark">T</span><span><strong>Talentor</strong><small>AGENT OS</small></span></div>
+    <div className="landing-brand" aria-label="Talentor Agent OS"><img className="landing-brand-mark landing-circle-logo" src="/favicon.png?v=3" alt="" /><span><strong>Talentor</strong><small>AGENT OS</small></span></div>
     <div className="landing-watermark" aria-hidden="true">TALENTOR</div>
     <div className="landing-status" role={error ? "alert" : "status"} aria-live="polite">
       <span className="landing-status-mark" aria-hidden="true" />
@@ -10,4 +10,5 @@ export function LoadingLanding({message = "Opening your workspace…", error = f
     <p className="landing-footer">Singapore · All industries · Human decisions</p>
   </div>;
 }
+
 

@@ -13,11 +13,28 @@ export async function recordSourceRequest(db: Database, provider: Input["provide
 export async function discoveryMetrics(db: Database, now = new Date()) {
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   const start = new Date(end.getTime() - 14 * 86400000);
+  // The chart and stage cards use the same current, deduplicated Mindcase inventory.
+  const inventory = `WITH inventory AS (
+    SELECT r.id, COALESCE(p.retrieved_at,r.created_at) AS found_at,
+      CASE WHEN r.data->>'vacancyConfirmed'='true' THEN 'confirmed'
+           WHEN r.data->>'workflowStage'='verification' THEN 'pending' ELSE 'discovered' END AS stage
+    FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
+    LEFT JOIN discovery_sources s ON s.id=p.source_id
+    WHERE r.kind='job' AND COALESCE(r.data->>'provider',s.provider)='mindcase'
+      AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+      AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
+    UNION ALL
+    SELECT p.id,p.retrieved_at,'discovered' FROM discovery_proposals p
+    JOIN discovery_sources s ON s.id=p.source_id
+    WHERE s.provider='mindcase' AND p.status='pending'
+      AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job'
+        AND (r.id=p.record_id OR r.fingerprint=p.fingerprint OR r.data->>'discoveryProposalId'=p.id))
+  )`;
   const [jobs, requests, tracking, totals] = await Promise.all([
-    db.query("SELECT to_char(retrieved_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,count(*)::int AS count FROM discovery_proposals WHERE retrieved_at >= $1 AND retrieved_at < $2 GROUP BY 1", [start.toISOString(), end.toISOString()]),
-    db.query("SELECT to_char(request_day,'YYYY-MM-DD') AS day,sum(request_count)::int AS count FROM source_request_metrics WHERE request_day >= $1::date AND request_day < $2::date GROUP BY 1", [start.toISOString().slice(0,10), end.toISOString().slice(0,10)]),
+    db.query(inventory + " SELECT to_char(found_at AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,count(*)::int AS count FROM inventory WHERE found_at >= $1 AND found_at < $2 GROUP BY 1", [start.toISOString(), end.toISOString()]),
+    db.query("SELECT to_char(request_day,'YYYY-MM-DD') AS day,sum(request_count)::int AS count FROM source_request_metrics WHERE provider='mindcase' AND request_day >= $1::date AND request_day < $2::date GROUP BY 1", [start.toISOString().slice(0,10), end.toISOString().slice(0,10)]),
     db.query("SELECT started_at FROM source_request_tracking WHERE id=1"),
-    db.query("SELECT ((SELECT count(*) FROM discovery_proposals p WHERE status='pending' AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job' AND (r.id=p.record_id OR r.fingerprint=p.fingerprint))) + (SELECT count(*) FROM records WHERE kind='job' AND COALESCE(data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(data->>'vacancyConfirmed','false')<>'true' AND COALESCE(data->>'workflowStage','discovered')<>'verification'))::int AS discovered, (SELECT count(*)::int FROM records WHERE kind='job' AND COALESCE(data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(data->>'vacancyConfirmed','false')<>'true' AND data->>'workflowStage'='verification') AS pending, (SELECT count(*)::int FROM records WHERE kind='job' AND COALESCE(data->>'retiredDiscoveryProvider','false')<>'true' AND data->>'vacancyConfirmed'='true') AS confirmed"),
+    db.query(inventory + " SELECT count(*) FILTER(WHERE stage='discovered')::int AS discovered,count(*) FILTER(WHERE stage='pending')::int AS pending,count(*) FILTER(WHERE stage='confirmed')::int AS confirmed FROM inventory"),
   ]);
   const trackingSince = new Date(tracking.rows[0].started_at).toISOString();
   const startedDay = trackingSince.slice(0,10);

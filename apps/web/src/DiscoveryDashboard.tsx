@@ -50,7 +50,7 @@ export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics |
         {label:"Confirmed jobs", value:metrics.counts.confirmed, detail:"Vacancy confirmed", Icon:CheckCircle},
       ]).map(({label,value,detail,Icon}) => <section className="metric job-count" key={label}><div><span>{label}</span><Icon size={21} aria-hidden="true" /></div><strong>{value.toLocaleString()}</strong><small>{detail}</small></section>)}
     </div>
-    <ActivityChart title="Jobs found" description="New, unique vacancies added to the discovery review queue." days={metrics.days} field="jobs" color="#17191c" />
-    <ActivityChart title="Job-source API requests" description="Requests sent to configured job sources, including JSearch." days={metrics.days} field="requests" color="#507bd0" />
+    <ActivityChart title="Mindcase jobs" description="Current saved jobs found in this period, across all stages. Deleted and rejected jobs are excluded." days={metrics.days} field="jobs" color="#17191c" />
+    <ActivityChart title="Mindcase API requests" description="Recorded HTTP requests to Mindcase, including result checks and failed attempts. These are not billable run counts." days={metrics.days} field="requests" color="#507bd0" />
   </div>;
 }

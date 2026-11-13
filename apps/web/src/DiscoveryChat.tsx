@@ -5,7 +5,6 @@ import {
   TerminalWindow,
   ChatCircleText,
   CircleNotch,
-  ArrowRight,
 } from "@phosphor-icons/react";
 import "./discovery-chat.css";
 type Run = {
@@ -193,7 +192,7 @@ export function DiscoveryChat({ api, saved }: Props) {
             <ChatCircleText size={21} />
             <h2>Let’s find your next opportunity.</h2>
           </div>
-          <div className="discovery-header-controls"><button type="button" className="secondary" aria-pressed={auto} title="Search up to 10 Singapore jobs every 10 minutes using Mindcase; provider credits apply" onClick={() => { void api("/discovery/auto", "PUT", {enabled: !auto}).then(r => setAuto(r.enabled)).catch(e => setError(e.message)); }}>Auto {auto ? "On" : "Off"}</button><button type="button" role="switch" aria-checked={showPrompts} className="secondary" aria-pressed={showPrompts} onClick={() => setShowPrompts(v => !v)}>{showPrompts ? "Suggestions" : "Chat"}</button></div>
+          <div className="discovery-header-controls"><button type="button" className={"discovery-auto-toggle" + (auto ? " enabled" : "")} role="switch" aria-checked={auto} aria-label="Automatic job search" title="Search up to 10 Singapore jobs every 10 minutes using Mindcase; provider credits apply" onClick={() => { void api("/discovery/auto", "PUT", {enabled: !auto}).then(r => setAuto(r.enabled)).catch(e => setError(e.message)); }}><span className="discovery-auto-track" aria-hidden="true"><span /></span><span>Auto {auto ? "On" : "Off"}</span></button><div className="discovery-mode-switcher" role="group" aria-label="Discovery view"><button type="button" className={!showPrompts ? "selected" : ""} aria-pressed={!showPrompts} onClick={() => setShowPrompts(false)}>Chat</button><button type="button" className={showPrompts ? "selected" : ""} aria-pressed={showPrompts} onClick={() => setShowPrompts(true)}>Suggestions</button></div></div>
         </div>
         {!showPrompts && <div className={"discovery-transcript" + (expanded ? " expanded" : "")} aria-label="Search conversation">
           {!runs.length && (
@@ -229,13 +228,7 @@ export function DiscoveryChat({ api, saved }: Props) {
                     )}
                     {statusLabel[run.status] || run.status}
                   </span>
-                  <button
-                    type="button"
-                    aria-pressed={current?.id === run.id}
-                    onClick={() => setSelected(run.id)}
-                  >
-                    Inspect requests <ArrowRight size={13} />
-                  </button>
+
                 </div>
               </div>
             </article>
@@ -404,3 +397,6 @@ export function DiscoveryChat({ api, saved }: Props) {
     </div>
   );
 }
+
+
+

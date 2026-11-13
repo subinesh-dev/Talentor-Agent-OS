@@ -1,8 +1,10 @@
+import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
 import "./discovery.css";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Envelope,
   CaretDown,
   CaretUp,
   Briefcase,
@@ -42,6 +44,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
     [descExpanded, setDescExpanded] = useState(false),
     [scanLimit, setScanLimit] = useState(10),
     [scanResult, setScanResult] = useState("");
+  const [outreachMedium,setOutreachMedium]=useState<"email"|"chat">("email");
   const jobsUrl = "/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: view === "verification" ? "verification" : "discovered" }).toString();
   const loadJobs = async () => { if (view !== "monitor") setJobList(await api(jobsUrl)); };
   useEffect(() => { if (view === "monitor") return; let active = true; const refresh = () => api(jobsUrl).then(x => { if (active) setJobList(x) }).catch(e => { if (active) setError(e.message) }); void refresh(); const t = setInterval(() => { if (!document.hidden) void refresh() }, 30000); return () => { active = false; clearInterval(t) } }, [api, jobsUrl, view]);
@@ -621,11 +624,10 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
           <div className="discovery-box-content">
             <p className="muted">{view === "review" ? "All fetched jobs are saved here. Review a job before moving it to client verification." : "Jobs your team has moved here for vacancy confirmation and service agreement."}</p>
             {showFilters && <div id="job-filters" className="job-filter-controls">
-              <label>Search jobs<input value={filters.search} placeholder="Title, company or location" onChange={e => setFilter("search", e.target.value)} /></label>
               <label>Recruiter details<select aria-label="Recruiter details" value={filters.contact} onChange={e => setFilter("contact", e.target.value)}><option value="all">All jobs</option><option value="any">With contact details</option><option value="email">With email</option><option value="phone">With phone</option><option value="missing">Without contact details</option></select></label>
               <label>Company<select aria-label="Company" value={filters.company} onChange={e => setFilter("company", e.target.value)}><option value="">All companies</option>{jobList.companies.map((x: string) => <option key={x}>{x}</option>)}</select></label>
               <label>Source<select aria-label="Source" value={filters.provider} onChange={e => setFilter("provider", e.target.value)}><option value="">All sources</option>{jobList.providers.map((x: string) => <option key={x}>{x}</option>)}</select></label>
-              <button type="button" className="secondary" onClick={() => setFilters({ company: "", provider: "", contact: "all", search: "", page: 1 })}>Clear filters</button>
+              <button type="button" className="secondary clear-job-filters" onClick={() => setFilters({ company: "", provider: "", contact: "all", search: "", page: 1 })}>Clear filters</button>
               <p className="muted">Contact details may be unverified. Check the evidence before outreach.</p>
             </div>}
             {!jobList.jobs.length && <p>No jobs in this view. {view === "review" ? "Run a search in Job Discovery or adjust your filters." : "Review a discovered job to move it into verification."}</p>}
@@ -657,17 +659,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                               🔄 Reposted
                             </span>
                           )}
-                          {p.data.contactEmail && (
-                            <span className="discovery-contact-badge" title="Published application email in description">
-                              ✉️ {p.data.contactEmail}
-                            </span>
-                          )}
-                          {view !== "review" && <span className="discovery-tag-pending">In verification</span>}
-                          {p.data.salary && p.data.salary !== "Not published" && (
-                            <span className="discovery-salary-badge">
-                              💰 {p.data.salary}
-                            </span>
-                          )}
+                          
                         </div>
                         <div className="discovery-row-sub">
                           <strong>{p.data.company}</strong>
@@ -699,211 +691,27 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                       </div>
 
                       <div className="discovery-row-actions">
-                        {view === "review" && <><button type="button" className={"secondary" + (p.data.contactEmail ? " contact-available" : "")} disabled={!p.data.contactEmail} onClick={() => openJob(p)}>Email</button><button type="button" className={"secondary" + (p.data.contactProfileUrl ? " contact-available" : "")} disabled={!p.data.contactProfileUrl} onClick={() => openJob(p)}>Profile</button></>}
+                        {view === "verification" && <button type="button" className="secondary" disabled={busy} onClick={()=>void act(async()=>{await api("/discovery/jobs/"+p.id+"/confirm","POST",{});await saved();await loadJobs();})}>Confirm job</button>}
+                        {view === "review" && <><button type="button" className={"secondary" + (p.data.contactEmail ? " contact-available" : "")} disabled={!p.data.contactEmail} aria-label="View recruiter email" title="View recruiter email" onClick={() => openJob(p)}><Envelope size={20}/></button><button type="button" className={"secondary" + (p.data.contactProfileUrl ? " contact-available" : "")} disabled={!p.data.contactProfileUrl} aria-label="View recruiter profile" title="View recruiter profile" onClick={() => openJob(p)}><ChatCircleDots size={20}/></button></>}
                         {view === "review" && p.kind === "record" && <button type="button" className="secondary" disabled={busy} onClick={() => void act(async () => { await api("/discovery/jobs/" + p.id + "/verification", "POST"); await saved(); })}>Move to verification</button>}
                         <a
                           href={p.data.sourceUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="discovery-btn btn-source-link"
+                          className="secondary job-source-icon"
+                          aria-label="Open original job posting"
                           title="Open original job posting"
                         >
-                          <span>Original job announcement</span>
-                          <ArrowSquareOut size={14} weight="bold" />
+
+                          <ArrowSquareOut size={20} />
                         </a>
 
-                        {view === "review" ? <button type="button" className="discovery-btn btn-scan-now-header" onClick={() => openJob(p)}><CheckSquare size={16} weight="bold" /><span>Review job</span></button> : <button
-                          type="button"
-                          className={`discovery-btn btn-chat-toggle ${expandedJobId === p.id ? "active" : ""}`}
-                          onClick={() => toggleJobChat(p)}
-                          title="Verify job details with AI Copilot"
-                        >
-                          <ChatCircleDots size={16} weight="bold" />
-                          <span>{expandedJobId === p.id ? "Close chat" : "Verify & Chat"}</span>
-                          {expandedJobId === p.id ? <CaretUp size={13} weight="bold" /> : <CaretDown size={13} weight="bold" />}
-                        </button>}
+                        {view === "review" ? <button type="button" className="discovery-btn btn-scan-now-header" onClick={() => openJob(p)}><CheckSquare size={16} weight="bold" /><span>Review job</span></button> : <>{p.data.contactEmail && <button type="button" className="secondary" aria-label="Open recruiter email draft" aria-expanded={expandedJobId===p.id && outreachMedium==="email"} onClick={()=>{setExpandedJobId(expandedJobId===p.id && outreachMedium==="email"?null:p.id);setOutreachMedium("email");}}><Envelope size={20}/></button>}{p.data.contactProfileUrl && <button type="button" className="secondary" aria-label="Open recruiter message draft" aria-expanded={expandedJobId===p.id && outreachMedium==="chat"} onClick={()=>{setExpandedJobId(expandedJobId===p.id && outreachMedium==="chat"?null:p.id);setOutreachMedium("chat");}}><ChatCircleDots size={20}/></button>}</>}
                       </div>
                     </article>
 
-                    {/* Dropdown Chat Interface */}
-                    {view === "verification" && expandedJobId === p.id && (
-                      <div className="verification-chat-dropdown">
-                        <div className="verification-chat-header">
-                          <div className="verification-agent-info">
-                            <div className="verification-agent-avatar">
-                              <Robot size={20} weight="fill" />
-                              <span className="agent-online-dot" />
-                            </div>
-                            <div>
-                              <div className="verification-agent-title">
-                                <strong style={{ fontSize: 13, color: "var(--ink)" }}>Verification Agent</strong>
-                                <span className="verification-status-pill">AI Copilot</span>
-                              </div>
-                              <span style={{ fontSize: 11, color: "var(--muted)" }}>
-                                Autonomous Singapore job analysis & qualification engine
-                              </span>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className="source-dialog-close"
-                            style={{ padding: "4px 8px", fontSize: 12, borderRadius: 6 }}
-                            onClick={() => setExpandedJobId(null)}
-                          >
-                            <X size={14} weight="bold" />
-                          </button>
-                        </div>
+                    {view === "verification" && expandedJobId === p.id && <RecruiterOutreach key={p.id+outreachMedium} job={p} medium={outreachMedium} api={api} onConfirm={async()=>{await api("/discovery/jobs/"+p.id+"/confirm","POST",{});setExpandedJobId(null);await saved();await loadJobs();}} />}
 
-                        {/* Message Stream */}
-                        <div className="verification-chat-body">
-                          {(chats[p.id] || []).map((msg, idx) => (
-                            <div key={idx} className={`verification-msg-row ${msg.sender}`}>
-                              {msg.sender === "agent" && (
-                                <div className="msg-avatar">
-                                  <Robot size={15} weight="fill" />
-                                </div>
-                              )}
-                              <div className={`verification-msg-bubble ${msg.sender}`}>
-                                {msg.text}
-                                <span className="msg-time">{msg.time}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-
-                        {/* Quick Prompt Chips */}
-                        <div className="verification-quick-chips">
-                          <button
-                            type="button"
-                            onClick={() => handleSendChat(p, "What are the key technical requirements?")}
-                          >
-                            📋 Requirements
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSendChat(p, "Verify company legitimacy and source authentications")}
-                          >
-                            🏢 Verify Company
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSendChat(p, "What is the market salary benchmark for this position?")}
-                          >
-                            💰 Salary benchmark
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSendChat(p, "Draft a recruiter outreach message to the employer")}
-                          >
-                            ✍️ Draft outreach
-                          </button>
-                        </div>
-
-                        {/* Interactive Input Form */}
-                        <form
-                          className="verification-chat-input-bar"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            handleSendChat(p);
-                          }}
-                        >
-                          <input
-                            type="text"
-                            placeholder="Ask verification agent about this role, requirements, or employer..."
-                            value={chatInputs[p.id] || ""}
-                            onChange={(e) =>
-                              setChatInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
-                            }
-                          />
-                          <button
-                            type="submit"
-                            className="chat-send-btn"
-                            disabled={!chatInputs[p.id]?.trim() || busy}
-                          >
-                            <span>Ask</span>
-                            <PaperPlaneRight size={13} weight="bold" />
-                          </button>
-                        </form>
-
-                        {/* Bottom Decision / Verification Actions */}
-                        <div className="verification-dropdown-footer">
-                          <span className="footer-left-info">
-                            Provider: <strong>{p.provider}</strong> · ID: {p.id.slice(0, 8)}
-                          </span>
-                          <div className="footer-action-buttons">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              className="discovery-btn btn-reject"
-                              style={{
-                                background: "rgba(239, 68, 68, 0.12)",
-                                color: "#f87171",
-                                border: "1px solid rgba(239, 68, 68, 0.3)",
-                                borderRadius: 8,
-                                padding: "6px 12px",
-                                fontSize: 12,
-                                fontWeight: 600,
-                                cursor: "pointer",
-                              }}
-                              onClick={() => handleQuickReject(p)}
-                            >
-                              <X size={13} weight="bold" />
-                              <span>Reject</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              className="discovery-btn"
-                              style={{
-                                background: "rgba(255, 255, 255, 0.08)",
-                                color: "var(--ink)",
-                                border: "1px solid var(--line)",
-                                borderRadius: 8,
-                                padding: "6px 12px",
-                                fontSize: 12,
-                                fontWeight: 600,
-                                cursor: "pointer",
-                              }}
-                              onClick={() => {
-                                if (p.kind === "record") { onRecord?.(p); return; }
-                                setSelected(p);
-                                setDraft({
-                                  ...p.data,
-                                  requirements: Array.isArray(p.data?.requirements)
-                                    ? p.data.requirements
-                                    : [],
-                                });
-                                setDescExpanded(false);
-                              }}
-                            >
-                              <span>Edit details</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              className="discovery-btn"
-                              style={{
-                                background: "#10b981",
-                                color: "#022c22",
-                                border: "none",
-                                borderRadius: 8,
-                                padding: "6px 14px",
-                                fontSize: 12,
-                                fontWeight: 700,
-                                cursor: "pointer",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 6,
-                              }}
-                              onClick={() => handleQuickApprove(p)}
-                            >
-                              <Check size={14} weight="bold" />
-                              <span>Open confirmation details</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 ))}
               </div>
@@ -1110,3 +918,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
     </>
   );
 }
+
+
+
+

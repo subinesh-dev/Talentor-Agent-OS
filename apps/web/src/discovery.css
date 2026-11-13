@@ -1541,3 +1541,15 @@
 @media(max-width:960px){.discovery-job-card .discovery-row-main{flex:0 1 auto;width:100%}.discovery-job-card .discovery-row-actions{min-width:0}.discovery-job-card .discovery-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}}
 
 .discovery-row-title { display: block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-filter-controls {grid-template-columns:repeat(3,minmax(0,1fr)) auto;align-items:end;}
+.job-filter-controls .clear-job-filters {justify-self:end;background:#fff0f0;color:#a62e35;border:1px solid #f1c8cc;min-height:48px;white-space:nowrap;}
+.job-filter-controls .clear-job-filters:hover {background:#ffe2e4;}
+@media(max-width:760px){.job-filter-controls {grid-template-columns:repeat(2,minmax(0,1fr));}.job-filter-controls .clear-job-filters {width:100%;}}
+@media(max-width:420px){.job-filter-controls {grid-template-columns:minmax(0,1fr);}}
+.read-more-desc-btn {display:flex;width:fit-content;margin-left:auto;}
+
+.recruiter-outreach {padding:22px;border-top:1px solid var(--line);overflow-wrap:anywhere;}
+.recruiter-outreach textarea {display:block;width:100%;box-sizing:border-box;min-height:180px;margin:10px 0 16px;resize:vertical;}
+.outreach-revision,.outreach-actions {display:flex;gap:12px;flex-wrap:wrap;margin-top:14px;}
+.outreach-revision input {flex:1;min-width:min(240px,100%);}
+.job-source-icon {display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;border-radius:999px;text-decoration:none;color:inherit;background:#f1f1f1;}

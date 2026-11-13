@@ -294,7 +294,7 @@ export async function discoveryTick(
         ON CONFLICT(source_id) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key,remote_job_id=NULL,params=EXCLUDED.params,state='pending',created_at=now(),updated_at=now()
         WHERE mindcase_runs.state<>'pending' RETURNING *`, [source.id, randomUUID(), JSON.stringify(params)])).rows[0]
         || (await db.query("SELECT * FROM mindcase_runs WHERE source_id=$1", [source.id])).rows[0];
-      mindcaseRun = { idempotencyKey: saved.idempotency_key, jobId: saved.remote_job_id, params: saved.params, createdAt: new Date(saved.created_at).toISOString(),
+      mindcaseRun = { source: source.provider_config?.source || "linkedin", board: source.provider_config?.board || "", idempotencyKey: saved.idempotency_key, jobId: saved.remote_job_id, params: saved.params, createdAt: new Date(saved.created_at).toISOString(),
         checkpoint: async (id) => { await db.query("UPDATE mindcase_runs SET remote_job_id=$2,updated_at=now() WHERE source_id=$1", [source.id,id]); } };
     }
     const result = await fetcher(
@@ -738,6 +738,17 @@ export async function performMantiksContact(
 
 export function discoveryRoutes(app: Express, db: Database) {
   app.get("/api/discovery/jobs", async(req,res)=>{ requireRole(res.locals.user.role,["admin","recruiter"]);res.json(await listDiscoveryJobs(db,req.query)); });
+  app.post("/api/discovery/jobs/:id/confirm",async(req,res)=>{
+    requireRole(res.locals.user.role,["admin","recruiter"]);
+    await db.transaction(async tx=>{
+      const job=(await tx.query("SELECT * FROM records WHERE id=$1 AND kind='job' FOR UPDATE",[req.params.id])).rows[0];
+      if(!job)throw Object.assign(Error("Job not found"),{status:404});
+      if(job.data.vacancyConfirmed)return;
+      if(job.data.workflowStage!=="verification")throw Object.assign(Error("Move this job to verification first"),{status:409});
+      await tx.query("UPDATE records SET data=$2 WHERE id=$1",[job.id,JSON.stringify({...job.data,vacancyConfirmed:true,workflowStage:"confirmed",confirmedBy:res.locals.user.id,confirmedAt:new Date().toISOString()})]);
+      await audit(tx,res.locals.user.id,"vacancy.confirmed",job.id,"Recruiter confirmed vacancy from verification list");
+    });res.json({ok:true});
+  });
   app.post("/api/discovery/jobs/:id/verification",async(req,res)=>res.json(await moveJobToVerification(db,String(req.params.id),res.locals.user)));
 
   app.get("/api/discovery/proposals/:id/mantiks-contact", async (req, res) => {

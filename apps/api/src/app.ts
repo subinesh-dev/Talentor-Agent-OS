@@ -1,3 +1,4 @@
+import {outreachRewriteRoutes} from "./outreach-rewrite.js";
 import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
@@ -307,6 +308,7 @@ export function createApp(db: Database) {
     next();
   });
   discoveryChatRoutes(app, db);
+  outreachRewriteRoutes(app,db);
   discoveryRoutes(app, db);
   app.use("/api/tasks/:id", async (req, res, next) => {
     const t = (

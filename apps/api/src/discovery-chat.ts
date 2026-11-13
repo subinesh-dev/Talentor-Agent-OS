@@ -202,6 +202,7 @@ export async function discoveryChatTick(
                 search.companyDomain || null,
                 search.windowDays,
                 JSON.stringify({
+                  source: search.source,
                   location: search.location,
                   board: search.board || null,
                   chatRunId: run.id,
