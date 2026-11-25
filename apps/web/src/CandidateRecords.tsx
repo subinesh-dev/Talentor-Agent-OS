@@ -1,12 +1,492 @@
-import { MagnifyingGlass, Plus, FileText } from "@phosphor-icons/react";
-import { useState } from "react";
-import { apiUrl } from "./api";
+import {
+  MagnifyingGlass,
+  FileText,
+  EnvelopeSimple,
+  Phone,
+} from "@phosphor-icons/react";
+import { useEffect, useMemo, useState } from "react";
+import { api, apiUrl } from "./api";
 type Row = Record<string, any>;
-export function CandidateRecords({view,records,onAdd,onOpen}:{view:"Candidates"|"Resumes";records:Row[];onAdd:()=>void;onOpen:(r:Row)=>void}) {
- const [query,setQuery]=useState("");
- const items=records.filter(r=>r.kind===(view==="Candidates"?"candidate":"resume") && JSON.stringify(r.data).toLowerCase().includes(query.toLowerCase()));
- return <section className="panel candidate-records"><div className="section-heading"><div><h2>{view}</h2><p className="muted">{view==="Candidates"?"People who have applied or been added by your team.":"Resumes received through candidate applications."}</p></div>{view==="Candidates" && <button className="primary" onClick={onAdd}><Plus size={18}/> Add candidate</button>}</div>
- <div className="toolbar"><div className="search"><MagnifyingGlass size={18}/><input aria-label={"Search "+view.toLowerCase()} placeholder={"Search "+view.toLowerCase()+"…"} value={query} onChange={e=>setQuery(e.target.value)}/></div></div>
- {items.length ? <div className="table-wrap"><table><thead><tr>{(view==="Candidates"?["Candidate","Skills and experience","Status",""]:["Resume","Candidate","Received",""]).map((h,i)=><th key={i}>{h || <span className="sr-only">Actions</span>}</th>)}</tr></thead><tbody>{items.map(r=>{const candidate=records.find(x=>x.kind==="candidate" && (x.data.resumeId===r.id || x.id===r.data.candidateId));return <tr key={r.id}>{view==="Candidates"?<><td><button className="text-button" onClick={()=>onOpen(r)}>{r.data.name || "Unnamed candidate"}</button><small>{r.data.email || "No email recorded"}</small></td><td>{Array.isArray(r.data.skills)?r.data.skills.join(", "):r.data.skills || "Not recorded"}<small>{r.data.experience || ""}</small></td><td>{r.data.status || "New"}</td><td><button className="icon-button" aria-label={"Open "+(r.data.name||"candidate")} onClick={()=>onOpen(r)}>↗</button></td></>:<><td><button className="text-button" onClick={()=>onOpen(r)}>{r.data.filename || r.data.name || "Resume"}</button><small>{r.data.type || "File"}</small></td><td>{candidate?.data.name || "Not linked"}</td><td>{r.created_at ? new Date(r.created_at).toLocaleDateString() : "Not recorded"}</td><td><a href={apiUrl("/resumes/"+r.id)}>Download</a></td></>}</tr>})}</tbody></table></div>:<div className="empty"><FileText size={30}/><h3>{view==="Candidates"?"No candidates yet":"No resumes yet"}</h3><p>{view==="Candidates"?"Candidates appear here when they apply or when you add them.":"Resumes appear here when candidates upload them through an open application form."}</p></div>}
- </section>;
+const PAGE_SIZE = 25;
+
+function useLibraryPage<T>(
+  enabled: boolean,
+  endpoint: "files" | "candidates",
+  search: string,
+  start: number,
+  savedCount: number,
+  shownCount: number,
+) {
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{
+    key: string;
+    items: T[];
+    total: number;
+    error?: string;
+  }>();
+  const params = new URLSearchParams({
+    q: search,
+    offset: String(Math.max(0, start - savedCount)),
+    limit: String(PAGE_SIZE - shownCount || 1),
+  });
+  const key = params.toString();
+
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    let timer: number;
+    function load() {
+      api(`/resume-index/${endpoint}?${key}`).then(
+        (data) => {
+          if (current) setResult({ key, items: data.items, total: data.total });
+        },
+        (error: Error) => {
+          if (!current) return;
+          if (endpoint === "candidates" && error.message.startsWith("The resume index is starting")) {
+            timer = window.setTimeout(load, 4000);
+            return;
+          }
+          setResult({ key, items: [], total: 0, error: error.message });
+        },
+      );
+    }
+    timer = window.setTimeout(load, 150);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [enabled, endpoint, key, retry]);
+
+  return {
+    result: enabled && result?.key === key ? result : undefined,
+    retry: () => {
+      setResult(undefined);
+      setRetry((value) => value + 1);
+    },
+  };
+}
+
+type IndexedCandidate = {
+  id: string;
+  name: string | null;
+  filename: string;
+  phone: string;
+  email: string | null;
+};
+
+function ContactActions({ phone, email }: { phone: unknown; email: unknown }) {
+  const number =
+    typeof phone === "string" ? phone.trim().replace(/[\s().-]/g, "") : "";
+  const address = typeof email === "string" ? email.trim() : "";
+  const actions = [
+    {
+      label: "Call",
+      Icon: Phone,
+      href: /^\+?\d{7,15}$/.test(number) ? `tel:${number}` : "",
+    },
+    {
+      label: "Email",
+      Icon: EnvelopeSimple,
+      href: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
+        ? `mailto:${encodeURIComponent(address).replace("%40", "@")}`
+        : "",
+    },
+  ];
+  return (
+    <div className="candidate-contact">
+      {actions.map(({ label, Icon, href }) =>
+        href ? (
+          <a
+            key={label}
+            className="candidate-contact-action"
+            href={href}
+            aria-label={label}
+            title={label}
+          >
+            <Icon size={18} aria-hidden="true" />
+          </a>
+        ) : (
+          <button
+            key={label}
+            type="button"
+            className="candidate-contact-action"
+            disabled
+            aria-label={`${label} unavailable`}
+          >
+            <Icon size={18} aria-hidden="true" />
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
+function CandidateList({
+  records,
+  library,
+}: {
+  records: Row[];
+  library: boolean;
+}) {
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const search = query.trim();
+  const saved = useMemo(() => {
+    const resumes = records.filter((record) => record.kind === "resume");
+    const byId = new Map(resumes.map((record) => [record.id, record]));
+    const byCandidate = new Map(
+      resumes
+        .filter((record) => record.data.candidateId)
+        .map((record) => [record.data.candidateId, record]),
+    );
+    const phrase = search.toLowerCase();
+    return records
+      .filter((record) => record.kind === "candidate")
+      .map((record) => {
+        const resume =
+          byId.get(record.data.resumeId) ?? byCandidate.get(record.id);
+        const name = record.data.name || "Unnamed candidate";
+        const filename =
+          resume?.data.filename ||
+          resume?.data.name ||
+          (resume
+            ? `resume.${resume.data.type === "pdf" ? "pdf" : "txt"}`
+            : "");
+        const phone =
+          record.data.phone || record.data.mobile || record.data.mobileNumber;
+        return {
+          record,
+          resume,
+          name,
+          filename,
+          phone,
+          email: record.data.email,
+        };
+      })
+      .filter(({ name, filename, email }) =>
+        [name, filename, email].join(" ").toLowerCase().includes(phrase),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [records, search]);
+  const start = (page - 1) * PAGE_SIZE;
+  const shown = saved.slice(start, start + PAGE_SIZE);
+  const { result: indexed, retry } = useLibraryPage<IndexedCandidate>(
+    library,
+    "candidates",
+    search,
+    start,
+    saved.length,
+    shown.length,
+  );
+
+  const localRows = shown.length < PAGE_SIZE ? (indexed?.items ?? []) : [];
+  const total = saved.length + (indexed?.total ?? 0);
+  return (
+    <section className="panel candidate-records">
+      <div className="toolbar">
+        <div className="search">
+          <MagnifyingGlass size={18} aria-hidden="true" />
+          <input
+            aria-label="Search candidates"
+            placeholder="Search candidates…"
+            maxLength={200}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+      </div>
+      {(shown.length > 0 || localRows.length > 0) && (
+        <div className="table-wrap">
+          <table className="candidate-list-table">
+            <thead>
+              <tr>
+                <th scope="col">Candidate</th>
+                <th scope="col">Resume</th>
+                <th scope="col">Contact</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ record, resume, name, filename, phone, email }) => (
+                <tr key={record.id}>
+                  <td>{name}</td>
+                  <td>
+                    {resume ? (
+                      <a
+                        href={apiUrl(
+                          `/resumes/${encodeURIComponent(resume.id)}?view=inline`,
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {filename}
+                      </a>
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td>
+                    <ContactActions phone={phone} email={email} />
+                  </td>
+                </tr>
+              ))}
+              {localRows.map((candidate) => (
+                <tr key={candidate.id}>
+                  <td>{candidate.name || "Name unavailable"}</td>
+                  <td>
+                    <a
+                      href={apiUrl(`/resume-index/resumes/${candidate.id}`)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {candidate.filename}
+                    </a>
+                  </td>
+                  <td>
+                    <ContactActions
+                      phone={candidate.phone}
+                      email={candidate.email}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {library && !indexed && (
+        <p className="muted" role="status">
+          Loading candidates…
+        </p>
+      )}
+      {indexed?.error && (
+        <p role="status">
+          {indexed.error}{" "}
+          <button type="button" className="secondary" onClick={retry}>
+            Retry
+          </button>
+        </p>
+      )}
+      {total === 0 && (!library || (indexed && !indexed.error)) && (
+        <p className="muted" role="status">{search ? "No matching candidates" : "No candidates yet"}</p>
+      )}
+      {(total > PAGE_SIZE || page > 1) && (
+        <div className="job-list-pagination">
+          <button
+            className="secondary"
+            type="button"
+            disabled={page === 1}
+            onClick={() => setPage(page - 1)}
+          >
+            Previous
+          </button>
+          <span aria-live="polite">
+            Page {page}
+            {(!library || indexed) && ` · ${total} candidates`}
+          </span>
+          <button
+            className="secondary"
+            type="button"
+            disabled={start + PAGE_SIZE >= total}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function CandidateRecords({
+  view,
+  records,
+  onOpen,
+  library = false,
+  indexStatus,
+}: {
+  view: "Candidates" | "Resumes";
+  records: Row[];
+  onOpen: (row: Row) => void;
+  library?: boolean;
+  indexStatus?: React.ReactNode;
+}) {
+  if (view === "Resumes") {
+    return (
+      <ResumeRecords
+        records={records}
+        onOpen={onOpen}
+        library={library}
+        indexStatus={indexStatus}
+      />
+    );
+  }
+  return <CandidateList records={records} library={library} />;
+}
+
+function ResumeRecords({
+  records,
+  onOpen,
+  library,
+  indexStatus,
+}: {
+  records: Row[];
+  onOpen: (row: Row) => void;
+  library: boolean;
+  indexStatus?: React.ReactNode;
+}) {
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const search = query.trim();
+  const saved = records.filter(
+    (record) =>
+      record.kind === "resume" &&
+      JSON.stringify(record.data).toLowerCase().includes(search.toLowerCase()),
+  );
+  const start = (page - 1) * PAGE_SIZE;
+  const items = saved.slice(start, start + PAGE_SIZE);
+  const { result, retry } = useLibraryPage<{
+    id: string;
+    filename: string;
+    type: string;
+  }>(library, "files", search, start, saved.length, items.length);
+  const localFiles = items.length < PAGE_SIZE ? (result?.items ?? []) : [];
+  const total = saved.length + (result?.total ?? 0);
+  return (
+    <section className="panel candidate-records">
+      <div className="section-heading">
+        <div>
+          <h2>Resumes</h2>
+          <p className="muted">
+            {library
+              ? "Candidate uploads and files in the local resume library."
+              : "Resumes received through candidate applications."}
+          </p>
+          {indexStatus}
+        </div>
+      </div>
+      <div className="toolbar">
+        <div className="search">
+          <MagnifyingGlass size={18} aria-hidden="true" />
+          <input
+            aria-label="Search resumes"
+            placeholder="Search resumes…"
+            maxLength={200}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+      </div>
+      {(items.length > 0 || localFiles.length > 0) && (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Resume</th>
+                <th>Candidate</th>
+                <th>Received</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((record) => {
+                const candidate = records.find(
+                  (item) =>
+                    item.kind === "candidate" &&
+                    (item.data.resumeId === record.id ||
+                      item.id === record.data.candidateId),
+                );
+                return (
+                  <tr key={record.id}>
+                    <td>
+                      <button
+                        className="text-button"
+                        onClick={() => onOpen(record)}
+                      >
+                        {record.data.filename || record.data.name || "Resume"}
+                      </button>
+                      <small>{record.data.type || "File"}</small>
+                    </td>
+                    <td>{candidate?.data.name || "Not linked"}</td>
+                    <td>
+                      {record.created_at
+                        ? new Date(record.created_at).toLocaleDateString()
+                        : "Not recorded"}
+                    </td>
+                    <td>
+                      <a href={apiUrl("/resumes/" + record.id)}>Download</a>
+                    </td>
+                  </tr>
+                );
+              })}
+              {localFiles.map((file) => (
+                <tr key={file.id}>
+                  <td>
+                    {file.filename}
+                    <small>{file.type} · Dev library</small>
+                  </td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {library && !result && (
+        <p className="muted" role="status">
+          Loading resume files…
+        </p>
+      )}
+      {result?.error && (
+        <p role="status">
+          {result.error}{" "}
+          <button type="button" className="secondary" onClick={retry}>
+            Retry
+          </button>
+        </p>
+      )}
+      {total === 0 && (!library || (result && !result.error)) && (
+        <div className="empty">
+          <FileText size={30} aria-hidden="true" />
+          <h3>{search ? "No matching resumes" : "No resumes yet"}</h3>
+        </div>
+      )}
+      {(total > PAGE_SIZE || page > 1) && (
+        <nav
+          className="job-list-pagination"
+          aria-label="Resume list pagination"
+        >
+          <button
+            className="secondary"
+            type="button"
+            disabled={page === 1}
+            onClick={() => setPage(page - 1)}
+          >
+            Previous
+          </button>
+          <span aria-live="polite">
+            Page {page}
+            {(!library || result) && ` · ${total} resumes`}
+          </span>
+          <button
+            className="secondary"
+            type="button"
+            disabled={start + PAGE_SIZE >= total}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </nav>
+      )}
+    </section>
+  );
 }

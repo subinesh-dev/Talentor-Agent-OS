@@ -42,7 +42,9 @@ export async function api(path: string, method = "GET", body?: unknown) {
     data = JSON.parse(text);
   } catch {
     throw new Error(
-      "The API returned an empty or invalid response. Check the Vercel API proxy and backend connection.",
+      import.meta.env.DEV
+        ? "The local API did not return a valid response. Check that the dev backend is running, then retry."
+        : "The API returned an empty or invalid response. Check the Vercel API proxy and backend connection.",
     );
   }
   if (!response.ok)

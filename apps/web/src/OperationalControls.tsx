@@ -374,9 +374,18 @@ export function SheetPanel({
         </span>
       </div>
       <p>
-        Clients, jobs, candidates and placements use the linked Talentor Data
-        Tables workbook. Imports validate all rows before saving; existing
-        records are matched by stable ID.
+        Import records or download CSV exports. Talentor is the source of truth for job stages.
+      </p>
+      <p className="muted">{
+        sheet.jobMirror?.enabled
+          ? "Job stage sync is enabled in dev."
+          : "Job stage sync is off."
+      } {sheet.jobMirror?.lastSyncedAt && (
+        <>Last sync: {new Date(sheet.jobMirror.lastSyncedAt).toLocaleString()}.</>
+      )}</p>
+      {sheet.jobMirror?.error && <p className="muted" role="status">{sheet.jobMirror.error}</p>}
+      <p className="muted">
+        Results, Review and Confirmed are managed workbook tabs when sync is enabled.
       </p>
       <div style={{ marginBottom: "16px" }}>
         <a

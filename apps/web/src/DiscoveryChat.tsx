@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  ArrowLeft,
+  ArrowRight,
+  Clock,
+  ListBullets,
   Stop,
   TerminalWindow,
   ChatCircleText,
@@ -55,6 +59,12 @@ const statusLabel: Record<string, string> = {
   clarification: "Your input needed",
   cancelled: "Stopped",
 };
+const discoveryModes = [
+  { id: "auto", label: "Auto", description: "Schedule recurring job searches.", icon: Clock },
+  { id: "chat", label: "Chat", description: "Describe the jobs you want to find.", icon: ChatCircleText },
+  { id: "preloaded", label: "Pre-loaded", description: "Choose or edit a saved search prompt.", icon: ListBullets },
+] as const;
+
 export function DiscoveryChat({ api, saved }: Props) {
   const [runs, setRuns] = useState<Run[]>([]),
     [capabilities, setCapabilities] = useState<Capability[]>([]),
@@ -62,7 +72,16 @@ export function DiscoveryChat({ api, saved }: Props) {
       configured: boolean;
       model: string;
     } | null>(null);
-  const [showPrompts, setShowPrompts] = useState(false);
+  const [mode, setMode] = useState<(typeof discoveryModes)[number]["id"] | null>(null);
+  const [savingAuto, setSavingAuto] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastMode = useRef<typeof mode>(null);
+  const modeButtons = useRef<Partial<Record<NonNullable<typeof mode>, HTMLButtonElement>>>({});
+  useEffect(() => {
+    if (mode) heading.current?.focus();
+    else if (lastMode.current) modeButtons.current[lastMode.current]?.focus();
+    lastMode.current = mode;
+  }, [mode]);
   const [prompts, setPrompts] = useState<string[]>(() => {
     const defaults = ["Find 10 jobs in Singapore using Mindcase", "Find 10 accounting jobs in Singapore", "Find 10 sales jobs in Singapore"];
     try { const saved = JSON.parse(localStorage.getItem("talentor.discovery.prompts") || "null"); return Array.isArray(saved) && saved.every(p => typeof p === "string" && p.length <= 1200) ? saved : defaults; } catch { return defaults; }
@@ -139,8 +158,9 @@ export function DiscoveryChat({ api, saved }: Props) {
     };
   }, [api, current?.id]);
   useEffect(() => {
+    if (mode !== "chat") return;
     tail.current?.scrollIntoView({ block: "nearest" });
-  }, [runs.length, runs.at(-1)?.reply]);
+  }, [mode, runs.length, runs.at(-1)?.reply]);
   useEffect(() => {
     for (const r of runs) {
       if (
@@ -173,6 +193,20 @@ export function DiscoveryChat({ api, saved }: Props) {
       setSending(false);
     }
   };
+  const toggleAuto = async () => {
+    setSavingAuto(true);
+    setError("");
+    try {
+      const result = await api("/discovery/auto", "PUT", { enabled: !auto });
+      setAuto(result.enabled);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingAuto(false);
+    }
+  };
+  const ModeIcon = discoveryModes.find((option) => option.id === mode)?.icon ?? ChatCircleText;
+
   const providers = [
     "system",
     "gemini",
@@ -183,18 +217,71 @@ export function DiscoveryChat({ api, saved }: Props) {
   ];
   return (
     <div className="discovery-chat-page">
-      <section
-        className="discovery-conversation"
-        aria-label="Job discovery assistant"
-      >
+      {!mode ? (
+        <div className="discovery-mode-grid" role="group" aria-label="Job discovery options">
+          {discoveryModes.map(({ id, label, description, icon: Icon }) => (
+            <button
+              key={id}
+              ref={(button) => { if (button) modeButtons.current[id] = button; }}
+              type="button"
+              className="discovery-mode-card"
+              onClick={() => setMode(id)}
+            >
+              <span className="discovery-mode-card-top">
+                <Icon size={28} aria-hidden="true" />
+                <ArrowRight size={20} aria-hidden="true" />
+              </span>
+              <strong>{label}</strong>
+              <span>{description}</span>
+            </button>
+          ))}
+        </div>
+      ) : (
+      <>
+      <section className="discovery-conversation" aria-labelledby="discovery-mode-heading">
         <div className="discovery-conversation-header">
           <div>
-            <ChatCircleText size={21} />
-            <h2>Let’s find your next opportunity.</h2>
+            <ModeIcon size={21} aria-hidden="true" />
+            <h2 ref={heading} tabIndex={-1} id="discovery-mode-heading">Let’s find your next opportunity.</h2>
           </div>
-          <div className="discovery-header-controls"><button type="button" className={"discovery-auto-toggle" + (auto ? " enabled" : "")} role="switch" aria-checked={auto} aria-label="Automatic job search" title="Search up to 10 Singapore jobs every 10 minutes using Mindcase; provider credits apply" onClick={() => { void api("/discovery/auto", "PUT", {enabled: !auto}).then(r => setAuto(r.enabled)).catch(e => setError(e.message)); }}><span className="discovery-auto-track" aria-hidden="true"><span /></span><span>Auto {auto ? "On" : "Off"}</span></button><div className="discovery-mode-switcher" role="group" aria-label="Discovery view"><button type="button" className={!showPrompts ? "selected" : ""} aria-pressed={!showPrompts} onClick={() => setShowPrompts(false)}>Chat</button><button type="button" className={showPrompts ? "selected" : ""} aria-pressed={showPrompts} onClick={() => setShowPrompts(true)}>Suggestions</button></div></div>
+          <div className="discovery-conversation-actions">
+            {mode === "chat" && runs.length > 1 && (
+              <button
+                type="button"
+                className="secondary"
+                aria-expanded={expanded}
+                aria-controls="discovery-transcript"
+                onClick={() => setExpanded((value) => !value)}
+              >
+                {expanded ? "Show latest exchange" : "Show conversation history"}
+              </button>
+            )}
+            <button type="button" className="secondary" onClick={() => { setError(""); setMode(null); }}>
+              <ArrowLeft size={16} aria-hidden="true" /> Back to options
+            </button>
+          </div>
         </div>
-        {!showPrompts && <div className={"discovery-transcript" + (expanded ? " expanded" : "")} aria-label="Search conversation">
+        {mode === "auto" && (
+          <div className="discovery-auto-panel">
+            <div>
+              <h3>Automatic job search</h3>
+              <p>Search for up to 10 jobs in Singapore every 10 minutes using Mindcase.</p>
+            </div>
+            <button
+              type="button"
+              className={"discovery-auto-toggle" + (auto ? " enabled" : "")}
+              role="switch"
+              aria-checked={auto}
+              aria-label="Automatic job search"
+              disabled={!loaded || savingAuto}
+              onClick={() => void toggleAuto()}
+            >
+              <span className="discovery-auto-track" aria-hidden="true"><span /></span>
+              <span>{loaded ? (auto ? "Auto On" : "Auto Off") : "Loading…"}</span>
+            </button>
+          </div>
+        )}
+        {mode === "chat" && <div id="discovery-transcript" className={"discovery-transcript" + (expanded ? " expanded" : "")} aria-label="Search conversation">
           {!runs.length && (
             <div className="discovery-chat-intro">
               <p>
@@ -235,7 +322,6 @@ export function DiscoveryChat({ api, saved }: Props) {
           ))}
           <div ref={tail} />
         </div>}
-        {!showPrompts && runs.length > 1 && <button type="button" className="secondary discovery-history-toggle" aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>{expanded ? "Show latest exchange" : "Show conversation history"}</button>}
         {(error || connectionError) && (
           <div className="discovery-chat-error" role="alert">
             {error || connectionError}
@@ -247,16 +333,16 @@ export function DiscoveryChat({ api, saved }: Props) {
             search.
           </p>
         )}
-        {showPrompts && <section className="saved-search-prompts" aria-label="Saved search suggestions">
+        {mode === "preloaded" && <section className="saved-search-prompts" aria-label="Saved search suggestions">
           <div className="discovery-header-controls"><h3>Saved suggestions</h3>{!editingPrompts && <button type="button" className="secondary" onClick={() => { setPromptDrafts([...prompts]); setEditingPrompts(true); }}>Edit</button>}</div>
           {editingPrompts ? <div className="suggestion-editor">
             {promptDrafts.map((prompt, index) => <div key={index}><label>Suggestion {index + 1}<textarea rows={2} maxLength={1200} value={prompt} onChange={e => setPromptDrafts(rows => rows.map((row, i) => i === index ? e.target.value : row))} /></label><button type="button" className="secondary" onClick={() => setPromptDrafts(rows => rows.filter((_, i) => i !== index))}>Remove suggestion {index + 1}</button></div>)}
             <div className="discovery-header-controls"><button type="button" className="secondary" disabled={promptDrafts.length >= 30} onClick={() => setPromptDrafts(rows => [...rows, ""])}>Add suggestion</button><button type="button" className="secondary" onClick={() => { const next = promptDrafts.map(p => p.trim()).filter(Boolean); try { localStorage.setItem("talentor.discovery.prompts", JSON.stringify(next)); setPrompts(next); setEditingPrompts(false); } catch { setError("Suggestions could not be saved in this browser."); } }}>Save suggestions</button><button type="button" className="secondary" onClick={() => setEditingPrompts(false)}>Cancel</button></div>
             <p className="muted">Saved in this browser.</p>
-          </div> : <div className="discovery-chat-examples">{prompts.map((prompt, index) => <button type="button" className="secondary" key={index} onClick={() => { setMessage(prompt); setShowPrompts(false); }}>{prompt}</button>)}{!prompts.length && <p>No suggestions yet. Choose Edit suggestions to add one.</p>}</div>}
+          </div> : <div className="discovery-chat-examples">{prompts.map((prompt, index) => <button type="button" className="secondary" key={index} onClick={() => { setMessage(prompt); setMode("chat"); }}>{prompt}</button>)}{!prompts.length && <p>No suggestions yet. Choose Edit suggestions to add one.</p>}</div>}
         </section>}
 
-        {!showPrompts && <form
+        {mode === "chat" && <form
           className="discovery-composer"
           onSubmit={(e) => {
             e.preventDefault();
@@ -394,6 +480,8 @@ export function DiscoveryChat({ api, saved }: Props) {
           })}
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 }

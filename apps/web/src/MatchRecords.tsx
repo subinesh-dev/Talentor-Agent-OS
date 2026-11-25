@@ -1,12 +1,888 @@
-import { useState } from "react";
-import { MagnifyingGlass, Plus, FileText } from "@phosphor-icons/react";
+import { useMemo, useState } from "react";
+import { MagnifyingGlass, FileText } from "@phosphor-icons/react";
+
+import { apiUrl } from "./api";
+
 type Row = Record<string, any>;
-export function MatchRecords({view,records,onAdd,onOpen,onCandidates}:{view:"Suggested matches"|"Placements";records:Row[];onAdd:()=>void;onOpen:(r:Row)=>void;onCandidates:()=>void}) {
- const [query,setQuery]=useState("");
- const find=(id:string)=>records.find(r=>r.id===id)?.data;
- const items=records.filter(r=>r.kind===(view==="Suggested matches"?"match":"placement")).filter(r=>[r.data,find(r.data.jobId),find(r.data.candidateId),find(r.data.clientId)].some(v=>JSON.stringify(v || {}).toLowerCase().includes(query.toLowerCase())));
- return <section className="panel match-records"><div className="section-heading"><div><h2>{view}</h2><p className="muted">{view==="Suggested matches"?"Review job-related evidence and missing information before deciding.":"Track candidate placements and their progress."}</p></div>{view==="Placements" && <button className="primary" onClick={onAdd}><Plus size={18}/> Add placement</button>}</div>
- <div className="toolbar"><div className="search"><MagnifyingGlass size={18}/><input aria-label={"Search "+view.toLowerCase()} placeholder={"Search "+view.toLowerCase()+"…"} value={query} onChange={e=>setQuery(e.target.value)}/></div></div>
- {items.length ? <div className="table-wrap"><table><thead><tr>{(view==="Suggested matches"?["Candidate","Job","Evidence","Review",""]:["Candidate","Job / client","Status","Start date",""]).map((h,i)=><th key={i}>{h||<span className="sr-only">Actions</span>}</th>)}</tr></thead><tbody>{items.map(r=>{const candidate=find(r.data.candidateId),job=find(r.data.jobId),client=find(r.data.clientId);const criteria=Array.isArray(r.data.criteria)?r.data.criteria:[];const documented=criteria.filter((c:Row)=>c.status==="Documented").length;return <tr key={r.id}><td><button className="text-button" onClick={()=>onOpen(r)}>{candidate?.name || "Candidate not available"}</button></td><td>{job?.title || "Job not available"}<small>{client?.name || job?.company || ""}</small></td>{view==="Suggested matches"?<><td>{criteria.length ? documented+" documented · "+(criteria.length-documented)+" missing" : "No criteria recorded"}</td><td>{r.data.decision || "Human review required"}</td></>:<><td>{r.data.status || "Not recorded"}</td><td>{r.data.startDate || "Not recorded"}</td></>}<td><button className="icon-button" aria-label={"Open "+view.toLowerCase()+" record"} onClick={()=>onOpen(r)}>↗</button></td></tr>})}</tbody></table></div>:<div className="empty"><FileText size={30}/><h3>{view==="Suggested matches"?"No suggested matches yet":"No placements yet"}</h3><p>{view==="Suggested matches"?"Open a candidate profile and prepare a match against a job. Recruiters make the final decision.":"Placements will appear here as candidates progress into roles."}</p>{view==="Suggested matches" && <button className="secondary" onClick={onCandidates}>View candidates</button>}</div>}
- </section>;
+
+type ResumeExcerpt = { page: number; text: string };
+type Scorecard = { mustHaves: string; niceToHaves: string };
+type ShortlistedResume = {
+  resumeHash: string;
+  candidateName: string;
+  fileName: string;
+};
+type EvidenceStatus = "supported" | "partial" | "missing";
+const evidenceLabels = {
+  supported: "Supported",
+  partial: "Partial evidence",
+  missing: "No evidence found",
+};
+
+interface VectorMatchCandidate {
+  resumeHash: string;
+  fileName: string;
+  candidateName: string;
+  score: number;
+  excerpts: ResumeExcerpt[];
+  criteria: {
+    criterion: string;
+    priority: "must" | "nice" | "focus";
+    status: EvidenceStatus;
+    evidence: ResumeExcerpt | null;
+  }[];
+}
+
+function draftScorecard(job?: Row): Scorecard {
+  const mustHaves: string[] = [];
+  const niceToHaves: string[] = [];
+  const requirements = job?.data.requirements;
+  const description =
+    typeof job?.data.description === "string" ? job.data.description : "";
+  const sections = description
+    .replace(/<\/?(?:li|p|br|h[1-6])\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s*[•▪]\s*/g, "\n")
+    .replace(
+      /\b((?:minimum |required |preferred )?(?:qualifications|requirements)|what you bring|what we offer|responsibilities|benefits)\s*:\s*/gi,
+      "\n$1\n",
+    );
+  let target: string[] | undefined;
+  const preferred =
+    /\b(preferred|ideally|nice.to.have|a plus|desirable|advantage(?:ous)?)\b/i;
+  const add = (list: string[], value: string) => {
+    const text = value
+      .trim()
+      .replace(/^[-*•]\s+/, "")
+      .replace(/\s+/g, " ")
+      .replace(/[.;]$/, "")
+      .slice(0, 350);
+    if (
+      /\p{L}/u.test(text) &&
+      !/@|\b(?:apply now|equal opportunity|salary|benefits package|candidates should apply|submit your resume)\b/i.test(
+        text,
+      ) &&
+      ![...mustHaves, ...niceToHaves].some(
+        (item) => item.toLowerCase() === text.toLowerCase(),
+      ) &&
+      mustHaves.length + niceToHaves.length < 12
+    )
+      list.push(text);
+  };
+  if (Array.isArray(requirements)) {
+    for (const line of requirements) {
+      if (typeof line !== "string") continue;
+      add(preferred.test(line) ? niceToHaves : mustHaves, line);
+    }
+  }
+  for (const raw of sections.split(/\r?\n|(?<=[.!?])\s+(?=[A-Z])/)) {
+    const line = raw.trim();
+    if (
+      /^(?:minimum |required )?(?:qualifications|requirements|what you bring|skills and experience)\s*:?$/i.test(
+        line,
+      )
+    )
+      target = mustHaves;
+    else if (
+      /^(?:preferred qualifications|preferred skills|nice.to.haves?|desirable)\s*:?$/i.test(
+        line,
+      )
+    )
+      target = niceToHaves;
+    else if (
+      /^(?:responsibilities|what we offer|benefits|about (?:us|the role)|job description)\s*:?$/i.test(
+        line,
+      )
+    )
+      target = undefined;
+    else if (preferred.test(line)) add(niceToHaves, line);
+    else if (target && line) add(target, line);
+    else if (
+      /^(?:minimum\b|at least\b|proficien(?:t|cy)\b|experience (?:with|in|of)\b|(?:[0-9]+\+? )years?\b|bachelor.s degree\b|master.s degree\b|demonstrated\b|strong (?:knowledge|understanding)\b)/i.test(
+        line,
+      )
+    )
+      add(mustHaves, line);
+  }
+  if (!mustHaves.length && typeof job?.data.title === "string") {
+    add(mustHaves, `Experience relevant to ${job.data.title}`);
+  }
+  return {
+    mustHaves: mustHaves.join("\n"),
+    niceToHaves: niceToHaves.join("\n"),
+  };
+}
+
+function readLocal<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function resumeUrl(candidate: ShortlistedResume, page?: number) {
+  const url = apiUrl(
+    `/resume-index/resumes/${encodeURIComponent(candidate.resumeHash)}`,
+  );
+  return page && /\.pdf$/i.test(candidate.fileName)
+    ? `${url}#page=${page}`
+    : url;
+}
+
+const jobDetailLabels = {
+  description: "View job description",
+  company: "View company details",
+  contact: "View contact info",
+};
+type JobDetail = keyof typeof jobDetailLabels;
+
+function JobDetailControls({ job }: { job: Row }) {
+  const [open, setOpen] = useState<JobDetail | null>(null);
+  const { data } = job;
+  const description =
+    typeof data.description === "string"
+      ? data.description
+          .replace(/<\/?(?:p|li|br|h[1-6])\b[^>]*>/gi, "\n")
+          .replace(/<[^>]*>/g, " ")
+          .trim()
+      : "";
+  const fields =
+    open === "company"
+      ? [
+          { label: "Company", value: data.company },
+          { label: "Job location", value: data.location },
+          { label: "Company type", value: data.companyType },
+          { label: "Company website", value: data.companyWebsite, link: true },
+        ]
+      : [
+          { label: "Contact person", value: data.contactName },
+          { label: "Role", value: data.contactRole },
+          { label: "Email", value: data.contactEmail },
+          { label: "Phone", value: data.contactPhone },
+          {
+            label: "Recruiter profile",
+            value: data.contactProfileUrl,
+            link: true,
+          },
+          {
+            label: "Contact evidence",
+            value: data.contactEvidenceUrl,
+            link: true,
+          },
+        ];
+  const saved = fields.filter(
+    ({ value }) => typeof value === "string" && value.trim(),
+  );
+  return (
+    <div className="match-job-details">
+      <div
+        className="match-job-detail-controls"
+        role="group"
+        aria-label="Selected job details"
+      >
+        {(Object.keys(jobDetailLabels) as JobDetail[]).map((detail) => (
+          <button
+            key={detail}
+            type="button"
+            className="secondary"
+            aria-expanded={open === detail}
+            aria-controls={
+              open === detail ? "match-job-detail-panel" : undefined
+            }
+            onClick={() => setOpen(open === detail ? null : detail)}
+          >
+            {jobDetailLabels[detail]}
+          </button>
+        ))}
+      </div>
+      {open && (
+        <section
+          id="match-job-detail-panel"
+          className="match-job-detail-panel"
+          aria-label={jobDetailLabels[open]}
+        >
+          {open === "description" ? (
+            <p className="match-description-text">
+              {description || "No job description is saved."}
+            </p>
+          ) : saved.length ? (
+            <dl>
+              {saved.map(({ label, value, link }) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>
+                    {link && /^https?:\/\//i.test(value) ? (
+                      <a href={value} target="_blank" rel="noreferrer">
+                        {label === "Contact evidence" ? "View evidence" : value}
+                      </a>
+                    ) : (
+                      value
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p>
+              {open === "company"
+                ? "No company details are saved."
+                : "No recruiter contact details are saved."}
+            </p>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function MatchRecords({
+  view,
+  records,
+  onOpen,
+  onCandidates,
+  accountId,
+  api,
+}: {
+  view: "Suggested matches" | "Placements";
+  records: Row[];
+  onOpen: (r: Row) => void;
+  onCandidates: () => void;
+  accountId: string;
+  api?: (path: string, method?: string, body?: any) => Promise<any>;
+}) {
+  const [query, setQuery] = useState("");
+  const [selectedResume, setSelectedResume] = useState("");
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [vectorSearching, setVectorSearching] = useState(false);
+  const [searchedJobId, setSearchedJobId] = useState("");
+  const [vectorMatches, setVectorMatches] = useState<VectorMatchCandidate[]>(
+    [],
+  );
+  const [vectorError, setVectorError] = useState("");
+  const [edits, setEdits] = useState<Record<string, Scorecard>>({});
+  const [shortlistEdits, setShortlistEdits] = useState<
+    Record<string, ShortlistedResume[]>
+  >({});
+  const [storageError, setStorageError] = useState("");
+  const [searchInstructions, setSearchInstructions] = useState<Record<string, string>>({});
+
+  const find = (id: string) => records.find((r) => r.id === id)?.data;
+  const items = records
+    .filter(
+      (r) => r.kind === (view === "Suggested matches" ? "match" : "placement"),
+    )
+    .filter((r) =>
+      [
+        r.data,
+        find(r.data.jobId),
+        find(r.data.candidateId),
+        find(r.data.clientId),
+      ].some((v) =>
+        JSON.stringify(v || {})
+          .toLowerCase()
+          .includes(query.toLowerCase()),
+      ),
+    );
+
+  const confirmedJobs = records.filter(
+    (record) =>
+      record.kind === "job" &&
+      record.data.vacancyConfirmed === true &&
+      !record.data.retiredDiscoveryProvider &&
+      !record.data.removedByRecruiter,
+  );
+  const currentJob =
+    confirmedJobs.find((job) => job.id === selectedJobId) ?? confirmedJobs[0];
+  const searchPage = view === "Suggested matches" && !!api;
+  const jobId = currentJob?.id ?? "";
+  const storageKey = `talentor.dev.match.${accountId}.${jobId}`;
+  const initialScorecard = useMemo(() => {
+    const fallback = draftScorecard(
+      searchPage && jobId ? currentJob : undefined,
+    );
+    if (!searchPage || !jobId) return fallback;
+    const saved = readLocal<Scorecard | null>(`${storageKey}.criteria`, null);
+    if (
+      !saved ||
+      typeof saved.mustHaves !== "string" ||
+      typeof saved.niceToHaves !== "string"
+    )
+      return fallback;
+    const lines = `${saved.mustHaves}\n${saved.niceToHaves}`
+      .split(/\r?\n/)
+      .map((line) => line.trim());
+    return lines.some((line) => line && !/\p{L}/u.test(line))
+      ? fallback
+      : saved;
+  }, [searchPage, jobId, storageKey, currentJob]);
+  const scorecard = edits[jobId] ?? initialScorecard;
+  const searchInstruction = searchInstructions[jobId] ?? "";
+  const updateInstruction = (value: string) => {
+    setSearchInstructions((previous) => ({
+      ...previous,
+      [jobId]: value,
+    }));
+    setVectorMatches([]);
+    setVectorError("");
+  };
+  const shortlist =
+    shortlistEdits[jobId] ??
+    (searchPage && jobId
+      ? readLocal<ShortlistedResume[]>(`${storageKey}.shortlist`, [])
+      : []);
+  const persist = (suffix: string, value: Scorecard | ShortlistedResume[]) => {
+    try {
+      localStorage.setItem(`${storageKey}.${suffix}`, JSON.stringify(value));
+      setStorageError("");
+    } catch {
+      setStorageError(
+        "Browser storage is unavailable. Changes will last until you leave this page.",
+      );
+    }
+  };
+  const updateScorecard = (field: keyof Scorecard, text: string) => {
+    const next = { ...scorecard, [field]: text };
+    setEdits((previous) => ({ ...previous, [jobId]: next }));
+    persist("criteria", next);
+    setVectorMatches([]);
+    setVectorError("");
+  };
+  const toggleShortlist = (candidate: ShortlistedResume) => {
+    const next = shortlist.some(
+      ({ resumeHash }) => resumeHash === candidate.resumeHash,
+    )
+      ? shortlist.filter(
+          ({ resumeHash }) => resumeHash !== candidate.resumeHash,
+        )
+      : [
+          ...shortlist,
+          {
+            resumeHash: candidate.resumeHash,
+            candidateName: candidate.candidateName,
+            fileName: candidate.fileName,
+          },
+        ];
+    setShortlistEdits((previous) => ({ ...previous, [jobId]: next }));
+    persist("shortlist", next);
+  };
+  const selectedMatch =
+    searchedJobId === currentJob?.id
+      ? (vectorMatches.find(
+          (candidate) => candidate.resumeHash === selectedResume,
+        ) ?? vectorMatches[0])
+      : undefined;
+
+  const handleRunVectorMatch = async () => {
+    if (!api || !currentJob || vectorSearching) return;
+    const lines = (text: string) =>
+      text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    const criteria = {
+      mustHaves: lines(scorecard.mustHaves),
+      niceToHaves: lines(scorecard.niceToHaves),
+    };
+    const all = [...criteria.mustHaves, ...criteria.niceToHaves];
+    const instruction = searchInstruction.trim();
+    if (
+      (!all.length && !/\p{L}/u.test(instruction)) ||
+      all.length > 12 ||
+      all.some((line) => line.length > 350 || !/\p{L}/u.test(line)) ||
+      new Set(all.map((line) => line.toLowerCase())).size !== all.length
+    ) {
+      setVectorError(
+        "Enter up to 12 distinct skills or experience requirements, one per line, or add a search instruction.",
+      );
+      return;
+    }
+    setVectorSearching(true);
+    setVectorError("");
+    setVectorMatches([]);
+    try {
+      const result = await api("/matches/vector-search", "POST", {
+        jobId: currentJob.id,
+        topK: 12,
+        criteria,
+        instruction: instruction || undefined,
+      });
+      setSearchedJobId(result.jobId);
+      setVectorMatches(result.matches);
+      setSelectedResume("");
+      if (!result.matches.length) {
+        setVectorError(
+          "No resume evidence found for this scorecard. Review the criteria or check the resume library in Talent.",
+        );
+      }
+    } catch (error) {
+      setVectorError(
+        error instanceof Error ? error.message : "Resume search failed.",
+      );
+    } finally {
+      setVectorSearching(false);
+    }
+  };
+
+  const searchControl = (
+    <div className={view === "Placements" ? "search placements-search" : "search"}>
+      <MagnifyingGlass size={18} aria-hidden="true" />
+      <input
+        aria-label={"Search " + view.toLowerCase()}
+        placeholder={"Search " + view.toLowerCase() + "…"}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+    </div>
+  );
+
+  return (
+    <section className="panel match-records">
+      {!searchPage && (
+        <div className={view === "Placements" ? "section-heading placements-heading" : "section-heading"}>
+          <div>
+            <h2>{view}</h2>
+            <p className="muted">
+              {view === "Suggested matches"
+                ? "Review job-related evidence and missing information before deciding."
+                : "Track candidate placements and their progress."}
+            </p>
+          </div>
+          {view === "Placements" && searchControl}
+        </div>
+      )}
+
+      {searchPage && (
+        <section className="resume-match-search" aria-label="Resume search">
+          {currentJob ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleRunVectorMatch();
+              }}
+            >
+              <label htmlFor="resume-match-job">Confirmed job</label>
+              <div className="resume-match-controls">
+                <select
+                  id="resume-match-job"
+                  value={currentJob.id}
+                  disabled={vectorSearching}
+                  onChange={(event) => {
+                    setSelectedJobId(event.target.value);
+                    setVectorMatches([]);
+                    setVectorError("");
+                  }}
+                >
+                  {confirmedJobs.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.data.title}
+                      {job.data.company ? " · " + job.data.company : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <JobDetailControls key={currentJob.id} job={currentJob} />
+              <div className="match-instruction">
+                <label htmlFor="match-instruction">
+                  Search instructions <span className="muted">(optional)</span>
+                </label>
+                <textarea
+                  id="match-instruction"
+                  rows={3}
+                  maxLength={600}
+                  disabled={vectorSearching}
+                  placeholder="For example, prioritize corporate credit underwriting and portfolio monitoring."
+                  value={searchInstruction}
+                  onChange={(event) => updateInstruction(event.target.value)}
+                />
+                <p className="muted">
+                  Describe the experience or skills you want the search to
+                  prioritize.
+                </p>
+              </div>
+              <fieldset
+                className="match-scorecard"
+                aria-label="Hiring criteria"
+                disabled={vectorSearching}
+              >
+                <div className="match-criteria-fields">
+                  <label>
+                    Must-haves
+                    <textarea
+                      rows={5}
+                      maxLength={4212}
+                      value={scorecard.mustHaves}
+                      onChange={(event) =>
+                        updateScorecard("mustHaves", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label>
+                    Nice-to-haves
+                    <textarea
+                      rows={5}
+                      maxLength={4212}
+                      value={scorecard.niceToHaves}
+                      onChange={(event) =>
+                        updateScorecard("niceToHaves", event.target.value)
+                      }
+                    />
+                  </label>
+                </div>
+              </fieldset>
+              <div className="match-scorecard-actions">
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={vectorSearching}
+                >
+                  {vectorSearching ? "Searching resumes…" : "Search resumes"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p>Confirm a job before searching the resume index.</p>
+          )}
+          {storageError && (
+            <p className="error" role="status">
+              {storageError}
+            </p>
+          )}
+          {shortlist.length > 0 && (
+            <details className="match-shortlist">
+              <summary>Shortlist ({shortlist.length})</summary>
+              <ul>
+                {shortlist.map((candidate) => (
+                  <li key={candidate.resumeHash}>
+                    <a
+                      href={resumeUrl(candidate)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {candidate.candidateName}
+                    </a>
+                    <button
+                      type="button"
+                      className="secondary"
+                      aria-label={`Remove ${candidate.candidateName} from shortlist`}
+                      onClick={() => toggleShortlist(candidate)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {vectorError && (
+            <p className="error" role="alert">
+              {vectorError}
+            </p>
+          )}
+          {selectedMatch && (
+            <div className="match-review">
+              <section aria-labelledby="match-list-heading">
+                <h3 id="match-list-heading">
+                  {vectorMatches.length} ranked resumes
+                </h3>
+                <ul className="match-candidate-list">
+                  {vectorMatches.map((candidate) => (
+                    <li key={candidate.resumeHash}>
+                      <button
+                        type="button"
+                        aria-pressed={
+                          selectedMatch.resumeHash === candidate.resumeHash
+                        }
+                        aria-controls="match-evidence-panel"
+                        onClick={() => setSelectedResume(candidate.resumeHash)}
+                      >
+                        <span>{candidate.candidateName}</span>
+                        <small>
+                          {candidate.score}/100 evidence{" "}
+                          {shortlist.some(
+                            ({ resumeHash }) =>
+                              resumeHash === candidate.resumeHash,
+                          ) && "· Shortlisted"}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+              <section
+                className="match-evidence-panel"
+                id="match-evidence-panel"
+                aria-labelledby="match-candidate-heading"
+              >
+                <div className="match-evidence-heading">
+                  <h3 id="match-candidate-heading">
+                    {selectedMatch.candidateName}
+                  </h3>
+                  <button
+                    className="secondary"
+                    type="button"
+                    onClick={() => toggleShortlist(selectedMatch)}
+                  >
+                    {shortlist.some(
+                      ({ resumeHash }) =>
+                        resumeHash === selectedMatch.resumeHash,
+                    )
+                      ? "Remove from shortlist"
+                      : "Shortlist candidate"}
+                  </button>
+                </div>
+                <a
+                  href={resumeUrl(selectedMatch)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {selectedMatch.fileName}
+                </a>
+                {selectedMatch.criteria.length > 0 ? (
+                  <>
+                    <h4>Job requirements</h4>
+                    <p className="muted">
+                      Evidence ratings describe the resume text. Check the
+                      source before shortlisting.
+                    </p>
+                    {selectedMatch.criteria.map(
+                      ({ criterion, evidence, priority, status }, index) => (
+                        <div className="resume-match-criterion" key={index}>
+                          <div className="match-criterion-label">
+                            <strong>{criterion}</strong>
+                            <small>
+                              {priority === "must"
+                                ? "Must-have"
+                                : priority === "focus"
+                                  ? "Search instruction"
+                                  : "Nice-to-have"}{" "}
+                              · {evidenceLabels[status]}
+                            </small>
+                          </div>
+                          {evidence ? (
+                            <Evidence
+                              excerpt={evidence}
+                              candidate={selectedMatch}
+                            />
+                          ) : (
+                            <p className="muted">
+                              No strong excerpt found. Verify this requirement
+                              in review.
+                            </p>
+                          )}
+                        </div>
+                      ),
+                    )}
+                  </>
+                ) : (
+                  <p className="muted">
+                    This job has no separate requirements recorded.
+                  </p>
+                )}
+                {selectedMatch.excerpts.length > 0 && (
+                  <details className="match-closer-excerpts">
+                    <summary>Other relevant excerpts</summary>
+                    {selectedMatch.excerpts.map((excerpt, index) => (
+                      <Evidence
+                        key={index}
+                        excerpt={excerpt}
+                        candidate={selectedMatch}
+                      />
+                    ))}
+                  </details>
+                )}
+              </section>
+            </div>
+          )}
+        </section>
+      )}
+
+      {(!searchPage || records.some((record) => record.kind === "match")) && (
+        <RecordListSection collapsed={searchPage}>
+          {view === "Suggested matches" && <div className="toolbar">{searchControl}</div>}
+
+          {items.length ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    {(view === "Suggested matches"
+                      ? [
+                          "Candidate",
+                          "Job",
+                          "Match Score",
+                          "Evidence",
+                          "Review",
+                          "",
+                        ]
+                      : [
+                          "Candidate",
+                          "Job / client",
+                          "Status",
+                          "Start date",
+                          "",
+                        ]
+                    ).map((h, i) => (
+                      <th key={i}>
+                        {h || <span className="sr-only">Actions</span>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((r) => {
+                    const candidate = find(r.data.candidateId);
+                    const job = find(r.data.jobId);
+                    const client = find(r.data.clientId);
+                    const criteria = Array.isArray(r.data.criteria)
+                      ? r.data.criteria
+                      : [];
+                    const documented = criteria.filter(
+                      (c: Row) => c.status === "Documented",
+                    ).length;
+                    return (
+                      <tr key={r.id}>
+                        <td>
+                          <button
+                            className="text-button"
+                            onClick={() => onOpen(r)}
+                          >
+                            {candidate?.name || "Candidate not available"}
+                          </button>
+                          {candidate?.title && <small>{candidate.title}</small>}
+                        </td>
+                        <td>
+                          {job?.title || "Job not available"}
+                          <small>{client?.name || job?.company || ""}</small>
+                        </td>
+                        {view === "Suggested matches" ? (
+                          <>
+                            <td>
+                              {r.data.score ? (
+                                <span
+                                  className="score-badge"
+                                  style={{
+                                    background:
+                                      r.data.score >= 80
+                                        ? "rgba(34, 197, 94, 0.15)"
+                                        : "rgba(59, 130, 246, 0.15)",
+                                    color:
+                                      r.data.score >= 80
+                                        ? "#22c55e"
+                                        : "#3b82f6",
+                                    padding: "3px 8px",
+                                    borderRadius: "12px",
+                                    fontWeight: 600,
+                                    fontSize: "12px",
+                                  }}
+                                >
+                                  {r.data.score}% Match
+                                </span>
+                              ) : (
+                                <span className="muted">Keyword match</span>
+                              )}
+                            </td>
+                            <td>
+                              {criteria.length
+                                ? documented +
+                                  " documented · " +
+                                  (criteria.length - documented) +
+                                  " missing"
+                                : "No criteria recorded"}
+                            </td>
+                            <td>
+                              {r.data.decision || "Human review required"}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td>{r.data.status || "Not recorded"}</td>
+                            <td>{r.data.startDate || "Not recorded"}</td>
+                          </>
+                        )}
+                        <td>
+                          <button
+                            className="icon-button"
+                            aria-label={
+                              "Open " + view.toLowerCase() + " record"
+                            }
+                            onClick={() => onOpen(r)}
+                          >
+                            ↗
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty">
+              {view === "Suggested matches" && <FileText size={30} />}
+              <h3>
+                {view === "Suggested matches"
+                  ? "No suggested matches yet"
+                  : "No placements yet"}
+              </h3>
+              <p>
+                {view === "Suggested matches"
+                  ? "Open a candidate profile to prepare a saved match, or use the dev resume index when available."
+                  : "Placements will appear here as candidates progress into roles."}
+              </p>
+              <div className="button-row" style={{ marginTop: 12 }}>
+                {view === "Suggested matches" && (
+                  <button className="secondary" onClick={onCandidates}>
+                    View candidates
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </RecordListSection>
+      )}
+    </section>
+  );
+}
+
+function RecordListSection({
+  collapsed,
+  children,
+}: {
+  collapsed: boolean;
+  children: React.ReactNode;
+}) {
+  return collapsed ? (
+    <details className="match-saved">
+      <summary>Saved matches</summary>
+      {children}
+    </details>
+  ) : (
+    <>{children}</>
+  );
+}
+
+function Evidence({
+  excerpt,
+  candidate,
+}: {
+  excerpt: ResumeExcerpt;
+  candidate: ShortlistedResume;
+}) {
+  return (
+    <figure className="resume-match-evidence">
+      <blockquote>{excerpt.text}</blockquote>
+      <figcaption>
+        <a
+          href={resumeUrl(candidate, excerpt.page)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Resume page {excerpt.page}
+        </a>
+      </figcaption>
+    </figure>
+  );
 }

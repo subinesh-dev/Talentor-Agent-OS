@@ -39,10 +39,12 @@ import { api, apiUrl } from "./api";
 import { PublicJobSources } from "./PublicJobSources";
 import { CandidateRecords } from "./CandidateRecords";
 import { MatchRecords } from "./MatchRecords";
-import { OrchestrationConsole } from "./OrchestrationConsole";
+import { JobPostsPage } from "./RecruitmentPostPreview";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
+import { pageLabel } from "./job-page-labels";
 import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
 import { LoadingLanding } from "./LoadingLanding";
+import { AgentOffice, type Agent, type Task, type Activity } from "./AgentOffice";
 import { Waveform } from "@/components/ui/waveform";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
@@ -53,10 +55,10 @@ import "./redesign.css";
 type Row = Record<string, any>;
 type Workspace = {
   records: Row[];
-  tasks: Row[];
-  agents: Row[];
+  tasks: (Row & Task)[];
+  agents: (Row & Agent)[];
   approvals: Row[];
-  activity: Row[];
+  activity: (Row & Activity)[];
   usage: Row[];
   connections: Row;
   limits: Row;
@@ -220,6 +222,10 @@ function Application() {
                 <input name="email" type="email" required />
               </label>
               <label>
+                Mobile number (optional)
+                <input name="phone" type="tel" autoComplete="tel" maxLength={40} />
+              </label>
+              <label>
                 Resume (PDF or text, up to 3 MB)
                 <input name="resume" type="file" accept=".pdf,.txt" required />
               </label>
@@ -330,8 +336,8 @@ function App() {
   const workflowNav: Array<[string, typeof SquaresFour]> = workflow === "jobs"
     ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["In verification",Clock],["Confirmed jobs",CheckCircle],["Clients",UsersThree]]
     : workflow === "match"
-    ? [["Dashboard",SquaresFour],["Confirmed jobs",CheckCircle],["Candidates",UsersThree],["Suggested matches",MagnifyingGlass],["Placements",Briefcase]]
-    : [["Dashboard",SquaresFour],["Candidates",UsersThree],["Resumes",FileText]];
+    ? [["Suggested matches",MagnifyingGlass],["Placements",Briefcase]]
+    : [["Candidates",UsersThree],["Job posts",FileText]];
   const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && tab === name) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
   if (!loading && error && (!user || (user.role !== "client" && !data))) return <LoadingLanding error message={error} onRetry={connectWorkspace} />;
   if (loading || !introComplete) return <LoadingLanding />;
@@ -496,18 +502,18 @@ function App() {
             />
           </div>
         </button>
-        <div className="nav-label">{workflow === "jobs" ? "FIND JOBS" : workflow === "match" ? "MATCH" : "FIND CANDIDATES"}</div>
+        <div className="nav-label">{workflow === "jobs" ? "JOBS" : workflow === "match" ? "MATCH" : "TALENT"}</div>
         <nav>
           {workflowNav.map(([name, Icon]) => (
             <button
               key={name}
-              title={name}
-              aria-label={name}
+              title={pageLabel(name)}
+              aria-label={pageLabel(name)}
               className={navActive(name) ? "active" : ""}
               onClick={() => go(name)}
             >
               <Icon size={21} />
-              <span>{name}</span>
+              <span>{pageLabel(name)}</span>
             </button>
           ))}
 
@@ -563,9 +569,9 @@ function App() {
           </button>
           <div className="page-heading">
             <div>
-              <div className="eyebrow">SINGAPORE RECRUITMENT</div>
+              {page !== "Agent Team" && <div className="eyebrow">SINGAPORE RECRUITMENT</div>}
               <h1>
-                {page === "Dashboard" ? "Your recruitment workspace" : page === "Agent Team" ? "Agent orchestration" : page === "Recruitment" ? (queueView === "records" ? tab : queueView === "tasks" ? "Tasks" : "Reviews") : page}
+                {page === "Dashboard" ? "Your recruitment workspace" : page === "Agent Team" ? "Agent orchestration" : page === "Recruitment" ? (queueView === "records" ? pageLabel(tab) : queueView === "tasks" ? "Tasks" : "Reviews") : pageLabel(page)}
               </h1>
               <p>
                 {
@@ -578,7 +584,9 @@ function App() {
                       "Search Mandate":
                         "Run client briefs, sourcing, assessments and reviewed client deliverables.",
                       "Agent Team":
-                        "Monitor the team, inspect active work and manage agent controls.",
+                        "Monitor the team, inspect active work and manage agent controls",
+                      "Job posts":
+                        "Draft and preview recruitment posts for confirmed jobs.",
                       "Job Discovery":
                         "Describe the jobs you need. Follow the search and inspect every API request.",
                       "Work Queue":
@@ -593,20 +601,22 @@ function App() {
               </p>
             </div>
           </div>
-          <div className="topbar-actions">
+          {page !== "Agent Team" && <div className="topbar-actions">
             <nav className="workflow-switcher" aria-label="Recruitment workflows">
-              {([["jobs","Find jobs"],["match","Match"],["candidates","Find candidates"]] as const).map(([id,title]) => (
+              {([["jobs","Jobs"],["match","Match"],["candidates","Talent"]] as const).map(([id,title]) => (
                 <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
               ))}
             </nav>
-            {page !== "Job Discovery" && workflow !== "jobs" && workflow !== "candidates" && (
+            {page !== "Job Discovery" && workflow === "match" &&
+              !(page === "Recruitment" && queueView === "records" && (tab === "Suggested matches" || tab === "Placements")) && (
               <button className="primary" onClick={() => setModal("newtask")}>
                 <Plus size={18} /> New task
               </button>
             )}
-          </div>
+          </div>}
         </header>
-        <main>
+        {page === "Agent Team" && <AgentOffice agents={data.agents} tasks={data.tasks} activity={data.activity} />}
+        {page !== "Agent Team" && <main>
           {error && (
             <div className="error" role="alert">
               {error}
@@ -632,6 +642,9 @@ function App() {
           {page === "Dashboard" && <DiscoveryDashboard initialMetrics={initialMetrics} />}
           {page === "Job Discovery" && (
             <PublicJobSources api={api} saved={refresh} />
+          )}
+          {page === "Job posts" && (
+            <JobPostsPage records={data.records} onSaved={refresh} onReviews={() => go("Approvals")} />
           )}
           {page === "Recruitment" && queueView === "tasks" && (
             <section className="panel">
@@ -664,7 +677,6 @@ function App() {
               )}
             </section>
           )}
-          {page === "Agent Team" && <OrchestrationConsole onStart={() => setModal("newtask")} onTask={(task) => {setSelected(task);setModal("task");}} onReviews={() => go("Approvals")} workerConnectionRequired={data.connections.workerConnectionRequired} agents={data.agents} tasks={data.tasks} activity={data.activity} provider={data.connections.provider} role={user.role} busy={busy} onPause={(a) => void act(() => api("/agents/" + a.id, "PATCH", {paused: !a.paused}), "Agent " + (a.paused ? "resumed" : "paused"))} onConfigure={(a) => {setSelected(a);setModal("agent");}} />}
           {page === "Recruitment" && queueView === "reviews" && (
             <>
               <div className="notice">
@@ -726,13 +738,13 @@ function App() {
           )}
           {page === "Recruitment" && queueView === "records" && (
             <>
-              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? <MatchRecords key={tab} view={tab} records={data.records} onAdd={() => {setSelected(null);setModal("editRecord");}} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} /> : <section className="panel">
+              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={<ResumeIndexStatus api={api} />} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && (tab === "Suggested matches" || tab === "Placements") ? <MatchRecords key={tab} view={tab} records={data.records} accountId={user.id} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => chooseWorkflow("candidates")} api={data.connections.resumeVectorMatchAvailable ? api : undefined} /> : <section className="panel">
                 {workflow === "jobs" && (tab === "Discovered jobs" || tab === "In verification" || tab === "Pending jobs") ? (
                   <DiscoveryMonitor key={tab} api={api} saved={refresh} onRecord={r => {setSelected({...r,kind:"job"}); setModal("record");}} view={tab === "Discovered jobs" ? "review" : "verification"} />
                 ) : (
                   <>
                 <div className="section-heading">
-                  <h2>{workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs") ? tab : "Recruitment records"}</h2>
+                  <h2>{workflow === "jobs" || (workflow === "match" && tab === "Confirmed jobs") ? pageLabel(tab) : "Recruitment records"}</h2>
                   {tab !== "Confirmed jobs" && <button
                     className="primary"
                     onClick={() => {
@@ -762,7 +774,7 @@ function App() {
                           setFilter("");
                         }}
                       >
-                        {t}
+                        {pageLabel(t)}
                       </button>
                     ))}
                   </div>}
@@ -816,12 +828,6 @@ function App() {
           )}
           {page === "Connections" && (
             <>
-              <SheetPanel
-                api={api}
-                sheet={data.connections.sheets}
-                admin={user.role === "admin"}
-                saved={refresh}
-              />
               {data.connections.workerConnectionRequired && (
                 <section className="panel">
                   <h2>Background worker connection required</h2>
@@ -835,6 +841,19 @@ function App() {
               <div className="connection-grid">
                 <section className="panel">
                   <div className="section-heading">
+                    <h2>Mindcase</h2>
+                    <Badge status={data.connections.mindcaseReady ? "configured" : "connection_required"} />
+                  </div>
+                  <p>Searches job sources and saves new listings to Results for review.</p>
+                </section>
+                <SheetPanel
+                  api={api}
+                  sheet={data.connections.sheets}
+                  admin={user.role === "admin"}
+                  saved={refresh}
+                />
+                <section className="panel">
+                  <div className="section-heading">
                     <div className="agent-icon">
                       <Robot size={27} />
                     </div>
@@ -846,11 +865,9 @@ function App() {
                       }
                     />
                   </div>
-                  <h2>Shared AI provider</h2>
+                  <h2>Gemini</h2>
                   <p>
-                    Drafts use local templates by default. When configured,
-                    Gemini receives limited facts from a freshly fetched public
-                    job board; candidate and contact data are excluded.
+                    Interprets job search requests and helps prepare recruitment drafts.
                   </p>
                   <dl>
                     <div>
@@ -872,31 +889,6 @@ function App() {
                     Gemini.
                   </p>
                 </section>
-                {[
-                  "Google Forms",
-                  "Google Drive",
-                  "Gmail",
-                  "Google Calendar",
-                  "LinkedIn",
-                ].map((name) => (
-                  <section className="panel" key={name}>
-                    <div className="section-heading">
-                      <Plugs size={25} />
-                      <Badge status="connection_required" />
-                    </div>
-                    <h2>{name}</h2>
-                    <p>
-                      {name === "LinkedIn"
-                        ? "Recruitment post drafts are available. OAuth and publishing require an approved developer application."
-                        : name === "Gmail"
-                          ? "Approved email delivery requires OAuth, delivery reconciliation and explicit enablement."
-                          : "Integration point reserved. The operational database remains the source of truth."}
-                    </p>
-                    <small className="muted">
-                      Future integration · no connection configured
-                    </small>
-                  </section>
-                ))}
               </div>
             </>
           )}
@@ -994,7 +986,7 @@ function App() {
             Talentor Agent OS{" "}
             <span>Human recruiters make final selection decisions.</span>
           </footer>
-        </main>
+        </main>}
       </div>
       {modal === "newtask" && (
         <Modal title="Create a recruitment task" close={() => setModal("")}>
@@ -1013,7 +1005,7 @@ function App() {
                 )
               ) {
                 setModal("");
-                go("Agent Team");
+                go("Tasks");
               }
             }}
           >
@@ -1563,6 +1555,40 @@ function ApprovalCard({
     </section>
   );
 }
+type ResumeIndexState = {
+  state: string;
+  indexed?: number;
+  chunks?: number;
+  failed?: number;
+  pending?: number;
+};
+
+function ResumeIndexStatus({ api }: { api: (path: string) => Promise<ResumeIndexState> }) {
+  const [status, setStatus] = useState<ResumeIndexState | null>(null);
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      try {
+        const result = await api("/resume-index");
+        if (active) setStatus(result);
+      } catch {
+        if (active) setStatus(null);
+      }
+    }
+    void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [api]);
+  if (!status || status.state === "Off") return null;
+  return (
+    <p className="muted resume-index-summary">
+      {status.state} · {status.indexed ?? 0} indexed
+      {!!status.pending && ` · ${status.pending} pending`}
+      {!!status.failed && ` · ${status.failed} could not be indexed`}
+    </p>
+  );
+}
+
 function RecordDetail({
   record: r,
   data,
@@ -1756,26 +1782,7 @@ function RecordDetail({
             >
               Prepare client enquiry
             </button>
-            <button
-              className="secondary"
-              disabled={busy || !d.vacancyConfirmed || !d.serviceAgreed}
-              onClick={() =>
-                act(
-                  () =>
-                    api("/jobs/" + r.id + "/draft", "POST", {
-                      kind: "recruitment_post",
-                    }),
-                  "Recruitment post draft added to Recruitment reviews",
-                )
-              }
-            >
-              Prepare recruitment post
-            </button>
           </div>
-          <p className="muted">
-            Post drafting requires vacancy confirmation and a service agreement.
-            Publishing needs a future connection.
-          </p>
           <h3>Client confirmation</h3>
           <form
             onSubmit={(e) => {

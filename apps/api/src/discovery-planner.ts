@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { config } from "./config.js";
+import { hostedDiscoveryConfigured, hostedDiscoveryEnabled, runHostedDiscovery } from "./hosted-discovery.js";
 import {
   tracedDiscoveryFetch,
   type DiscoveryTrace,
@@ -33,9 +34,8 @@ export function discoveryCapabilities() {
     {
       provider: "mindcase",
       name: "Mindcase",
-      ready:
-        !!process.env.MINDCASE_API_KEY &&
-        process.env.MINDCASE_JOB_SEARCH_ENABLED === "true",
+      ready: hostedDiscoveryEnabled() ? hostedDiscoveryConfigured() :
+        !!process.env.MINDCASE_API_KEY && process.env.MINDCASE_JOB_SEARCH_ENABLED === "true",
       maxJobs: 50,
       mode: "Mindcase only; sources: " + mindcaseSources.join(", ") + ". Recruiter fields only when supplied.",
     },
@@ -131,7 +131,7 @@ export type Planner = (
   previous: unknown,
   trace: DiscoveryTrace,
 ) => Promise<{ plan: SearchPlan; inputTokens?: number; outputTokens?: number }>;
-export const planDiscovery: Planner = async (message, previous, trace) => {
+export const planDiscoveryWithGemini: Planner = async (message, previous, trace) => {
   const key = process.env.GEMINI_API_KEY;
   if (!key)
     throw Error(
@@ -216,4 +216,23 @@ export const planDiscovery: Planner = async (message, previous, trace) => {
     inputTokens: data.usageMetadata?.promptTokenCount,
     outputTokens: data.usageMetadata?.candidatesTokenCount,
   };
+};
+
+export const planDiscovery: Planner = async (message, previous, trace) => {
+  if (!hostedDiscoveryEnabled()) return planDiscoveryWithGemini(message, previous, trace);
+  const currentMessage = validateSearchMessage(message);
+  const previousPlan = planSchema.safeParse((previous as { plan?: unknown } | null)?.plan);
+  await trace("request", { execution: "langsmith" });
+  const result = z.object({
+    plan: planSchema,
+    inputTokens: z.number().int().nonnegative().optional(),
+    outputTokens: z.number().int().nonnegative().optional(),
+  }).safeParse(await runHostedDiscovery({
+    operation: "plan",
+    message: currentMessage,
+    previous: previousPlan.success ? previousPlan.data.searches : null,
+  }));
+  if (!result.success) throw Error("The LangSmith agent did not return a valid Gemini search plan.");
+  await trace("response", { execution: "langsmith", searches: result.data.plan.searches.length });
+  return { ...result.data, plan: validateSearchPlan(result.data.plan, currentMessage) };
 };

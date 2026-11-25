@@ -229,11 +229,49 @@ export const contactSchema = z
     (j) => !!(j.contactName || j.contactEmail || j.contactPhone || j.contactProfileUrl),
     "Record at least one published contact field",
   ).refine(j => !j.contactWhatsApp || /^\+[1-9][0-9]{7,14}$/.test(j.contactPhone), "WhatsApp requires a published number in international format, for example +6591234567");
+function assertConfirmedPost(job: Record<string, unknown> | undefined) {
+  if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter)
+    throw Object.assign(new Error("Job not found"), { status: 404 });
+  if (job.vacancyConfirmed !== true)
+    throw Object.assign(new Error("Confirm the vacancy before preparing a recruitment post."), { status: 409 });
+}
+
+function recruitmentPost(job: Record<string, unknown>, jobId: string) {
+  const text = (value: unknown, length = 250) => typeof value === "string"
+    ? value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, length) : "";
+  const title = text(job.title) || "Open role";
+  const location = text(job.location);
+  const employment = text(job.employmentType).replace(/_/g, " ");
+  const requirements = Array.isArray(job.requirements) ? job.requirements
+    .map((requirement) => text(requirement, 240)).filter(Boolean).slice(0, 6) : [];
+  const origin = process.env.APP_ORIGIN || "http://127.0.0.1:5173";
+  const application = new URL("/apply", origin);
+  application.searchParams.set("job", jobId);
+  const host = application.hostname;
+  const publicLinkConfigured = application.protocol === "https:" &&
+    host.includes(".") && !/^\d+(?:\.\d+){3}$/.test(host) && !/\.(?:localhost|local|test|internal)$/i.test(host);
+  const body = [
+    `Talentor is searching for candidates for ${title}${location ? ` in ${location}` : ""}.`,
+    employment ? `Employment type • ${employment}` : "",
+    requirements.length ? `What you’ll bring\n${requirements.map((requirement) => `• ${requirement}`).join("\n")}` : "",
+    "Interested? Apply with your resume. Our recruitment team will review your application.",
+  ].filter(Boolean).join("\n\n");
+  return { title, location, employment, body, applicationUrl: application.href, publicLinkConfigured,
+    serviceAgreed: job.serviceAgreed === true };
+}
+
+export async function previewRecruitmentPost(db: Database, jobId: string) {
+  const job = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [jobId])).rows[0]?.data;
+  assertConfirmedPost(job);
+  return recruitmentPost(job, jobId);
+}
+
 export async function createRecruitmentDraft(
   db: Database,
   jobId: string,
   kind: "client_email_draft" | "recruitment_post",
   user: string,
+  editedBody?: string,
 ) {
   return db.transaction(async (tx) => {
     const job = (
@@ -243,6 +281,7 @@ export async function createRecruitmentDraft(
       )
     ).rows[0]?.data;
     if (!job) throw Object.assign(new Error("Job not found"), { status: 404 });
+    if (kind === "recruitment_post") assertConfirmedPost(job);
     if (
       kind === "recruitment_post" &&
       (!job.vacancyConfirmed || !job.serviceAgreed)
@@ -253,10 +292,10 @@ export async function createRecruitmentDraft(
         ),
         { status: 409 },
       );
-    const applicationUrl = `${process.env.APP_ORIGIN || "http://127.0.0.1:5173"}/apply?job=${encodeURIComponent(jobId)}`;
+    const post = kind === "recruitment_post" ? recruitmentPost(job, jobId) : undefined;
     const draft =
-      kind === "recruitment_post"
-        ? `Talentor is supporting recruitment for ${job.title} in ${job.location}.\n\nPosting company: ${job.company}\n${job.companyType === "Recruitment agency" ? "The posting company is a recruitment agency; the hiring employer requires confirmation.\n" : ""}\nRequirements:\n${(job.requirements || []).map((s: string) => "- " + s).join("\n") || "Requirements need recruiter confirmation."}\n\nSalary: ${job.salary || "Not published"}\nEmployment: ${job.employmentType || "Not published"}\n\nApply with your resume: ${applicationUrl}\n\nApplications are reviewed by a human recruiter.\n[Local development draft — connection required for publishing]`
+      post
+        ? `${editedBody || post.body}\n\nApply: ${post.applicationUrl}`
         : `Subject: Enquiry about your ${job.title} vacancy\n\nDear ${job.contactName || "hiring team"},\n\nWe saw your ${job.title} vacancy in ${job.location}. Could you confirm whether it remains available and whether ${job.company} would consider Talentor’s recruitment service?\n\nWe can assist with sourcing and reviewing candidates against your documented requirements. Please let us know the appropriate next step.\n\nKind regards,\nTalentor Recruitment\n\nOriginal source: ${job.sourceUrl}\n[Internal draft — delivery disabled]`;
     const id = randomUUID();
     await tx.query(
@@ -291,7 +330,7 @@ export async function createRecruitmentDraft(
             kind === "recruitment_post"
               ? [
                   "Publishing connection",
-                  "Public application URL before external sharing",
+                  ...(!post?.publicLinkConfigured ? ["Public application URL before external sharing"] : []),
                 ]
               : [
                   ...(job.contactEmail ? [] : ["Published recipient email"]),
