@@ -270,7 +270,9 @@ function CandidateList({
         </p>
       )}
       {total === 0 && (!library || (indexed && !indexed.error)) && (
-        <p className="muted" role="status">{search ? "No matching candidates" : "No candidates yet"}</p>
+        <p className="muted" role="status">
+          {search ? "No matching candidates" : "Candidates appear here after they submit a job application."}
+        </p>
       )}
       {(total > PAGE_SIZE || page > 1) && (
         <div className="job-list-pagination">

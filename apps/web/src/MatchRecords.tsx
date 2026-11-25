@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { MagnifyingGlass, FileText } from "@phosphor-icons/react";
 
-import { apiUrl } from "./api";
+import { api as request, apiUrl } from "./api";
 
 type Row = Record<string, any>;
 
@@ -243,6 +243,7 @@ export function MatchRecords({
   records,
   onOpen,
   onCandidates,
+  onMatchSaved,
   accountId,
   api,
 }: {
@@ -250,6 +251,7 @@ export function MatchRecords({
   records: Row[];
   onOpen: (r: Row) => void;
   onCandidates: () => void;
+  onMatchSaved: () => Promise<void>;
   accountId: string;
   api?: (path: string, method?: string, body?: any) => Promise<any>;
 }) {
@@ -296,7 +298,12 @@ export function MatchRecords({
   );
   const currentJob =
     confirmedJobs.find((job) => job.id === selectedJobId) ?? confirmedJobs[0];
-  const searchPage = view === "Suggested matches" && !!api;
+  const searchPage = view === "Suggested matches";
+  const vectorSearchAvailable = searchPage && !!api;
+  const savedCandidates = records.filter(
+    (r) => r.kind === "candidate" && (r.data.consent === true || r.data.consent === "true"),
+  );
+  const matchableJobs = confirmedJobs.filter((r) => r.data.serviceAgreed === true);
   const jobId = currentJob?.id ?? "";
   const storageKey = `talentor.dev.match.${accountId}.${jobId}`;
   const initialScorecard = useMemo(() => {
@@ -441,16 +448,12 @@ export function MatchRecords({
   return (
     <section className="panel match-records">
       {!searchPage && (
-        <div className={view === "Placements" ? "section-heading placements-heading" : "section-heading"}>
+        <div className="section-heading placements-heading">
           <div>
             <h2>{view}</h2>
-            <p className="muted">
-              {view === "Suggested matches"
-                ? "Review job-related evidence and missing information before deciding."
-                : "Track candidate placements and their progress."}
-            </p>
+            <p className="muted">Track candidate placements and their progress.</p>
           </div>
-          {view === "Placements" && searchControl}
+          {searchControl}
         </div>
       )}
 
@@ -533,24 +536,30 @@ export function MatchRecords({
                 </div>
               </fieldset>
               <div className="match-scorecard-actions">
+                {!vectorSearchAvailable && (
+                  <p id="resume-search-availability" className="muted">
+                    Resume search requires the local resume index.
+                  </p>
+                )}
                 <button
                   type="submit"
                   className="primary"
-                  disabled={vectorSearching}
+                  disabled={vectorSearching || !vectorSearchAvailable}
+                  aria-describedby={vectorSearchAvailable ? undefined : "resume-search-availability"}
                 >
                   {vectorSearching ? "Searching resumes…" : "Search resumes"}
                 </button>
               </div>
             </form>
           ) : (
-            <p>Confirm a job before searching the resume index.</p>
+            <p>Confirm a job to review its details and hiring criteria.</p>
           )}
           {storageError && (
             <p className="error" role="status">
               {storageError}
             </p>
           )}
-          {shortlist.length > 0 && (
+          {vectorSearchAvailable && shortlist.length > 0 && (
             <details className="match-shortlist">
               <summary>Shortlist ({shortlist.length})</summary>
               <ul>
@@ -699,8 +708,11 @@ export function MatchRecords({
         </section>
       )}
 
-      {(!searchPage || records.some((record) => record.kind === "match")) && (
-        <RecordListSection collapsed={searchPage}>
+      {(!vectorSearchAvailable || records.some((record) => record.kind === "match")) && (
+        <RecordListSection collapsed={searchPage && (vectorSearchAvailable || !savedCandidates.length || !matchableJobs.length)}>
+          {searchPage && !vectorSearchAvailable && savedCandidates.length > 0 && matchableJobs.length > 0 && (
+            <SavedMatchForm candidates={savedCandidates} jobs={matchableJobs} onSaved={onMatchSaved} />
+          )}
           {view === "Suggested matches" && <div className="toolbar">{searchControl}</div>}
 
           {items.length ? (
@@ -829,7 +841,11 @@ export function MatchRecords({
               </h3>
               <p>
                 {view === "Suggested matches"
-                  ? "Open a candidate profile to prepare a saved match, or use the dev resume index when available."
+                  ? !savedCandidates.length
+                    ? "A candidate needs to submit an application and consent before you can prepare a match."
+                    : !matchableJobs.length
+                      ? "Confirm a vacancy and record its service agreement to prepare a match."
+                      : "Select a candidate and job above to compare the evidence."
                   : "Placements will appear here as candidates progress into roles."}
               </p>
               <div className="button-row" style={{ marginTop: 12 }}>
@@ -844,6 +860,63 @@ export function MatchRecords({
         </RecordListSection>
       )}
     </section>
+  );
+}
+
+function SavedMatchForm({
+  candidates,
+  jobs,
+  onSaved,
+}: {
+  candidates: Row[];
+  jobs: Row[];
+  onSaved: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  return (
+    <form onSubmit={async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      const form = new FormData(event.currentTarget);
+      setBusy(true);
+      setMessage("");
+      try {
+        await request("/matches", "POST", {
+          candidateId: form.get("candidate"),
+          jobId: form.get("job"),
+        });
+        setMessage("Suggested match saved.");
+        await onSaved().catch(() => setMessage("Suggested match saved. Refresh to see it."));
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : "Could not prepare the match.");
+      } finally {
+        setBusy(false);
+      }
+    }}>
+      <div className="match-criteria-fields">
+        <label>
+          Candidate
+          <select name="candidate" defaultValue="" required>
+            <option value="" disabled>Select a candidate</option>
+            {candidates.map((r) => <option key={r.id} value={r.id}>{r.data.name || "Unnamed candidate"}</option>)}
+          </select>
+        </label>
+        <label>
+          Confirmed job
+          <select name="job" defaultValue="" required>
+            <option value="" disabled>Select a job</option>
+            {jobs.map((r) => <option key={r.id} value={r.id}>{r.data.title}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="match-scorecard-actions">
+        <button className="secondary" type="submit" disabled={busy}>
+          {busy ? "Preparing match…" : "Compare documented evidence"}
+        </button>
+      </div>
+      {message && <p role="status">{message}</p>}
+    </form>
   );
 }
 
