@@ -1,5 +1,6 @@
 import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
+import { pageLabel } from "./job-page-labels";
 import "./discovery.css";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -619,8 +620,8 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
         </section>
       </>}
       {(view === "review" || view === "verification") && <>
-        <section aria-label={view === "review" ? "Discovered jobs" : "In verification"}>
-          <div className="section-heading"><div style={{display:"flex",alignItems:"center",gap:12}}><h2>{view === "review" ? "Discovered jobs" : "In verification"}</h2><span className="discovery-count-badge pending">{jobList.total} jobs</span></div><button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button></div>
+        <section aria-label={pageLabel(view === "review" ? "Discovered jobs" : "In verification")}>
+          <div className="section-heading"><div style={{display:"flex",alignItems:"center",gap:12}}><h2>{pageLabel(view === "review" ? "Discovered jobs" : "In verification")}</h2><span className="discovery-count-badge pending">{jobList.total} jobs</span></div><button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button></div>
           <div className="discovery-box-content">
             <p className="muted">{view === "review" ? "All fetched jobs are saved here. Review a job before moving it to client verification." : "Jobs your team has moved here for vacancy confirmation and service agreement."}</p>
             {showFilters && <div id="job-filters" className="job-filter-controls">
@@ -630,7 +631,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
               <button type="button" className="secondary clear-job-filters" onClick={() => setFilters({ company: "", provider: "", contact: "all", search: "", page: 1 })}>Clear filters</button>
               <p className="muted">Contact details may be unverified. Check the evidence before outreach.</p>
             </div>}
-            {!jobList.jobs.length && <p>No jobs in this view. {view === "review" ? "Run a search in Job Discovery or adjust your filters." : "Review a discovered job to move it into verification."}</p>}
+            {!jobList.jobs.length && <p>No jobs in this view. {view === "review" ? "Run a search in Discover or adjust your filters." : "Review a discovered job to move it into verification."}</p>}
             {data && (
               <div className="discovery-horizontal-list">
                 {jobList.jobs.map((p: any) => (

@@ -3,6 +3,8 @@ import { tracedDiscoveryFetch, type DiscoveryTrace } from "../discovery-transpor
 import { cleanHtmlText, jobSchema } from "../recruitment.js";
 import { extractPublishedContacts } from "../contact-intelligence.js";
 import { detectAgencyRestrictions } from "../agency-restrictions.js";
+import { mindcaseRunStatuses, recordMindcaseCall } from "../mindcase-telemetry.js";
+import { hostedDiscoveryEnabled, runHostedDiscovery } from "../hosted-discovery.js";
 
 import {mindcaseRequest} from "./mindcase-sources.js";
 export type MindcaseRun = {
@@ -72,7 +74,7 @@ export function normalizeMindcaseJobs(rows: unknown[], limit: number) {
     coverage: "Mindcase job sources; recruiter fields when supplied, emails only when published in the description." };
 }
 
-export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
+export async function fetchMindcaseJobsDirect(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
   const fetch = tracedDiscoveryFetch(trace);
   const key = process.env.MINDCASE_API_KEY?.trim();
   if (!key) throw new MindcaseError("Mindcase API key is not configured. Set MINDCASE_API_KEY in the backend environment.");
@@ -84,30 +86,47 @@ export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => 
   const started = Date.now();
   const request = async (url: string, method: "GET" | "POST") => {
     await beforeRequest?.();
-    let res: Response;
-    try { res = await fetch(url, { method, redirect: "error", signal: AbortSignal.timeout(25000),
-      headers: { Authorization: `Bearer ${key}`, Accept: "application/json", "Content-Type": "application/json", ...(method === "POST" ? { "Idempotency-Key": run.idempotencyKey } : {}) },
-      ...(method === "POST" ? { body: JSON.stringify({ params }) } : {}),
-    }); } catch { throw new MindcaseError("Mindcase connection interrupted. Scan again to resume the same saved run safely."); }
-    if (!res.ok) {
-      const message = res.status === 401 || res.status === 403 ? "Mindcase authentication failed; check the backend API key."
-        : res.status === 402 ? "Mindcase prepaid balance is insufficient; check your account."
-        : res.status === 429 ? "Mindcase rate limit reached. Wait before resuming the saved run."
-        : res.status === 400 || res.status === 422 ? "Mindcase rejected the search settings. Check the keyword and location."
-        : `Mindcase request failed (HTTP ${res.status}). Resume the saved run later.`;
-      throw new MindcaseError(message, [400,401,402,403,422].includes(res.status));
+    const metric: Parameters<typeof recordMindcaseCall>[0] = {
+      method, started: Date.now(), requested: run.params.maxResults, status: "invalid_response",
+    };
+    const signal = AbortSignal.timeout(25000);
+    try {
+      let res: Response;
+      try { res = await fetch(url, { method, redirect: "error", signal,
+        headers: { Authorization: `Bearer ${key}`, Accept: "application/json", "Content-Type": "application/json", ...(method === "POST" ? { "Idempotency-Key": run.idempotencyKey } : {}) },
+        ...(method === "POST" ? { body: JSON.stringify({ params }) } : {}),
+      }); } catch {
+        metric.status = signal.aborted ? "timeout" : "network_error";
+        throw new MindcaseError("Mindcase connection interrupted. Scan again to resume the same saved run safely.");
+      }
+      metric.httpStatus = res.status;
+      if (!res.ok) {
+        metric.status = "http_error";
+        const message = res.status === 401 || res.status === 403 ? "Mindcase authentication failed; check the backend API key."
+          : res.status === 402 ? "Mindcase prepaid balance is insufficient; check your account."
+          : res.status === 429 ? "Mindcase rate limit reached. Wait before resuming the saved run."
+          : res.status === 400 || res.status === 422 ? "Mindcase rejected the search settings. Check the keyword and location."
+          : `Mindcase request failed (HTTP ${res.status}). Resume the saved run later.`;
+        throw new MindcaseError(message, [400,401,402,403,422].includes(res.status));
+      }
+      let body: any;
+      try { body = await res.json(); } catch { throw new MindcaseError("Mindcase returned invalid JSON. Resume the saved run later."); }
+      if (!body || typeof body !== "object" || !mindcaseRunStatuses.includes(body.status))
+        throw new MindcaseError("Mindcase returned an unsupported response. The saved run has been retained.");
+      if (body.job_id != null) {
+        if (typeof body.job_id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id)) throw new MindcaseError("Mindcase returned an invalid run identifier.");
+        metric.status = "checkpoint_error";
+        await run.checkpoint(body.job_id); run.jobId = body.job_id;
+      }
+      metric.status = body.status === "completed" && (body.truncated || !Array.isArray(body.data))
+        ? "incomplete" : body.status;
+      if (Array.isArray(body.data)) metric.returned = body.data.length;
+      if (["failed","cancelled","rejected_balance"].includes(body.status))
+        throw new MindcaseError(body.status === "rejected_balance" ? "Mindcase refused the run because of insufficient prepaid balance." : `Mindcase run ${body.status}; check the provider console.`, true);
+      return body;
+    } finally {
+      recordMindcaseCall(metric);
     }
-    let body: any;
-    try { body = await res.json(); } catch { throw new MindcaseError("Mindcase returned invalid JSON. Resume the saved run later."); }
-    if (!body || typeof body !== "object" || !["queued","running","completed","failed","cancelled","rejected_balance"].includes(body.status))
-      throw new MindcaseError("Mindcase returned an unsupported response. The saved run has been retained.");
-    if (body.job_id != null) {
-      if (typeof body.job_id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id)) throw new MindcaseError("Mindcase returned an invalid run identifier.");
-      await run.checkpoint(body.job_id); run.jobId = body.job_id;
-    }
-    if (["failed","cancelled","rejected_balance"].includes(body.status))
-      throw new MindcaseError(body.status === "rejected_balance" ? "Mindcase refused the run because of insufficient prepaid balance." : `Mindcase run ${body.status}; check the provider console.`, true);
-    return body;
   };
   const body = await request(run.jobId ? `https://api.mindcase.co/v1/jobs/${encodeURIComponent(run.jobId)}/results` : endpoint + "?wait=true&wait_timeout=15", run.jobId ? "GET" : "POST");
   if (body.status !== "completed") {
@@ -119,4 +138,56 @@ export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => 
     endpoint, httpStatus: 200, rawReturned: body.data.length, providerRequestId: run.jobId || null,
     durationMs: Date.now() - started, creditsUsed: null, creditsRemaining: null,
   }};
+}
+
+const hostedResult = z.object({
+  jobId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).nullish(),
+  error: z.enum(["pending", "terminal", "unavailable"]).optional(),
+  result: z.object({
+    proposals: z.array(jobSchema.passthrough()).max(50),
+    examined: z.number().int().nonnegative(),
+    imported: z.literal(0),
+    duplicates: z.literal(0),
+    skipped: z.number().int().nonnegative(),
+    invalid: z.number().int().nonnegative(),
+    limit: z.number().int().min(1).max(50),
+    coverage: z.string(),
+    diagnostics: z.object({
+      endpoint: z.string().url(),
+      httpStatus: z.literal(200),
+      rawReturned: z.number().int().nonnegative(),
+      providerRequestId: z.string().nullable(),
+      durationMs: z.number().nonnegative(),
+      creditsUsed: z.null(),
+      creditsRemaining: z.null(),
+    }),
+  }).optional(),
+});
+
+export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
+  if (!hostedDiscoveryEnabled()) return fetchMindcaseJobsDirect(run, beforeRequest, trace);
+  await beforeRequest?.();
+  await trace?.("request", { execution: "langsmith", jobsRequested: run.params.maxResults, operation: run.jobId ? "poll" : "submit" });
+  const { source, board, idempotencyKey, jobId, params, createdAt } = run;
+  const response = hostedResult.safeParse(await runHostedDiscovery({
+    operation: "search",
+    run: { source, board, idempotencyKey, jobId, params, createdAt },
+  }));
+  if (!response.success) throw new MindcaseError("Mindcase returned an invalid result from LangSmith.");
+  const hosted = response.data;
+  if (hosted.jobId) {
+    await run.checkpoint(hosted.jobId);
+    run.jobId = hosted.jobId;
+  }
+  await trace?.("response", {
+    execution: "langsmith", status: hosted.error ?? "completed",
+    jobsReturned: hosted.result?.diagnostics.rawReturned,
+  });
+  if (hosted.error === "pending" && run.jobId)
+    throw new MindcaseError("Mindcase is collecting jobs. The saved LangSmith search will resume.", false, true);
+  if (hosted.error === "terminal")
+    throw new MindcaseError("Mindcase ended the LangSmith search. Check the provider status in LangSmith.", true);
+  if (hosted.error || !hosted.result || hosted.result.proposals.length > params.maxResults)
+    throw new MindcaseError("Mindcase did not return a complete result from LangSmith. Resume the saved search later.");
+  return hosted.result;
 }

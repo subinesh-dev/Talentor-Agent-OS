@@ -5,15 +5,27 @@ import { config } from "./config.js";
 import { startDiscoveryChatWorker } from "./discovery-chat.js";
 import { createApp } from "./app.js";
 import { startWorker } from "./workflow.js";
+import { startDevJobSheetMirror } from "./sheets-job-mirror.js";
 const db = await openDb();
 await migrate(db);
 await bootstrap(db);
-const stopChat = process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryChatWorker(db);
+const stopSheetMirror = startDevJobSheetMirror(db);
+const stopChat =
+  process.env.WORKER_ENABLED === "false"
+    ? () => {}
+    : startDiscoveryChatWorker(db);
 const stopDiscovery =
   process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryWorker(db);
 const stop =
   process.env.WORKER_ENABLED === "false" ? () => {} : startWorker(db);
-const server = createApp(db).listen(
+const resumeIndex =
+  process.argv.includes("--local-dev") &&
+  !process.env.VERCEL &&
+  process.env.NODE_ENV !== "production" &&
+  process.env.TALENTOR_DEV_RESUME_INDEX === "true"
+    ? (await import("./resume-index.js")).startResumeIndex()
+    : undefined;
+const server = createApp(db, resumeIndex).listen(
   config.port,
   process.env.HOST || "127.0.0.1",
   () =>
@@ -27,6 +39,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
     stopDiscovery();
     stopChat();
     server.close(() => {
-      void db.close().then(() => process.exit(0));
+      void Promise.all([stopSheetMirror(), resumeIndex?.stop()])
+        .then(() => db.close())
+        .then(() => process.exit(0));
     });
   });

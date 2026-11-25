@@ -66,3 +66,42 @@ git push -u origin main
 
 
 Automatic discovery: see [the discovery guide](docs/DISCOVERY.md) for the toggle, scheduled board scans, review approvals and always-running worker requirements.
+
+### Development Google Sheets job mirror
+
+Enable the Google Sheets API in the service account's Google Cloud project. Share
+the Talentor workbook with the service account email as an **Editor**. Save its
+JSON key somewhere private and outside Git. In the local project .env set
+GOOGLE_SHEETS_ID to the workbook ID, GOOGLE_SERVICE_ACCOUNT_FILE to the local
+JSON file path, and TALENTOR_DEV_SHEETS_SYNC=true. Restart npm run dev.
+
+Connections → Google Sheets shows the last sync or an error. Talentor writes
+job metadata to its managed Results, Review, and Confirmed tabs, checks for
+changes roughly every 15 seconds, and retries failures with backoff. It will
+refuse to overwrite a pre-existing unmanaged tab with one of those names.
+The Jobs data-entry tab and manual workbook import are separate. Edits made
+inside the three mirror tabs do not update Talentor and may be overwritten.
+The worker is available only through the local development command.
+
+### Development LangSmith Job Discovery
+
+Deploy `langgraph.json` as a development Agent Server. Set `GEMINI_API_KEY`, `MINDCASE_API_KEY`, and `MINDCASE_JOB_SEARCH_ENABLED=true` in its environment. Set `DISCOVERY_GEMINI_MODEL` on the Agent Server to use a specific Gemini model. Keep resume storage and candidate records outside the Agent Server.
+
+In the Talentor root `.env`, set `DISCOVERY_EXECUTION=langsmith`, `DISCOVERY_LANGSMITH_URL` to the Agent Server HTTPS origin, and `LANGSMITH_API_KEY` to a key that can invoke the server. Start `npm run dev`. Only local dev uses this execution setting. Talentor keeps the authenticated job queue and Results database while the Agent Server calls Gemini and Mindcase.
+
+### Development resume index
+
+Talent → Resumes shows the local index status. Set
+TALENTOR_DEV_RESUME_INDEX=true in .env, then start npm run dev.
+Run npm run talent:sample -w @talentor/api to download a 100-PDF test batch plus two reserve
+PDFs from https://github.com/jijunhao/SyntheticResumeData at the pinned
+revision. The original Apache-2.0 license downloads with the sample.
+The worker automatically indexes PDFs from .data/talent/inbox. Only use
+synthetic or explicitly authorized test documents in this dev library.
+
+PDFs, extracted page chunks, model cache and the private pgvector/PGlite
+database are stored under the ignored .data/talent directory. The model
+downloads once, then runs locally. No resume is sent to Gemini or to an
+embedding service. The pipeline supports PDFs with a text layer up to 3 MB
+and 15 pages. It reports unreadable files and does not run OCR. The dev
+library is isolated from recruitment records and candidate matching.

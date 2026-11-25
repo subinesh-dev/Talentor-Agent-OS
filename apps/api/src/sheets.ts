@@ -328,8 +328,9 @@ export function recordHash(d: Record<string, any>) {
     )
     .digest("hex");
 }
-let cached: { token: string; expires: number } | undefined;
-export async function sheetsToken() {
+const tokenCache = new Map<string, { token: string; expires: number }>();
+export async function sheetsToken(access: "read" | "write" = "read") {
+  const cached = tokenCache.get(access);
   if (cached && cached.expires > Date.now() + 60000) return cached.token;
   const file = process.env.GOOGLE_SERVICE_ACCOUNT_FILE;
   if (!file)
@@ -353,7 +354,7 @@ export async function sheetsToken() {
     "." +
     enc({
       iss: credentials.client_email,
-      scope: "https://www.googleapis.com/auth/spreadsheets.readonly",
+      scope: access === "write" ? "https://www.googleapis.com/auth/spreadsheets" : "https://www.googleapis.com/auth/spreadsheets.readonly",
       aud: "https://oauth2.googleapis.com/token",
       iat: now,
       exp: now + 3600,
@@ -377,11 +378,12 @@ export async function sheetsToken() {
   if (!response.ok)
     fail("Google credentials rejected; check service-account setup", 503);
   const result = (await response.json()) as any;
-  cached = {
+  const entry = {
     token: result.access_token,
     expires: Date.now() + (result.expires_in || 3600) * 1000,
   };
-  return cached.token;
+  tokenCache.set(access, entry);
+  return entry.token;
 }
 export async function readWorkbook() {
   const token = await sheetsToken();

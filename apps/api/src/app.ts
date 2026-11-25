@@ -3,6 +3,7 @@ import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
+import { discoveryCapabilities } from "./discovery-planner.js";
 import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
 import helmet from "helmet";
@@ -13,6 +14,7 @@ import { z } from "zod";
 import { auth, tokenHash, verifyPassword, requireRole } from "./auth.js";
 import { audit, type Database } from "./db.js";
 import { config } from "./config.js";
+import { jobSheetMirrorStatus } from "./sheets-job-mirror.js";
 import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { hashPassword } from "./auth.js";
@@ -32,8 +34,39 @@ import {
   matchEvidence,
   contactSchema,
   createRecruitmentDraft,
+  previewRecruitmentPost,
 } from "./recruitment.js";
-export function createApp(db: Database) {
+import type { MatchJob } from "./resume-index.js";
+
+export type ResumeIndexController = {
+  status: () => object;
+  matchJob?: (
+    job: MatchJob,
+    topK?: number,
+  ) => Promise<any[]>;
+  triggerScan?: (batchLimit?: number) => Promise<object>;
+  listCandidates?: (query: string, offset: number, limit: number) => Promise<object> | null;
+  listResumeFiles?: (query: string, offset: number, limit: number) => Promise<object>;
+  openResume?: (id: string) => Promise<{ bytes: Buffer; pdf: boolean } | null>;
+};
+
+const resumePageQuery = z.object({
+  q: z.string().trim().max(200).default(""),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+export function createApp(
+  db: Database,
+  resumeIndex?: (() => object) | ResumeIndexController,
+) {
+  const resumeIndexStatus =
+    typeof resumeIndex === "function"
+      ? resumeIndex
+      : resumeIndex?.status
+        ? () => resumeIndex.status()
+        : undefined;
+
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -228,6 +261,7 @@ export function createApp(db: Database) {
         .object({
           name: z.string().min(2).max(160),
           email: z.email(),
+          phone: z.string().trim().max(40).optional(),
           consent: z.literal("true"),
         })
         .parse(req.body);
@@ -251,6 +285,7 @@ export function createApp(db: Database) {
           "resume",
           JSON.stringify({
             candidateId,
+            filename: req.file!.originalname.split(/[\\/]/).pop()?.slice(0, 255),
             type,
             size: req.file!.size,
             classification: "confidential",
@@ -287,6 +322,48 @@ export function createApp(db: Database) {
     },
   );
   app.use("/api", auth(db));
+  app.get("/api/resume-index", (_req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    res.json(resumeIndexStatus?.() ?? { state: "Off" });
+  });
+  app.get("/api/resume-index/candidates", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const index = typeof resumeIndex === "object" ? resumeIndex : undefined;
+    if (!index?.listCandidates) return res.sendStatus(404);
+    const { q, offset, limit } = resumePageQuery.parse(req.query);
+    res.setHeader("Cache-Control", "no-store");
+    const page = index.listCandidates(q, offset, limit);
+    if (!page) return res.status(503).json({ error: "The resume index is starting. Try again shortly." });
+    res.json(await page);
+  });
+  app.get("/api/resume-index/files", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const index = typeof resumeIndex === "object" ? resumeIndex : undefined;
+    if (!index?.listResumeFiles) return res.sendStatus(404);
+    const { q, offset, limit } = resumePageQuery.parse(req.query);
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await index.listResumeFiles(q, offset, limit));
+  });
+  app.get("/api/resume-index/resumes/:id", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const index = typeof resumeIndex === "object" ? resumeIndex : undefined;
+    if (!index?.openResume || !/^[a-f0-9]{64}$/.test(req.params.id)) return res.sendStatus(404);
+    const resume = await index.openResume(req.params.id);
+    if (!resume) return res.status(404).json({ error: "Resume file not found." });
+    res.set({
+      "Cache-Control": "no-store",
+      "Content-Type": resume.pdf ? "application/pdf" : "text/plain; charset=utf-8",
+      "Content-Disposition": resume.pdf ? 'inline; filename="resume.pdf"' : 'inline; filename="resume.txt"',
+    }).send(resume.bytes);
+  });
+  app.post("/api/resume-index/scan", async (_req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    if (typeof resumeIndex === "object" && resumeIndex?.triggerScan) {
+      const result = await resumeIndex.triggerScan();
+      return res.json(result);
+    }
+    res.json({ message: "Scan triggered or resume index not active" });
+  });
   app.get("/api/me", (_req, res) => res.json(res.locals.user));
   app.post("/api/logout", async (req, res) => {
     const token = req.headers.cookie
@@ -408,11 +485,15 @@ export function createApp(db: Database) {
       ),
       usage: usage.rows.filter((u) => !hiddenTasks.has(u.task_id)),
       connections: {
+        resumeLibraryAvailable: typeof resumeIndex === "object" && !!resumeIndex.listCandidates,
+        resumeVectorMatchAvailable: typeof resumeIndex === "object" && !!resumeIndex.matchJob,
+        mindcaseReady: discoveryCapabilities().some(({ provider, ready }) => provider === "mindcase" && ready),
         workerConnectionRequired: process.env.VERCEL === "1",
         provider: config.provider === "disabled" ? "Local templates" : config.provider === "gemini" ? "Gemini · public board facts only" : "Mock · public board facts only",
         aiConfigured:
           config.provider === "gemini" && !!process.env.GEMINI_API_KEY,
         sheets: {
+          jobMirror: jobSheetMirrorStatus(),
           id: spreadsheetId,
           url:
             "https://docs.google.com/spreadsheets/d/" + spreadsheetId + "/edit",
@@ -776,9 +857,13 @@ export function createApp(db: Database) {
     });
     res.json({ ok: true });
   });
+  app.get("/api/jobs/:id/post-preview", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await previewRecruitmentPost(db, req.params.id));
+  });
   app.post("/api/jobs/:id/draft", async (req, res) => {
-    const { kind } = z
-      .object({ kind: z.enum(["client_email_draft", "recruitment_post"]) })
+    const { kind, body } = z
+      .object({ kind: z.enum(["client_email_draft", "recruitment_post"]), body: z.string().trim().min(1).max(5000).optional() })
       .parse(req.body);
     res
       .status(201)
@@ -788,6 +873,7 @@ export function createApp(db: Database) {
           req.params.id as string,
           kind,
           res.locals.user.id,
+          body,
         ),
       );
   });
@@ -847,7 +933,7 @@ export function createApp(db: Database) {
     );
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="resume.${r.data.type}"`,
+      `${req.query.view === "inline" ? "inline" : "attachment"}; filename="resume.${r.data.type === "pdf" ? "pdf" : "txt"}"`,
     );
     res.send(await resumeStorage(db).get(r.id));
   });
@@ -899,6 +985,60 @@ export function createApp(db: Database) {
       );
     });
     res.json({ id, criteria });
+  });
+  let vectorSearchRunning = false;
+  app.post("/api/matches/vector-search", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const index = typeof resumeIndex === "object" ? resumeIndex : undefined;
+    if (!index?.matchJob) {
+      return res.status(404).json({ error: "Resume matching is available only with the local dev index enabled." });
+    }
+    const entries = z.array(z.string().trim().min(1).max(350)).max(12);
+    const { jobId, topK, criteria, instruction } = z.object({
+      jobId: z.string().trim().min(1).max(150),
+      topK: z.number().int().min(1).max(20).default(10),
+      instruction: z.string().trim().max(600).optional(),
+      criteria: z.object({ mustHaves: entries, niceToHaves: entries }).strict()
+        .refine(({ mustHaves, niceToHaves }) => {
+          const all = [...mustHaves, ...niceToHaves].map((text) => text.toLowerCase());
+          return all.length <= 12 && all.every((text) => /\p{L}/u.test(text)) && new Set(all).size === all.length;
+        }, "Enter up to 12 distinct skills or experience requirements.").optional(),
+    }).strict().refine(({ criteria, instruction }) => !criteria ||
+      criteria.mustHaves.length + criteria.niceToHaves.length > 0 || /\p{L}/u.test(instruction ?? ""),
+      "Enter at least one hiring criterion or a search instruction.").parse(req.body);
+    if (instruction && /\b(?:exclude|avoid|without|no candidates|do not show|don.t show)\b/i.test(instruction)) {
+      return res.status(400).json({ error: "Describe the experience you want to prioritize. Search instructions are positive preferences." });
+    }
+    const job = (await db.query(
+      "SELECT data FROM records WHERE id=$1 AND kind='job'", [jobId],
+    )).rows[0]?.data;
+    if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter) {
+      return res.status(404).json({ error: "Job vacancy not found." });
+    }
+    if (job.vacancyConfirmed !== true) {
+      return res.status(409).json({ error: "Confirm the vacancy before matching resumes." });
+    }
+    if (vectorSearchRunning) {
+      return res.status(429).json({ error: "Another resume search is in progress. Try again shortly." });
+    }
+    vectorSearchRunning = true;
+    try {
+      const matches = await index.matchJob({
+        id: jobId,
+        title: typeof job.title === "string" ? job.title : "",
+        requirements: criteria?.mustHaves ?? (Array.isArray(job.requirements)
+          ? job.requirements.filter((value: unknown): value is string => typeof value === "string" && !!value.trim()).slice(0, 12).map((value: string) => value.trim().slice(0, 350))
+          : []),
+        niceToHaves: criteria?.niceToHaves ?? (instruction ? [] : undefined),
+        instruction,
+        description: typeof job.description === "string" ? job.description : "",
+      }, topK);
+      res.json({ jobId, matches });
+    } catch {
+      res.status(503).json({ error: "The resume index is temporarily unavailable. Check Talent → Resumes and try again." });
+    } finally {
+      vectorSearchRunning = false;
+    }
   });
   app.use(
     (

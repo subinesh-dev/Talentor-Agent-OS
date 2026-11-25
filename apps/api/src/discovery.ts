@@ -3,6 +3,8 @@ import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
 import { randomUUID } from "node:crypto";
 import { mantiksLimit } from "./providers/mantiks/discovery.js";
 import { MindcaseError, type MindcaseRun } from "./providers/mindcase.js";
+import { recordMindcaseSave } from "./mindcase-telemetry.js";
+import { hostedDiscoveryConfigured, hostedDiscoveryEnabled } from "./hosted-discovery.js";
 import type { Express } from "express";
 import { z } from "zod";
 import { audit, type Database } from "./db.js";
@@ -179,6 +181,7 @@ export async function discoveryTick(
 
   let mantiksStaged = 0, mantiksDuplicates = 0, contactFailures = 0;
   const scanKey = source.provider_config?.chatRunId || token;
+  const scanStarted = Date.now();
   try {
     if (source.provider === "mantiks" && source.provider_config?.chatRunId)
       mantiksStaged = Number((await db.query("SELECT count(*)::int AS n FROM discovery_proposals WHERE source_id=$1", [source.id])).rows[0].n);
@@ -325,7 +328,7 @@ export async function discoveryTick(
       [source.id, token],
     );
 
-    await db.transaction(async (tx) => {
+    const committed = await db.transaction(async (tx) => {
       const m = (
         await tx.query("SELECT * FROM discovery_monitor WHERE id=1 FOR UPDATE")
       ).rows[0];
@@ -429,7 +432,10 @@ export async function discoveryTick(
         source.id,
         staged + " vacancies staged for human review",
       );
+      return summary;
     });
+    if (source.provider === "mindcase" && committed && !hostedDiscoveryEnabled())
+      recordMindcaseSave(scanStarted, committed);
   } catch (error) {
     if (source.provider === "mindcase" && error instanceof MindcaseError && error.pending) {
       await db.transaction(async tx => {
@@ -832,7 +838,10 @@ export function discoveryRoutes(app: Express, db: Database) {
       ...(statusOnly ? {} : { proposals }),
       counts,
       executivePending,
-      providers: { mindcase: { configured: !!process.env.MINDCASE_API_KEY, enabled: process.env.MINDCASE_JOB_SEARCH_ENABLED === "true" } },
+      providers: { mindcase: {
+        configured: hostedDiscoveryEnabled() ? hostedDiscoveryConfigured() : !!process.env.MINDCASE_API_KEY,
+        enabled: hostedDiscoveryEnabled() ? hostedDiscoveryConfigured() : process.env.MINDCASE_JOB_SEARCH_ENABLED === "true",
+      } },
       workerOnline:
         !!monitor.worker_seen_at &&
         Date.now() - new Date(monitor.worker_seen_at).getTime() < 90000,

@@ -1,0 +1,72 @@
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { z } from "zod";
+import { planDiscoveryWithGemini, searchSchema, validateSearchMessage } from "./discovery-planner.js";
+import { fetchMindcaseJobsDirect, MindcaseError } from "./providers/mindcase.js";
+import { mindcaseRequest, mindcaseSources } from "./providers/mindcase-sources.js";
+
+const requestSchema = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("plan"),
+    message: z.string().max(1200),
+    previous: z.array(searchSchema).max(8).nullable(),
+  }).strict(),
+  z.object({
+    operation: z.literal("search"),
+    run: z.object({
+      source: z.enum(mindcaseSources).default("linkedin"),
+      board: z.string().max(100).default(""),
+      idempotencyKey: z.string().uuid(),
+      jobId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).nullish(),
+      params: z.object({
+        jobTitles: z.string().min(2).max(160),
+        locations: z.string().max(160).regex(/\bsingapore\b/i),
+        maxResults: z.number().int().min(1).max(50),
+        postedLimit: z.enum(["week", "month"]),
+      }).strict(),
+      createdAt: z.iso.datetime(),
+    }).strict(),
+  }).strict(),
+]);
+
+const State = Annotation.Root({
+  request: Annotation<unknown>(),
+  result: Annotation<unknown>(),
+});
+
+async function plan(state: typeof State.State) {
+  const request = requestSchema.parse(state.request);
+  if (request.operation !== "plan") throw Error("Expected a planning request.");
+  const message = validateSearchMessage(request.message);
+  return { result: await planDiscoveryWithGemini(message, request.previous, async () => {}) };
+}
+
+async function search(state: typeof State.State) {
+  const request = requestSchema.parse(state.request);
+  if (request.operation !== "search") throw Error("Expected a Mindcase search request.");
+  const { run } = request;
+  validateSearchMessage(`Jobs for ${run.params.jobTitles} in ${run.params.locations}`);
+  mindcaseRequest(run.source, run.params, run.board);
+  let jobId = run.jobId ?? null;
+  try {
+    const result = await fetchMindcaseJobsDirect({
+      ...run,
+      checkpoint: async (id) => { jobId = id; },
+    });
+    return { result: { jobId, result } };
+  } catch (error) {
+    const status = error instanceof MindcaseError && error.pending ? "pending"
+      : error instanceof MindcaseError && error.terminal ? "terminal" : "unavailable";
+    return { result: { jobId, error: status } };
+  }
+}
+
+export const graph = new StateGraph(State)
+  .addNode("plan_with_gemini", plan)
+  .addNode("search_mindcase", search)
+  .addConditionalEdges(START, (state) => requestSchema.parse(state.request).operation, {
+    plan: "plan_with_gemini",
+    search: "search_mindcase",
+  })
+  .addEdge("plan_with_gemini", END)
+  .addEdge("search_mindcase", END)
+  .compile();

@@ -25,7 +25,8 @@ for(const width of [1440,390])test(`discovery chat builds requests and restores 
  });
  await page.goto('/');await expect(page.getByRole('heading',{name:'Your recruitment workspace'})).toBeVisible({timeout:15000});
  if(width<500)await page.getByRole('button',{name:'Open navigation'}).click();
- await page.getByRole('button',{name:'Job Discovery',exact:true}).click();
+ await page.getByRole('button',{name:'Discover',exact:true}).click();
+ await page.getByRole('button',{name:/^Chat Describe/}).click();
  await expect(page.getByRole('textbox',{name:'Describe the jobs to search for'})).toBeVisible();
  await expect(page.getByRole('combobox')).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Sources and controls'})).toHaveCount(0);
@@ -40,7 +41,8 @@ for(const width of [1440,390])test(`discovery chat builds requests and restores 
  await page.screenshot({path:`test-results/discovery-chat-${width}.png`,fullPage:true,animations:'disabled'});
  await page.reload();await expect(page.getByRole('heading',{name:'Your recruitment workspace'})).toBeVisible({timeout:15000});
  if(width<500)await page.getByRole('button',{name:'Open navigation'}).click();
- await page.getByRole('button',{name:'Job Discovery',exact:true}).click();
+ await page.getByRole('button',{name:'Discover',exact:true}).click();
+ await page.getByRole('button',{name:/^Chat Describe/}).click();
  await expect(page.getByText('8 new jobs saved to Discovered jobs for review. 2 duplicates skipped.',{exact:true})).toBeVisible({timeout:15000});
  expect(errors).toEqual([]);
 });

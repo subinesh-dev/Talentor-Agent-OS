@@ -9,6 +9,7 @@ import { config } from "./config.js";
 import { discoveryTick } from "./discovery.js";
 import { fetchPublicBoard, type Input } from "./sources.js";
 import { redactDiscovery, type DiscoveryTrace } from "./discovery-transport.js";
+import { hostedDiscoveryConfigured, hostedDiscoveryEnabled } from "./hosted-discovery.js";
 import {
   discoveryCapabilities,
   planDiscovery,
@@ -465,7 +466,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
       auto: (await db.query("SELECT enabled,last_error FROM discovery_auto WHERE actor=$1",[res.locals.user.id])).rows[0] || {enabled:false},
       capabilities: discoveryCapabilities(),
       gemini: {
-        configured: !!process.env.GEMINI_API_KEY,
+        configured: hostedDiscoveryEnabled() ? hostedDiscoveryConfigured() : !!process.env.GEMINI_API_KEY,
         model: process.env.DISCOVERY_GEMINI_MODEL || config.model,
       },
       workerRequired: process.env.VERCEL === "1" && !cloudQueueEnabled(),

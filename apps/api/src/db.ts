@@ -22,21 +22,36 @@ export async function openDb(
       connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 10000,
     });
+    pool.on("error", (error: NodeJS.ErrnoException) => {
+      console.warn("An idle database connection closed.", error.code ?? "");
+    });
     return {
       mode: "postgres",
       query: async (s, p) => (await pool.query(s, p)) as any,
       transaction: async (fn) => {
         const c = await pool.connect();
+        let connectionError: Error | undefined;
+        const onConnectionError = (error: Error) => {
+          connectionError = error;
+        };
+        c.on("error", onConnectionError);
         try {
           await c.query("BEGIN");
           const r = await fn(c);
           await c.query("COMMIT");
           return r;
         } catch (e) {
-          await c.query("ROLLBACK");
+          if (!connectionError) {
+            try {
+              await c.query("ROLLBACK");
+            } catch {
+              connectionError = new Error("Database rollback failed.");
+            }
+          }
           throw e;
         } finally {
-          c.release();
+          c.removeListener("error", onConnectionError);
+          c.release(connectionError);
         }
       },
       close: () => pool.end(),
