@@ -4,10 +4,13 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite/vector";
 import { root } from "./config.js";
+import { createDriveResumeIntake, localResumeName } from "./drive-resume-intake.js";
+import { recordDriveIntake } from "./mindcase-telemetry.js";
 
 export const talentRoot = path.join(root, ".data", "talent");
 export const inbox = path.join(talentRoot, "inbox");
 export const syntheticResumesDir = path.join(root, "synthetic-resumes");
+const driveResumes = path.join(talentRoot, "drive");
 const model = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
 const limit = 3 * 1024 * 1024;
 
@@ -106,7 +109,8 @@ export async function openResumeIndex(
   location = path.join(talentRoot, "vectors"),
 ) {
   const db = new PGlite(location, { extensions: { vector } });
-  await db.exec(
+  try {
+    await db.exec(
     [
       "CREATE EXTENSION IF NOT EXISTS vector;",
       "CREATE TABLE IF NOT EXISTS indexed_resume (",
@@ -125,8 +129,12 @@ export async function openResumeIndex(
       "CREATE TABLE IF NOT EXISTS resume_failure (",
       " file_name text PRIMARY KEY, version text NOT NULL, failed_at timestamptz NOT NULL DEFAULT now() );",
     ].join("\n"),
-  );
-  return db;
+    );
+    return db;
+  } catch (error) {
+    await db.close().catch(() => {});
+    throw error;
+  }
 }
 
 export async function saveResumeVectors(
@@ -370,7 +378,7 @@ export async function matchJobToResumes(
       retrieval: candidate.retrieval,
       result: {
     resumeHash: candidate.resume_hash,
-    fileName: candidate.file_name,
+    fileName: localResumeName(candidate.file_name),
     candidateName: candidate.candidate_name || candidate.file_name,
     score: evaluated.length && job.niceToHaves !== undefined ? Math.round(100 * earned / evaluated.reduce((total, item) => total + weight(item), 0)) : Math.max(
       0,
@@ -429,7 +437,9 @@ export async function listIndexedCandidates(db: PGlite, query: string, offset: n
     );
     return {
       total: count.rows[0].total,
-      items: page.rows.map(({ header, ...item }) => ({ ...item, phone: resumePhone(header ?? "") })),
+      items: page.rows.map(({ header, ...item }) => ({
+        ...item, filename: localResumeName(item.filename), phone: resumePhone(header ?? ""),
+      })),
     };
   });
 }
@@ -438,6 +448,14 @@ export function startResumeIndex() {
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let db: PGlite | undefined;
+  let scanning: Promise<void> | undefined;
+  let opening: Promise<PGlite> | undefined;
+  const useDrive = process.env.TALENTOR_DEV_DRIVE_RESUMES === "true";
+  const indexPath = useDrive ? path.join(talentRoot, "drive-vectors-v1") : undefined;
+  const getDb = () => (opening ??= openResumeIndex(indexPath).then((index) => (db = index)).catch((error) => {
+    opening = undefined;
+    throw error;
+  }));
   const status = {
     indexed: 0,
     chunks: 0,
@@ -450,6 +468,13 @@ export function startResumeIndex() {
     Array<{ dir: string; name: string; isPdf: boolean }>
   > {
     const list: Array<{ dir: string; name: string; isPdf: boolean }> = [];
+
+    if (useDrive) {
+      const files = await readdir(driveResumes, { withFileTypes: true }).catch(() => []);
+      return files
+        .filter((file) => file.isFile() && /^drive-[a-f0-9]{16}--.*\.(txt|pdf)$/i.test(file.name))
+        .map((file) => ({ dir: driveResumes, name: file.name, isPdf: /\.pdf$/i.test(file.name) }));
+    }
 
     // 1. Check inbox for PDFs
     try {
@@ -478,8 +503,10 @@ export function startResumeIndex() {
   }
 
   async function scan(batchLimit = 30) {
+    let step = "opening the vector database";
     try {
-      db ??= await openResumeIndex();
+      db = await getDb();
+      step = "reading the resume inventory";
       const files = await getSourceFiles();
       const failures = new Map(
         (
@@ -541,7 +568,7 @@ export function startResumeIndex() {
                 const extracted = await extractPdf(bytes);
                 chunks = extracted.chunks;
                 if (!chunks.length) throw new Error("No text layer.");
-                meta = extractMetadata(item.name, extracted.header);
+                meta = extractMetadata(localResumeName(item.name), extracted.header);
               }
             } else {
               // .txt resume
@@ -550,7 +577,7 @@ export function startResumeIndex() {
               hash = createHash("sha256").update(bytes).digest("hex");
               if (!indexed.has(hash)) {
                 chunks = resumeChunks([{ num: 1, text: textContent }]);
-                meta = extractMetadata(item.name, textContent);
+                meta = extractMetadata(localResumeName(item.name), textContent);
               }
             }
           } catch {
@@ -563,6 +590,7 @@ export function startResumeIndex() {
           }
 
           if (hash && !indexed.has(hash)) {
+            step = "generating local embeddings";
             embed ??= await loadEmbedder();
             await saveResumeVectors(db, hash, item.name, chunks, embed, meta);
             indexed.add(hash);
@@ -581,13 +609,27 @@ export function startResumeIndex() {
       }
 
       status.state = status.pending === 0 ? "Ready" : "Indexing";
-    } catch {
+    } catch (error) {
+      if (!status.state.startsWith("Index temporarily unavailable")) {
+        const reason = step === "opening the vector database" && error instanceof Error
+          ? " " + error.message.split("\n")[0].slice(0, 150) : "";
+        console.warn(`Resume index could not finish ${step}.${reason}`);
+      }
       status.state = "Index temporarily unavailable. Retrying.";
     }
   }
 
+  const scanOnce = (batchLimit: number) => (scanning ??= scan(batchLimit).finally(() => { scanning = undefined; }));
+  const runIntake = useDrive ? createDriveResumeIntake(driveResumes, () => scanOnce(30)) : undefined;
   async function tick() {
-    await scan(30);
+    if (runIntake) {
+      const started = Date.now();
+      const previous = status.indexed;
+      const result = await runIntake().catch(() => null);
+      if (!result) await scanOnce(30);
+      else if (result.downloaded || result.unavailable || status.indexed > previous)
+        recordDriveIntake(started, { ...result, indexed: Math.max(0, status.indexed - previous) });
+    } else await scanOnce(30);
     if (active)
       timer = setTimeout(() => {
         running = tick();
@@ -606,21 +648,25 @@ export function startResumeIndex() {
       return {
         total: files.length,
         items: files.slice(offset, offset + limit).map(({ dir, name, isPdf }) => ({
-          id: `${dir === inbox ? "inbox" : "sample"}:${name}`,
-          filename: name,
+          id: `${dir === driveResumes ? "drive" : dir === inbox ? "inbox" : "sample"}:${name}`,
+          filename: localResumeName(name),
           type: isPdf ? "PDF" : "Text",
         })),
       };
     },
-    listCandidates: (query: string, offset: number, limit: number) =>
-      db ? listIndexedCandidates(db, query, offset, limit) : null,
+    listCandidates: async (query: string, offset: number, limit: number) => {
+      const index = await getDb().catch(() => {
+        throw Object.assign(new Error("The local resume index could not open. Retry shortly."), { status: 503 });
+      });
+      return listIndexedCandidates(index, query, offset, limit);
+    },
     openResume: async (id: string) => {
       const row = (await db?.query<{ file_name: string }>(
         "SELECT file_name FROM indexed_resume WHERE hash = $1", [id],
       ))?.rows[0];
       const filename = row?.file_name;
       if (!filename || /[\\/:]/.test(filename) || !/\.(pdf|txt)$/i.test(filename)) return null;
-      for (const dir of [inbox, syntheticResumesDir]) {
+      for (const dir of [driveResumes, inbox, syntheticResumesDir]) {
         const location = path.join(dir, filename);
         const stat = await lstat(location).catch(() => null);
         if (!stat?.isFile() || stat.size > limit) continue;
@@ -635,11 +681,10 @@ export function startResumeIndex() {
       job: MatchJob,
       topK = 10,
     ) => {
-      db ??= await openResumeIndex();
-      return matchJobToResumes(db, job, topK);
+      return matchJobToResumes(await getDb(), job, topK);
     },
     triggerScan: async (batchLimit = 50) => {
-      await scan(batchLimit);
+      await scanOnce(batchLimit);
       return { ...status };
     },
     stop: async () => {

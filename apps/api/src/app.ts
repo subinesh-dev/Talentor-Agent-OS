@@ -1,4 +1,5 @@
 import {outreachRewriteRoutes} from "./outreach-rewrite.js";
+import { criteriaRevisionRequest, matchCriteria, reviseMatchCriteria } from "./match-criteria.js";
 import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
@@ -987,22 +988,29 @@ export function createApp(
     res.json({ id, criteria });
   });
   let vectorSearchRunning = false;
+  app.post("/api/matches/revise-criteria", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    if (typeof resumeIndex !== "object" || !resumeIndex?.matchJob)
+      return res.status(404).json({ error: "Criteria revisions are available with the local dev index." });
+    const input = criteriaRevisionRequest.parse(req.body);
+    const job = (await db.query(
+      "SELECT data FROM records WHERE id=$1 AND kind='job'", [input.jobId],
+    )).rows[0]?.data;
+    if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter || job.vacancyConfirmed !== true)
+      return res.status(409).json({ error: "Select a confirmed job to revise its criteria." });
+    res.json(await reviseMatchCriteria(job.title, input));
+  });
   app.post("/api/matches/vector-search", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const index = typeof resumeIndex === "object" ? resumeIndex : undefined;
     if (!index?.matchJob) {
       return res.status(404).json({ error: "Resume matching is available only with the local dev index enabled." });
     }
-    const entries = z.array(z.string().trim().min(1).max(350)).max(12);
     const { jobId, topK, criteria, instruction } = z.object({
       jobId: z.string().trim().min(1).max(150),
       topK: z.number().int().min(1).max(20).default(10),
       instruction: z.string().trim().max(600).optional(),
-      criteria: z.object({ mustHaves: entries, niceToHaves: entries }).strict()
-        .refine(({ mustHaves, niceToHaves }) => {
-          const all = [...mustHaves, ...niceToHaves].map((text) => text.toLowerCase());
-          return all.length <= 12 && all.every((text) => /\p{L}/u.test(text)) && new Set(all).size === all.length;
-        }, "Enter up to 12 distinct skills or experience requirements.").optional(),
+      criteria: matchCriteria.optional(),
     }).strict().refine(({ criteria, instruction }) => !criteria ||
       criteria.mustHaves.length + criteria.niceToHaves.length > 0 || /\p{L}/u.test(instruction ?? ""),
       "Enter at least one hiring criterion or a search instruction.").parse(req.body);

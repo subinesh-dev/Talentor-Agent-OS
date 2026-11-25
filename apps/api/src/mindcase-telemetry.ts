@@ -19,7 +19,7 @@ let nextWarning = 0;
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
 function sendRun(
-  name: "Mindcase job request" | "Mindcase jobs saved",
+  name: "Mindcase job request" | "Mindcase jobs saved" | "Drive resume intake",
   runType: "tool" | "chain",
   started: number,
   outputs: Record<string, string | number | undefined>,
@@ -31,7 +31,9 @@ function sendRun(
       process.env.NODE_ENV === "production" || !endpoints.has(endpoint) || inFlight >= 8) return;
   const end = Date.now();
   const workspace = process.env.LANGSMITH_WORKSPACE_ID?.trim();
-  const project = process.env.LANGSMITH_PROJECT?.trim() || "talentor-job-discovery-development";
+  const intake = name === "Drive resume intake";
+  const project = intake ? "talentor-candidate-intake-development"
+    : process.env.LANGSMITH_PROJECT?.trim() || "talentor-job-discovery-development";
   inFlight++;
   void (async () => {
     try {
@@ -51,7 +53,7 @@ function sendRun(
           session_name: project,
           start_time: new Date(started).toISOString(),
           end_time: new Date(end).toISOString(),
-          inputs: { provider: "mindcase" },
+          inputs: { provider: intake ? "google_drive" : "mindcase" },
           outputs: { ...outputs, duration_ms: Math.max(0, end - started) },
           ...(failed ? { error: "Mindcase request did not complete successfully." } : {}),
         }),
@@ -67,6 +69,16 @@ function sendRun(
       inFlight--;
     }
   })();
+}
+
+export function recordDriveIntake(started: number, metric: {
+  downloaded: number; unavailable: number; indexed: number;
+}) {
+  sendRun("Drive resume intake", "chain", started, {
+    files_downloaded: count(metric.downloaded),
+    files_unavailable: count(metric.unavailable),
+    files_indexed: count(metric.indexed),
+  });
 }
 
 export function recordMindcaseCall(metric: {

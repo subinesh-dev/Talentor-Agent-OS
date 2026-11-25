@@ -38,7 +38,10 @@ function useLibraryPage<T>(
     function load() {
       api(`/resume-index/${endpoint}?${key}`).then(
         (data) => {
-          if (current) setResult({ key, items: data.items, total: data.total });
+          if (!current) return;
+          setResult({ key, items: data.items, total: data.total });
+          if (endpoint === "candidates" && start === 0)
+            timer = window.setTimeout(load, 15000);
         },
         (error: Error) => {
           if (!current) return;
@@ -55,7 +58,7 @@ function useLibraryPage<T>(
       current = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, endpoint, key, retry]);
+  }, [enabled, endpoint, key, retry, start]);
 
   return {
     result: enabled && result?.key === key ? result : undefined,

@@ -105,3 +105,10 @@ downloads once, then runs locally. No resume is sent to Gemini or to an
 embedding service. The pipeline supports PDFs with a text layer up to 3 MB
 and 15 pages. It reports unreadable files and does not run OCR. The dev
 library is isolated from recruitment records and candidate matching.
+
+For dev Drive intake, also set `TALENTOR_DEV_DRIVE_RESUMES=true`. The local
+LangGraph intake agent reads `.data/talent/drive/manifest.ndjson`, one
+`{id,name,mimeType,bytes}` object per shared Drive file, and downloads a
+bounded batch each cycle. Refresh the manifest from the same folder to pick up
+new files. The intake's local index is in `.data/talent/drive-vectors-v1`.
+LangSmith receives aggregate counts and timing for intake batches.
