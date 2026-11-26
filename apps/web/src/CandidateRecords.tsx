@@ -127,9 +127,11 @@ function ContactActions({ phone, email }: { phone: unknown; email: unknown }) {
 function CandidateList({
   records,
   library,
+  indexStatus,
 }: {
   records: Row[];
   library: boolean;
+  indexStatus?: React.ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -148,7 +150,12 @@ function CandidateList({
       .map((record) => {
         const resume =
           byId.get(record.data.resumeId) ?? byCandidate.get(record.id);
-        const name = record.data.name || "Unnamed candidate";
+        const rawName = typeof record.data.name === "string" ? record.data.name.trim() : "";
+        const fromDrive = record.data.source === "private_drive";
+        const driveRoleHeading = fromDrive &&
+          /^(?:(?:ASSISTANT|ART|SENIOR|JUNIOR|LEAD|PRIMARY|SECONDARY|SOFTWARE|DATA|PROJECT|PRODUCT|SALES|FINANCE|MARKETING|HR|CUSTOMER|SERVICE|SUPPORT|OPERATIONS|GENERAL|ADMINISTRATIVE) )*(?:TEACHER|ASSISTANT|MANAGER|ENGINEER|ANALYST|NURSE|ACCOUNTANT|DEVELOPER|DIRECTOR|SPECIALIST|CONSULTANT|COORDINATOR|REPRESENTATIVE|SUPERVISOR|TECHNICIAN|OFFICER|INTERN|ADMINISTRATOR|ASSOCIATE|RECRUITER|CHEF|DRIVER|CLERK|DESIGNER|SCIENTIST)$/.test(rawName);
+        const role = driveRoleHeading ? rawName : "";
+        const name = driveRoleHeading || !rawName || (fromDrive && /^\d+$/.test(rawName)) ? "Name unavailable" : rawName;
         const filename =
           resume?.data.filename ||
           resume?.data.name ||
@@ -161,15 +168,16 @@ function CandidateList({
           record,
           resume,
           name,
+          role,
           filename,
           phone,
           email: record.data.email,
         };
       })
-      .filter(({ name, filename, email }) =>
-        [name, filename, email].join(" ").toLowerCase().includes(phrase),
+      .filter(({ name, role, filename, email }) =>
+        [name, role, filename, email].join(" ").toLowerCase().includes(phrase),
       )
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => Number(Boolean(a.role)) - Number(Boolean(b.role)) || a.name.localeCompare(b.name) || a.filename.localeCompare(b.filename));
   }, [records, search]);
   const start = (page - 1) * PAGE_SIZE;
   const shown = saved.slice(start, start + PAGE_SIZE);
@@ -186,6 +194,7 @@ function CandidateList({
   const total = saved.length + (indexed?.total ?? 0);
   return (
     <section className="panel candidate-records">
+      {indexStatus}
       <div className="toolbar">
         <div className="search">
           <MagnifyingGlass size={18} aria-hidden="true" />
@@ -202,62 +211,34 @@ function CandidateList({
         </div>
       </div>
       {(shown.length > 0 || localRows.length > 0) && (
-        <div className="table-wrap">
-          <table className="candidate-list-table">
-            <thead>
-              <tr>
-                <th scope="col">Candidate</th>
-                <th scope="col">Resume</th>
-                <th scope="col">Contact</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map(({ record, resume, name, filename, phone, email }) => (
-                <tr key={record.id}>
-                  <td>{name}</td>
-                  <td>
-                    {resume ? (
-                      <a
-                        href={apiUrl(
-                          `/resumes/${encodeURIComponent(resume.id)}?view=inline`,
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {filename}
-                      </a>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>
-                    <ContactActions phone={phone} email={email} />
-                  </td>
-                </tr>
-              ))}
-              {localRows.map((candidate) => (
-                <tr key={candidate.id}>
-                  <td>{candidate.name || "Name unavailable"}</td>
-                  <td>
-                    <a
-                      href={apiUrl(`/resume-index/resumes/${candidate.id}`)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {candidate.filename}
-                    </a>
-                  </td>
-                  <td>
-                    <ContactActions
-                      phone={candidate.phone}
-                      email={candidate.email}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="workspace-record-list" aria-label="Candidates">
+          {shown.map(({ record, resume, name, role, filename, phone, email }) => (
+            <li key={record.id} className="workspace-record-row candidate-record-row">
+              <div className="workspace-record-copy">
+                <strong>{name}</strong>
+                {role && <small>{role}</small>}
+              </div>
+              {resume ? (
+                <a className="candidate-resume-link"
+                  href={apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`)}
+                  target="_blank" rel="noreferrer">
+                  <FileText size={18} aria-hidden="true" /> {filename}
+                </a>
+              ) : <span className="muted">No résumé</span>}
+              <ContactActions phone={phone} email={email} />
+            </li>
+          ))}
+          {localRows.map((candidate) => (
+            <li key={candidate.id} className="workspace-record-row candidate-record-row">
+              <div className="workspace-record-copy"><strong>{candidate.name || "Name unavailable"}</strong></div>
+              <a className="candidate-resume-link" href={apiUrl(`/resume-index/resumes/${candidate.id}`)}
+                target="_blank" rel="noreferrer">
+                <FileText size={18} aria-hidden="true" /> {candidate.filename}
+              </a>
+              <ContactActions phone={candidate.phone} email={candidate.email} />
+            </li>
+          ))}
+        </ul>
       )}
       {library && !indexed && (
         <p className="muted" role="status">
@@ -278,7 +259,7 @@ function CandidateList({
         </p>
       )}
       {(total > PAGE_SIZE || page > 1) && (
-        <div className="job-list-pagination">
+        <nav className="job-list-pagination" aria-label="Candidate pages">
           <button
             className="secondary"
             type="button"
@@ -289,7 +270,6 @@ function CandidateList({
           </button>
           <span aria-live="polite">
             Page {page}
-            {(!library || indexed) && ` · ${total} candidates`}
           </span>
           <button
             className="secondary"
@@ -299,7 +279,7 @@ function CandidateList({
           >
             Next
           </button>
-        </div>
+        </nav>
       )}
     </section>
   );
@@ -328,7 +308,7 @@ export function CandidateRecords({
       />
     );
   }
-  return <CandidateList records={records} library={library} />;
+  return <CandidateList records={records} library={library} indexStatus={indexStatus} />;
 }
 
 function ResumeRecords({

@@ -62,25 +62,35 @@ const IntakeState = Annotation.Root({
   downloaded: Annotation<number>(),
   unavailable: Annotation<number>(),
   pending: Annotation<number>(),
+  total: Annotation<number | undefined>(),
 });
 
 export function createDriveResumeIntake(directory: string, indexBatch: () => Promise<void>) {
   let offset = 0;
-  let snapshot: string[] | undefined;
+  let snapshot: { version: string; entries: z.infer<typeof driveEntry>[] } | undefined;
+  const manifest = path.join(directory, "manifest.ndjson");
   const graph = new StateGraph(IntakeState)
     .addNode("download_drive_resumes", async () => {
       let downloaded = 0;
       let unavailable = 0;
       try {
-        snapshot ??= (await readFile(path.join(directory, "manifest.ndjson"), "utf8")).trim().split(/\r?\n/);
-        const rows = snapshot;
-        await mkdir(directory, { recursive: true });
+        const stat = await lstat(manifest);
+        const version = [stat.size, stat.mtimeMs, stat.ino].join(":");
+        if (snapshot?.version !== version) {
+          const entries: z.infer<typeof driveEntry>[] = [];
+          for (const row of (await readFile(manifest, "utf8")).split(/\r?\n/)) {
+            if (!row.trim()) continue;
+            const entry = driveEntry.safeParse(JSON.parse(row));
+            if (entry.success) entries.push(entry.data);
+          }
+          snapshot = { version, entries };
+          offset = 0;
+        }
+        const rows = snapshot.entries;
         const batch = [];
         for (let checked = 0; checked < rows.length && batch.length < 12; checked++) {
-          const parsed = driveEntry.safeParse(JSON.parse(rows[offset]));
+          const entry = rows[offset];
           offset = (offset + 1) % rows.length;
-          if (!parsed.success) continue;
-          const entry = parsed.data;
           const prefix = createHash("sha256").update(entry.id).digest("hex").slice(0, 16);
           const extension = entry.mimeType === "application/pdf" ? ".pdf" : ".txt";
           const name = entry.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/\.(pdf|txt)$/i, "").slice(0, 120);
@@ -102,7 +112,7 @@ export function createDriveResumeIntake(directory: string, indexBatch: () => Pro
             }
           }));
         }
-        return { downloaded, unavailable, pending: batch.length };
+        return { downloaded, unavailable, pending: batch.length, total: rows.length };
       } catch {
         return { downloaded, unavailable: unavailable + 1, pending: 0 };
       }

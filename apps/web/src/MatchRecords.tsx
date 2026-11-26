@@ -1,5 +1,15 @@
-import { useMemo, useState } from "react";
-import { MagnifyingGlass, FileText } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowsClockwise,
+  ArrowSquareOut,
+  CaretDown,
+  EnvelopeSimple,
+  FileText,
+  Globe,
+  MagnifyingGlass,
+  Sparkle,
+  UserCircle,
+} from "@phosphor-icons/react";
 
 import { api as request, apiUrl } from "./api";
 
@@ -132,15 +142,7 @@ function resumeUrl(candidate: ShortlistedResume, page?: number) {
     : url;
 }
 
-const jobDetailLabels = {
-  description: "View job description",
-  company: "View company details",
-  contact: "View contact info",
-};
-type JobDetail = keyof typeof jobDetailLabels;
-
-function JobDetailControls({ job }: { job: Row }) {
-  const [open, setOpen] = useState<JobDetail | null>(null);
+export function JobDetails({ job }: { job: Row }) {
   const { data } = job;
   const description =
     typeof data.description === "string"
@@ -149,121 +151,113 @@ function JobDetailControls({ job }: { job: Row }) {
           .replace(/<[^>]*>/g, " ")
           .trim()
       : "";
-  const fields =
-    open === "company"
-      ? [
-          { label: "Company", value: data.company },
-          { label: "Job location", value: data.location },
-          { label: "Company type", value: data.companyType },
-          { label: "Company website", value: data.companyWebsite, link: true },
-        ]
-      : [
-          { label: "Contact person", value: data.contactName },
-          { label: "Role", value: data.contactRole },
-          { label: "Email", value: data.contactEmail },
-          { label: "Phone", value: data.contactPhone },
-          {
-            label: "Recruiter profile",
-            value: data.contactProfileUrl,
-            link: true,
-          },
-          {
-            label: "Contact evidence",
-            value: data.contactEvidenceUrl,
-            link: true,
-          },
-        ];
-  const saved = fields.filter(
-    ({ value }) => typeof value === "string" && value.trim(),
-  );
+  const textItems = [
+    { label: "Company", value: data.company },
+    { label: "Job location", value: data.location },
+    { label: "Company type", value: data.companyType },
+    { label: "Contact person", value: data.contactName },
+    { label: "Role", value: data.contactRole },
+    { label: "Phone", value: data.contactPhone },
+  ].filter(({ value }) => typeof value === "string" && value.trim());
+
+  const email =
+    typeof data.contactEmail === "string" ? data.contactEmail.trim() : "";
+
+  const linkItems = [
+    { label: "Company website", value: data.companyWebsite, Icon: Globe },
+    { label: "Recruiter profile", value: data.contactProfileUrl, Icon: UserCircle },
+    { label: "Job post evidence", value: data.contactEvidenceUrl || data.sourceUrl, Icon: ArrowSquareOut },
+  ].filter(({ value }) => typeof value === "string" && /^https?:\/\//i.test(value.trim()));
+
   return (
-    <div className="match-job-details">
-      <div
-        className="match-job-detail-controls"
-        role="group"
-        aria-label="Selected job details"
-      >
-        {(Object.keys(jobDetailLabels) as JobDetail[]).map((detail) => (
-          <button
-            key={detail}
-            type="button"
-            className="secondary"
-            aria-expanded={open === detail}
-            aria-controls={
-              open === detail ? "match-job-detail-panel" : undefined
-            }
-            onClick={() => setOpen(open === detail ? null : detail)}
-          >
-            {jobDetailLabels[detail]}
-          </button>
+    <>
+      <div className="match-job-meta-row">
+        {textItems.map(({ label, value }) => (
+          <span key={label} className="match-meta-item">
+            <small>{label}</small>
+            <strong>{value}</strong>
+          </span>
         ))}
-      </div>
-      {open && (
-        <section
-          id="match-job-detail-panel"
-          className="match-job-detail-panel"
-          aria-label={jobDetailLabels[open]}
-        >
-          {open === "description" ? (
-            <p className="match-description-text">
-              {description || "No job description is saved."}
-            </p>
-          ) : saved.length ? (
-            <dl>
-              {saved.map(({ label, value, link }) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>
-                    {link && /^https?:\/\//i.test(value) ? (
-                      <a href={value} target="_blank" rel="noreferrer">
-                        {label === "Contact evidence" ? "View evidence" : value}
-                      </a>
-                    ) : (
-                      value
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+        <span className="match-meta-links">
+          {email ? (
+            <a
+              className="secondary match-meta-icon-btn"
+              href={`mailto:${email}`}
+              aria-label={`Email ${email}`}
+              title={email}
+            >
+              <EnvelopeSimple size={16} aria-hidden="true" />
+            </a>
           ) : (
-            <p>
-              {open === "company"
-                ? "No company details are saved."
-                : "No recruiter contact details are saved."}
-            </p>
+            <span
+              className="secondary match-meta-icon-btn is-disabled"
+              aria-disabled="true"
+              title="Email not available"
+            >
+              <EnvelopeSimple size={16} aria-hidden="true" />
+            </span>
           )}
-        </section>
-      )}
-    </div>
+          {linkItems.map(({ label, value, Icon }) => (
+            <a
+              key={label}
+              className="secondary match-meta-icon-btn"
+              href={value}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={label}
+              title={label}
+            >
+              <Icon size={16} aria-hidden="true" />
+            </a>
+          ))}
+        </span>
+      </div>
+      <h4>Job description</h4>
+      <p className="match-description-text">
+        {description || "No job description is saved."}
+      </p>
+    </>
   );
 }
 
 export function MatchRecords({
   view,
   records,
+  initialJobId,
   onOpen,
   onCandidates,
   onMatchSaved,
   accountId,
   api,
+  vectorSearchAvailable: vectorSearchAvailableProp,
 }: {
   view: "Suggested matches" | "Placements";
   records: Row[];
+  initialJobId?: string;
   onOpen: (r: Row) => void;
   onCandidates: () => void;
   onMatchSaved: () => Promise<void>;
   accountId: string;
   api?: (path: string, method?: string, body?: any) => Promise<any>;
+  vectorSearchAvailable?: boolean;
 }) {
   const [query, setQuery] = useState("");
+  const [openJobPanel, setOpenJobPanel] = useState<"details" | "gemini" | null>(null);
+  const [geminiPrompt, setGeminiPrompt] = useState("");
   const [selectedResume, setSelectedResume] = useState("");
-  const [selectedJobId, setSelectedJobId] = useState("");
+  const [selectedJobId, setSelectedJobId] = useState(initialJobId ?? "");
+  const vectorSearchInFlight = useRef(false);
   const [vectorSearching, setVectorSearching] = useState(false);
   const [searchedJobId, setSearchedJobId] = useState("");
   const [vectorMatches, setVectorMatches] = useState<VectorMatchCandidate[]>(
     [],
   );
   const [vectorError, setVectorError] = useState("");
+  const [revising, setRevising] = useState(false);
+  const [revisionError, setRevisionError] = useState("");
+  const [geminiMessages, setGeminiMessages] = useState<Record<string, string>>(
+    {},
+  );
   const [edits, setEdits] = useState<Record<string, Scorecard>>({});
   const [shortlistEdits, setShortlistEdits] = useState<
     Record<string, ShortlistedResume[]>
@@ -299,7 +293,8 @@ export function MatchRecords({
   const currentJob =
     confirmedJobs.find((job) => job.id === selectedJobId) ?? confirmedJobs[0];
   const searchPage = view === "Suggested matches";
-  const vectorSearchAvailable = searchPage && !!api;
+  const vectorSearchAvailable =
+    searchPage && (vectorSearchAvailableProp ?? !!api);
   const savedCandidates = records.filter(
     (r) => r.kind === "candidate" && (r.data.consent === true || r.data.consent === "true"),
   );
@@ -327,14 +322,6 @@ export function MatchRecords({
   }, [searchPage, jobId, storageKey, currentJob]);
   const scorecard = edits[jobId] ?? initialScorecard;
   const searchInstruction = searchInstructions[jobId] ?? "";
-  const updateInstruction = (value: string) => {
-    setSearchInstructions((previous) => ({
-      ...previous,
-      [jobId]: value,
-    }));
-    setVectorMatches([]);
-    setVectorError("");
-  };
   const shortlist =
     shortlistEdits[jobId] ??
     (searchPage && jobId
@@ -349,13 +336,6 @@ export function MatchRecords({
         "Browser storage is unavailable. Changes will last until you leave this page.",
       );
     }
-  };
-  const updateScorecard = (field: keyof Scorecard, text: string) => {
-    const next = { ...scorecard, [field]: text };
-    setEdits((previous) => ({ ...previous, [jobId]: next }));
-    persist("criteria", next);
-    setVectorMatches([]);
-    setVectorError("");
   };
   const toggleShortlist = (candidate: ShortlistedResume) => {
     const next = shortlist.some(
@@ -375,26 +355,27 @@ export function MatchRecords({
     setShortlistEdits((previous) => ({ ...previous, [jobId]: next }));
     persist("shortlist", next);
   };
-  const selectedMatch =
-    searchedJobId === currentJob?.id
-      ? (vectorMatches.find(
-          (candidate) => candidate.resumeHash === selectedResume,
-        ) ?? vectorMatches[0])
-      : undefined;
+  const displayMatches = searchedJobId === jobId ? vectorMatches : [];
+  const selectedMatch = displayMatches.find(
+    (candidate) => candidate.resumeHash === selectedResume,
+  ) ?? displayMatches[0];
 
-  const handleRunVectorMatch = async () => {
-    if (!api || !currentJob || vectorSearching) return;
+  const handleRunVectorMatch = async (override?: {
+    criteria?: { mustHaves: string[]; niceToHaves: string[] };
+    instruction?: string;
+  }) => {
+    if (!api || !vectorSearchAvailable || !currentJob || vectorSearchInFlight.current) return;
     const lines = (text: string) =>
       text
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
-    const criteria = {
+    const criteria = override?.criteria ?? {
       mustHaves: lines(scorecard.mustHaves),
       niceToHaves: lines(scorecard.niceToHaves),
     };
     const all = [...criteria.mustHaves, ...criteria.niceToHaves];
-    const instruction = searchInstruction.trim();
+    const instruction = (override?.instruction ?? searchInstruction).trim();
     if (
       (!all.length && !/\p{L}/u.test(instruction)) ||
       all.length > 12 ||
@@ -402,10 +383,11 @@ export function MatchRecords({
       new Set(all.map((line) => line.toLowerCase())).size !== all.length
     ) {
       setVectorError(
-        "Enter up to 12 distinct skills or experience requirements, one per line, or add a search instruction.",
+        "Ask Gemini to add up to 12 distinct job requirements or specify what the search should prioritize.",
       );
       return;
     }
+    vectorSearchInFlight.current = true;
     setVectorSearching(true);
     setVectorError("");
     setVectorMatches([]);
@@ -421,7 +403,7 @@ export function MatchRecords({
       setSelectedResume("");
       if (!result.matches.length) {
         setVectorError(
-          "No resume evidence found for this scorecard. Review the criteria or check the resume library in Talent.",
+          "No matching resume evidence found. Try giving Gemini a different search instruction.",
         );
       }
     } catch (error) {
@@ -429,7 +411,74 @@ export function MatchRecords({
         error instanceof Error ? error.message : "Resume search failed.",
       );
     } finally {
+      vectorSearchInFlight.current = false;
       setVectorSearching(false);
+    }
+  };
+
+  const handleReviseWithGemini = async () => {
+    if (!api || !currentJob || revising || vectorSearching) return;
+    const prompt = geminiPrompt.trim();
+    if (!prompt) {
+      setRevisionError(
+        "Enter an instruction for Gemini to update must-haves, nice-to-haves, or search focus.",
+      );
+      return;
+    }
+    const lines = (text: string) =>
+      text
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(0, 12);
+    setRevising(true);
+    setRevisionError("");
+    try {
+      const result = await api("/matches/revise-criteria", "POST", {
+        jobId: currentJob.id,
+        prompt,
+        criteria: {
+          mustHaves: lines(scorecard.mustHaves),
+          niceToHaves: lines(scorecard.niceToHaves),
+        },
+        focus: searchInstruction,
+      });
+      const nextScorecard: Scorecard = {
+        mustHaves: Array.isArray(result.criteria?.mustHaves)
+          ? result.criteria.mustHaves.join("\n")
+          : scorecard.mustHaves,
+        niceToHaves: Array.isArray(result.criteria?.niceToHaves)
+          ? result.criteria.niceToHaves.join("\n")
+          : scorecard.niceToHaves,
+      };
+      setEdits((previous) => ({ ...previous, [jobId]: nextScorecard }));
+      persist("criteria", nextScorecard);
+      const nextFocus = typeof result.focus === "string" ? result.focus : "";
+      setSearchInstructions((previous) => ({ ...previous, [jobId]: nextFocus }));
+      setGeminiPrompt("");
+      if (typeof result.message === "string" && result.message) {
+        setGeminiMessages((previous) => ({
+          ...previous,
+          [jobId]: result.message,
+        }));
+      }
+      if (vectorSearchAvailable) {
+        await handleRunVectorMatch({
+          criteria: {
+            mustHaves: lines(nextScorecard.mustHaves),
+            niceToHaves: lines(nextScorecard.niceToHaves),
+          },
+          instruction: nextFocus,
+        });
+      }
+    } catch (error) {
+      setRevisionError(
+        error instanceof Error
+          ? error.message
+          : "Gemini could not update the criteria.",
+      );
+    } finally {
+      setRevising(false);
     }
   };
 
@@ -471,11 +520,15 @@ export function MatchRecords({
                 <select
                   id="resume-match-job"
                   value={currentJob.id}
-                  disabled={vectorSearching}
+                  disabled={vectorSearching || revising}
                   onChange={(event) => {
                     setSelectedJobId(event.target.value);
+                    setGeminiPrompt("");
+                    setOpenJobPanel(null);
+                    setSearchedJobId("");
                     setVectorMatches([]);
                     setVectorError("");
+                    setRevisionError("");
                   }}
                 >
                   {confirmedJobs.map((job) => (
@@ -486,69 +539,97 @@ export function MatchRecords({
                   ))}
                 </select>
               </div>
-              <JobDetailControls key={currentJob.id} job={currentJob} />
-              <div className="match-instruction">
-                <label htmlFor="match-instruction">
-                  Search instructions <span className="muted">(optional)</span>
-                </label>
-                <textarea
-                  id="match-instruction"
-                  rows={3}
-                  maxLength={600}
-                  disabled={vectorSearching}
-                  placeholder="For example, prioritize corporate credit underwriting and portfolio monitoring."
-                  value={searchInstruction}
-                  onChange={(event) => updateInstruction(event.target.value)}
-                />
-                <p className="muted">
-                  Describe the experience or skills you want the search to
-                  prioritize.
-                </p>
-              </div>
-              <fieldset
-                className="match-scorecard"
-                aria-label="Hiring criteria"
-                disabled={vectorSearching}
-              >
-                <div className="match-criteria-fields">
-                  <label>
-                    Must-haves
-                    <textarea
-                      rows={5}
-                      maxLength={4212}
-                      value={scorecard.mustHaves}
-                      onChange={(event) =>
-                        updateScorecard("mustHaves", event.target.value)
-                      }
-                    />
-                  </label>
-                  <label>
-                    Nice-to-haves
-                    <textarea
-                      rows={5}
-                      maxLength={4212}
-                      value={scorecard.niceToHaves}
-                      onChange={(event) =>
-                        updateScorecard("niceToHaves", event.target.value)
-                      }
-                    />
-                  </label>
-                </div>
-              </fieldset>
-              <div className="match-scorecard-actions">
-                {!vectorSearchAvailable && (
-                  <p id="resume-search-availability" className="muted">
-                    Resume search requires the local resume index.
-                  </p>
-                )}
+              <div className="match-job-actions" role="group" aria-label="Selected job actions">
                 <button
-                  type="submit"
-                  className="primary"
-                  disabled={vectorSearching || !vectorSearchAvailable}
-                  aria-describedby={vectorSearchAvailable ? undefined : "resume-search-availability"}
+                  type="button"
+                  className="secondary"
+                  aria-expanded={openJobPanel === "details"}
+                  aria-controls="match-job-detail-panel"
+                  onClick={() => setOpenJobPanel((open) => open === "details" ? null : "details")}
                 >
-                  {vectorSearching ? "Searching resumes…" : "Search resumes"}
+                  View details
                 </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-expanded={openJobPanel === "gemini"}
+                  aria-controls="match-gemini-panel"
+                  onClick={() => setOpenJobPanel((open) => open === "gemini" ? null : "gemini")}
+                >
+                  <Sparkle size={16} aria-hidden="true" /> Ask Gemini
+                  <CaretDown size={14} aria-hidden="true" />
+                </button>
+                {vectorSearchAvailable && (
+                  <button
+                    type="submit"
+                    className="primary"
+                    title="Search résumés"
+                    aria-label="Search résumés"
+                    disabled={vectorSearching || revising}
+                  >
+                    <ArrowsClockwise size={18} aria-hidden="true" /> Search résumés
+                  </button>
+                )}
+              </div>
+              {vectorSearching && (
+                <p className="muted" role="status">
+                  Finding candidates for {currentJob.data.title}…
+                </p>
+              )}
+              {!vectorSearchAvailable && (
+                <p className="muted">Resume search requires an available résumé index.</p>
+              )}
+              <section
+                id="match-job-detail-panel"
+                className="match-job-detail-panel"
+                aria-label="Selected job details"
+                hidden={openJobPanel !== "details"}
+              >
+                {openJobPanel === "details" && <JobDetails job={currentJob} />}
+              </section>
+              <div className="match-gemini-panel" id="match-gemini-panel" hidden={openJobPanel !== "gemini"}>
+                <div className="match-instruction">
+                  <label htmlFor="match-instruction">
+                    Instructions for Gemini
+                  </label>
+                  <textarea
+                    id="match-instruction"
+                    rows={3}
+                    maxLength={600}
+                    disabled={vectorSearching || revising}
+                    placeholder="For example, prioritize corporate credit underwriting and Basel III experience."
+                    value={geminiPrompt}
+                    onChange={(event) => {
+                      setRevisionError("");
+                      setGeminiPrompt(event.target.value);
+                    }}
+                  />
+                  <div className="match-instruction-actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={
+                        revising ||
+                        vectorSearching ||
+                        !api ||
+                        !geminiPrompt.trim()
+                      }
+                      onClick={() => void handleReviseWithGemini()}
+                    >
+                      {revising ? "Updating with Gemini…" : "Send"}
+                    </button>
+                  </div>
+                  {revisionError && (
+                    <p className="error" role="alert">
+                      {revisionError}
+                    </p>
+                  )}
+                  {geminiMessages[jobId] && !revisionError && (
+                    <p className="match-gemini-reply" role="status">
+                      <strong>Gemini:</strong> {geminiMessages[jobId]}
+                    </p>
+                  )}
+                </div>
               </div>
             </form>
           ) : (
@@ -594,10 +675,10 @@ export function MatchRecords({
             <div className="match-review">
               <section aria-labelledby="match-list-heading">
                 <h3 id="match-list-heading">
-                  {vectorMatches.length} ranked resumes
+                  {displayMatches.length} ranked resumes
                 </h3>
                 <ul className="match-candidate-list">
-                  {vectorMatches.map((candidate) => (
+                  {displayMatches.map((candidate) => (
                     <li key={candidate.resumeHash}>
                       <button
                         type="button"
@@ -629,18 +710,6 @@ export function MatchRecords({
                   <h3 id="match-candidate-heading">
                     {selectedMatch.candidateName}
                   </h3>
-                  <button
-                    className="secondary"
-                    type="button"
-                    onClick={() => toggleShortlist(selectedMatch)}
-                  >
-                    {shortlist.some(
-                      ({ resumeHash }) =>
-                        resumeHash === selectedMatch.resumeHash,
-                    )
-                      ? "Remove from shortlist"
-                      : "Shortlist candidate"}
-                  </button>
                 </div>
                 <a
                   href={resumeUrl(selectedMatch)}
@@ -651,11 +720,6 @@ export function MatchRecords({
                 </a>
                 {selectedMatch.criteria.length > 0 ? (
                   <>
-                    <h4>Job requirements</h4>
-                    <p className="muted">
-                      Evidence ratings describe the resume text. Check the
-                      source before shortlisting.
-                    </p>
                     {selectedMatch.criteria.map(
                       ({ criterion, evidence, priority, status }, index) => (
                         <div className="resume-match-criterion" key={index}>
@@ -702,6 +766,20 @@ export function MatchRecords({
                     ))}
                   </details>
                 )}
+                <div className="match-scorecard-actions">
+                  <button
+                    className="secondary"
+                    type="button"
+                    onClick={() => toggleShortlist(selectedMatch)}
+                  >
+                    {shortlist.some(
+                      ({ resumeHash }) =>
+                        resumeHash === selectedMatch.resumeHash,
+                    )
+                      ? "Remove from shortlist"
+                      : "Shortlist candidate"}
+                  </button>
+                </div>
               </section>
             </div>
           )}

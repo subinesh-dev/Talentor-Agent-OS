@@ -2,7 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { config, root } from "./config.js";
+import { agentServerEnabled, config, root } from "./config.js";
 export interface Sql {
   query<T = any>(sql: string, params?: any[]): Promise<{ rows: T[] }>;
 }
@@ -16,8 +16,13 @@ export async function openDb(
   dataDir = config.dataDir,
 ): Promise<Database> {
   if (config.mode === "postgres" && !memory && dataDir === config.dataDir) {
+    const secured = agentServerEnabled() ? new URL(process.env.DATABASE_URL ?? "") : undefined;
+    const trustedCa = secured && process.env.TALENTOR_DATABASE_CA_BASE64;
+    if (secured && !trustedCa) throw new Error("The hosted database needs its trusted CA certificate.");
+    secured?.searchParams.delete("sslmode");
     const pool = new pg.Pool({
-      connectionString: process.env.DATABASE_URL,
+      connectionString: secured?.href ?? process.env.DATABASE_URL,
+      ...(trustedCa ? { ssl: { ca: Buffer.from(trustedCa, "base64").toString("utf8"), rejectUnauthorized: true } } : {}),
       max: 3,
       connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 10000,

@@ -18,8 +18,14 @@ let nextWarning = 0;
 
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
+const workflowTraces = {
+  "Drive resume intake": { provider: "google_drive", project: "talentor-candidate-intake-development" },
+  "Confirmed job resume matching": { provider: "local_resume_index", project: "talentor-match-evidence-development" },
+  "Recruitment post draft": { provider: "local_job_template", project: "talentor-job-post-drafting-development" },
+} as const;
+
 function sendRun(
-  name: "Mindcase job request" | "Mindcase jobs saved" | "Drive resume intake",
+  name: "Mindcase job request" | "Mindcase jobs saved" | keyof typeof workflowTraces,
   runType: "tool" | "chain",
   started: number,
   outputs: Record<string, string | number | undefined>,
@@ -31,9 +37,8 @@ function sendRun(
       process.env.NODE_ENV === "production" || !endpoints.has(endpoint) || inFlight >= 8) return;
   const end = Date.now();
   const workspace = process.env.LANGSMITH_WORKSPACE_ID?.trim();
-  const intake = name === "Drive resume intake";
-  const project = intake ? "talentor-candidate-intake-development"
-    : process.env.LANGSMITH_PROJECT?.trim() || "talentor-job-discovery-development";
+  const workflow = name === "Mindcase job request" || name === "Mindcase jobs saved" ? undefined : workflowTraces[name];
+  const project = workflow?.project || process.env.LANGSMITH_PROJECT?.trim() || "talentor-job-discovery-development";
   inFlight++;
   void (async () => {
     try {
@@ -53,9 +58,9 @@ function sendRun(
           session_name: project,
           start_time: new Date(started).toISOString(),
           end_time: new Date(end).toISOString(),
-          inputs: { provider: intake ? "google_drive" : "mindcase" },
+          inputs: { provider: workflow?.provider ?? "mindcase" },
           outputs: { ...outputs, duration_ms: Math.max(0, end - started) },
-          ...(failed ? { error: "Mindcase request did not complete successfully." } : {}),
+          ...(failed ? { error: workflow ? "Workflow did not complete successfully." : "Mindcase request did not complete successfully." } : {}),
         }),
       });
       if (response.body) void response.body.cancel().catch(() => {});
@@ -111,4 +116,12 @@ export function recordMindcaseSave(started: number, metric: {
     skipped: count(metric.skipped),
     invalid: count(metric.invalid),
   });
+}
+
+export function recordMatchEvidence(started: number, matches?: number) {
+  sendRun("Confirmed job resume matching", "chain", started, { matches_returned: count(matches) }, matches === undefined);
+}
+
+export function recordPostDraft(started: number, completed: boolean) {
+  sendRun("Recruitment post draft", "chain", started, { status: completed ? "completed" : "failed" }, !completed);
 }

@@ -3,21 +3,23 @@ import { mkdir, readdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite/vector";
-import { root } from "./config.js";
+import { agentServerEnabled, root } from "./config.js";
+import type { Database } from "./db.js";
+type VectorStore = Pick<Database, "query" | "transaction">;
 import { createDriveResumeIntake, localResumeName } from "./drive-resume-intake.js";
-import { recordDriveIntake } from "./mindcase-telemetry.js";
+import { recordDriveIntake, recordMatchEvidence } from "./mindcase-telemetry.js";
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 
 export const talentRoot = path.join(root, ".data", "talent");
 export const inbox = path.join(talentRoot, "inbox");
 export const syntheticResumesDir = path.join(root, "synthetic-resumes");
-const driveResumes = path.join(talentRoot, "drive");
 const model = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
 const limit = 3 * 1024 * 1024;
 
 export function resumeChunks(pages: { num: number; text: string }[]) {
   const chunks: { page: number; text: string }[] = [];
   for (const page of pages) {
-    const text = page.text.replace(/\s+/gu, " ").trim();
+    const text = page.text.replace(/\r\n?/g, "\n").replace(/[^\S\n]+/gu, " ").trim();
     const characters = Array.from(text);
     for (let start = 0; start < characters.length; start += 280) {
       chunks.push({
@@ -90,7 +92,12 @@ let embedder: Promise<Embed> | undefined;
 export function loadEmbedder(): Promise<Embed> {
   return (embedder ??= (async () => {
     const { pipeline, env } = await import("@huggingface/transformers");
-    env.cacheDir = path.join(talentRoot, "models");
+    if (agentServerEnabled()) {
+      env.localModelPath = root + path.sep;
+      env.allowRemoteModels = false;
+    } else {
+      env.cacheDir = path.join(talentRoot, "models");
+    }
     const extractor = await pipeline("feature-extraction", model, {
       dtype: "q8",
       device: "cpu",
@@ -138,7 +145,7 @@ export async function openResumeIndex(
 }
 
 export async function saveResumeVectors(
-  db: PGlite,
+  db: VectorStore,
   hash: string,
   fileName: string,
   chunks: ReturnType<typeof resumeChunks>,
@@ -198,7 +205,7 @@ export async function saveResumeVectors(
   });
 }
 
-async function extractPdf(bytes: Buffer) {
+export async function extractPdf(bytes: Buffer) {
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({
     data: new Uint8Array(bytes),
@@ -244,10 +251,11 @@ export type MatchJob = {
 
 /** Merge lexical and semantic retrieval, then rank by evidence for the hiring criteria. */
 export async function matchJobToResumes(
-  db: PGlite,
+  db: VectorStore,
   job: MatchJob,
   topK = 10,
   customEmbed?: Embed,
+  includeUnverified = false,
 ): Promise<CandidateMatchResult[]> {
   const hasResumes = (
     await db.query<{ present: boolean }>(
@@ -276,6 +284,13 @@ export async function matchJobToResumes(
     allCriteria.push({ criterion, priority: "focus" });
   }
   const requirements = allCriteria.map(({ criterion }) => criterion);
+  const lexicalRequirements = requirements.map((criterion) => {
+    if (!/^Experience relevant to\s/i.test(criterion)) return criterion;
+    return criterion.replace(/^Experience relevant to\s+/i, "")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\b(?:VP|SVP|AVP|senior|junior)\b/gi, " ")
+      .replace(/\s+/g, " ").trim();
+  });
   const description = (job.description ?? "")
     .replace(/<[^>]*>/g, " ")
     .replace(/\s+/g, " ")
@@ -287,7 +302,7 @@ export async function matchJobToResumes(
   const [query, ...requirementVectors] = (
     await embed([summary, ...requirements])
   ).map((embedding) => JSON.stringify(embedding));
-  const poolSize = Math.max(30, topK * 5);
+  const poolSize = Number.isFinite(topK) ? Math.max(30, topK * 5) : null;
   const candidates = (
     await db.query<{
       resume_hash: string;
@@ -302,7 +317,7 @@ export async function matchJobToResumes(
       SELECT resume_hash, row_number() OVER (ORDER BY min(embedding <=> $1::vector), resume_hash) AS rank
       FROM resume_chunk GROUP BY resume_hash ORDER BY rank LIMIT $2
     ), terms AS (
-      SELECT plainto_tsquery('english', term) AS query FROM unnest($3::text[]) AS term
+      SELECT CASE WHEN $4 THEN websearch_to_tsquery('english', term) ELSE plainto_tsquery('english', term) END AS query FROM unnest($3::text[]) AS term
     ), lexical AS (
       SELECT c.resume_hash,
         row_number() OVER (ORDER BY max(ts_rank_cd(to_tsvector('english', c.body), t.query)) DESC, c.resume_hash) AS rank
@@ -325,7 +340,10 @@ export async function matchJobToResumes(
     SELECT c.*, p.retrieval::float8, r.file_name, r.candidate_name
     FROM closest c JOIN indexed_resume r ON c.resume_hash = r.hash JOIN pool p ON c.resume_hash = p.resume_hash
   `,
-      [query, poolSize, [job.title, ...requirements]],
+      [query, poolSize, includeUnverified ? [job.title, ...lexicalRequirements.map((criterion) =>
+        (criterion.match(/[\p{L}][\p{L}\d]*/gu) ?? []).filter((word) => word.length >= 3 &&
+          !/^(?:experience|with|such|related|hands|modern|years|work|using|skills|programming|development)$/i.test(word)).join(" OR "),
+      )] : [job.title, ...lexicalRequirements], includeUnverified],
     )
   ).rows;
   if (!candidates.length) return [];
@@ -353,7 +371,7 @@ export async function matchJobToResumes(
         WHERE c.resume_hash = ANY($1::text[])
         ORDER BY c.resume_hash, r.ordinal, lexical DESC, distance, c.ordinal
       `,
-          [candidates.map((item) => item.resume_hash), requirementVectors, requirements],
+          [candidates.map((item) => item.resume_hash), requirementVectors, lexicalRequirements],
         )
       ).rows
     : [];
@@ -394,12 +412,12 @@ export async function matchJobToResumes(
     b.result.score - a.result.score || b.retrieval - a.retrieval ||
     a.result.resumeHash.localeCompare(b.result.resumeHash));
   return ranked
-    .filter(({ result }) => job.niceToHaves === undefined || result.score > 0)
+    .filter(({ result }) => includeUnverified || job.niceToHaves === undefined || result.score > 0)
     .slice(0, topK)
     .map(({ result }) => result);
 }
 
-function resumePhone(text: string) {
+export function resumePhone(text: string) {
   const labeled = text.match(/\b(?:mobile(?: number)?|phone(?: number)?|tel)\s*[:.]?\s*([+(]?\d[\d ().-]{5,25}\d)(?!\d)/i)?.[1];
   const nextToEmail = text.match(/(?:^|\s)([+(]?\d[\d ().-]{5,25}\d)\s*[|•·]\s*[\w.%+-]+@[\w.-]+\.[a-z]{2,}/i)?.[1];
   for (const value of [labeled, nextToEmail]) {
@@ -444,6 +462,41 @@ export async function listIndexedCandidates(db: PGlite, query: string, offset: n
   });
 }
 
+const MatchAgentState = Annotation.Root({ matchesReturned: Annotation<number>() });
+
+export async function runMatchEvidenceAgent(db: VectorStore, job: MatchJob, topK: number) {
+  const started = Date.now();
+  let candidates: CandidateMatchResult[] = [];
+  const titleOnly = job.requirements.length === 1 &&
+    /^Experience relevant to\s/i.test(job.requirements[0]) &&
+    !job.niceToHaves?.length && !job.instruction?.trim();
+  try {
+    const graph = new StateGraph(MatchAgentState)
+      .addNode("search_resume_index", async () => {
+        candidates = await matchJobToResumes(db, job, topK);
+        return { matchesReturned: candidates.length };
+      })
+      .addNode("check_role_evidence", () => {
+        if (titleOnly) {
+          candidates = candidates.filter(({ criteria }) =>
+            criteria.some(({ status }) => status === "supported"));
+        }
+        return { matchesReturned: candidates.length };
+      })
+      .addEdge(START, "search_resume_index")
+      .addEdge("search_resume_index", "check_role_evidence")
+      .addEdge("check_role_evidence", END)
+      .compile();
+    // Only aggregate counts are in graph state. Résumé text stays in the local search.
+    const outcome = await graph.invoke({});
+    recordMatchEvidence(started, outcome.matchesReturned);
+    return candidates;
+  } catch (error) {
+    recordMatchEvidence(started);
+    throw error;
+  }
+}
+
 export function startResumeIndex() {
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -451,7 +504,14 @@ export function startResumeIndex() {
   let scanning: Promise<void> | undefined;
   let opening: Promise<PGlite> | undefined;
   const useDrive = process.env.TALENTOR_DEV_DRIVE_RESUMES === "true";
-  const indexPath = useDrive ? path.join(talentRoot, "drive-vectors-v1") : undefined;
+  const folderId = process.env.TALENTOR_DEV_DRIVE_FOLDER_ID?.trim();
+  if (useDrive && folderId && !/^[A-Za-z0-9_-]{10,128}$/.test(folderId)) {
+    throw new Error("Invalid TALENTOR_DEV_DRIVE_FOLDER_ID.");
+  }
+  const driveSource = useDrive && folderId ? path.join(talentRoot, "drive-sources", folderId) : undefined;
+  const driveResumes = driveSource ? path.join(driveSource, "files") : path.join(talentRoot, "drive");
+  const indexPath = driveSource ? path.join(driveSource, "vectors")
+    : useDrive ? path.join(talentRoot, "drive-vectors-v1") : undefined;
   const getDb = () => (opening ??= openResumeIndex(indexPath).then((index) => (db = index)).catch((error) => {
     opening = undefined;
     throw error;
@@ -462,6 +522,8 @@ export function startResumeIndex() {
     failed: 0,
     pending: 0,
     state: "Starting",
+    source: useDrive ? "drive" : "local",
+    sourceFiles: undefined as number | undefined,
   };
 
   async function getSourceFiles(): Promise<
@@ -627,8 +689,14 @@ export function startResumeIndex() {
       const previous = status.indexed;
       const result = await runIntake().catch(() => null);
       if (!result) await scanOnce(30);
-      else if (result.downloaded || result.unavailable || status.indexed > previous)
-        recordDriveIntake(started, { ...result, indexed: Math.max(0, status.indexed - previous) });
+      else {
+        status.sourceFiles = result.total;
+        if (result.total === undefined && status.state === "Ready") status.state = "Drive file list unavailable";
+        if (result.pending > 0 && status.state === "Ready") status.state = "Importing from Drive";
+        if (result.downloaded || result.unavailable || status.indexed > previous) {
+          recordDriveIntake(started, { ...result, indexed: Math.max(0, status.indexed - previous) });
+        }
+      }
     } else await scanOnce(30);
     if (active)
       timer = setTimeout(() => {
@@ -681,7 +749,7 @@ export function startResumeIndex() {
       job: MatchJob,
       topK = 10,
     ) => {
-      return matchJobToResumes(await getDb(), job, topK);
+      return runMatchEvidenceAgent(await getDb(), job, topK);
     },
     triggerScan: async (batchLimit = 50) => {
       await scanOnce(batchLimit);

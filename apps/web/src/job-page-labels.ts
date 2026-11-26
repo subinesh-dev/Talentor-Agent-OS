@@ -6,5 +6,6 @@ const jobPageLabels: Partial<Record<string, string>> = {
 };
 
 export function pageLabel(name: string) {
+  if (import.meta.env.DEV && name === "Suggested matches") return "Manual Match";
   return jobPageLabels[name] ?? name;
 }

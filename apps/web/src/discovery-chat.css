@@ -385,8 +385,6 @@
 
 .discovery-transcript.expanded { max-height:none; }
 .discovery-header-controls {display:flex;gap:10px;flex-wrap:wrap;}
-.discovery-row-actions button:disabled {opacity:.35;box-shadow:none;}
-.discovery-row-actions button.contact-available {color:#087f71;box-shadow:0 0 10px #18b99a30;}
 
 .saved-search-prompts {padding:20px 0;min-width:0;}
 .saved-search-prompts h3 {margin-right:auto;}
@@ -469,4 +467,56 @@
   justify-content: flex-end;
   margin-left: auto;
   min-width: 0;
+}
+
+.discovery-recent-jobs .section-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.discovery-recent-jobs .section-heading h2 {
+  margin: 0;
+}
+
+.discovery-recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.discovery-recent-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.discovery-recent-list strong {
+  overflow-wrap: anywhere;
+}
+
+.discovery-recent-list p,
+.discovery-recent-list time {
+  margin: 0;
+  color: #535f70;
+  font-size: 14px;
+}
+
+.discovery-recent-list time {
+  flex-shrink: 0;
+}
+
+.discovery-recent-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .discovery-recent-list li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }

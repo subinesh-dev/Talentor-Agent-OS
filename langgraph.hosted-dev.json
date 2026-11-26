@@ -1,0 +1,25 @@
+{
+  "node_version": "20",
+  "graphs": {
+    "job_discovery": "./apps/api/src/job-discovery-graph.ts:graph",
+    "talentor_worker": "./apps/api/src/agent-worker-graph.ts:graph"
+  },
+  "http": {
+    "app": "./apps/api/src/agent-server-http.ts:app",
+    "enable_custom_route_auth": false,
+    "logging_headers": {
+      "excludes": [
+        "cookie",
+        "authorization",
+        "x-api-key"
+      ]
+    },
+    "configurable_headers": {
+      "excludes": [
+        "cookie",
+        "authorization",
+        "x-api-key"
+      ]
+    }
+  }
+}

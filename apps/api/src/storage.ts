@@ -1,6 +1,6 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import path from "node:path";
-import { config } from "./config.js";
+import { agentServerEnabled, config } from "./config.js";
 import type { Database } from "./db.js";
 export interface ResumeStorage {
   put(id: string, bytes: Buffer): Promise<void>;
@@ -62,8 +62,8 @@ export class PostgresResumeStorage implements ResumeStorage {
   }
 }
 export function resumeStorage(db: Database): ResumeStorage {
-  if (process.env.RESUME_STORAGE === "postgres" || process.env.VERCEL === "1") {
-    if (db.mode !== "postgres" && process.env.VERCEL === "1")
+  if (process.env.RESUME_STORAGE === "postgres" || process.env.VERCEL === "1" || agentServerEnabled()) {
+    if (db.mode !== "postgres" && (process.env.VERCEL === "1" || agentServerEnabled()))
       throw new Error("Hosted storage requires PostgreSQL");
     return new PostgresResumeStorage(db);
   }

@@ -30,6 +30,7 @@ export async function runHostedDiscovery(input: Record<string, unknown>) {
       body: JSON.stringify({
         assistant_id: "job_discovery",
         input: { request: input },
+        config: { metadata: { talentor_environment: "development" } },
         on_completion: "delete",
         on_disconnect: "continue",
       }),

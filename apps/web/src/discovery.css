@@ -1536,8 +1536,59 @@
   overflow-wrap: anywhere;
 }
 
+.discovery-row-actions .job-row-action {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  box-shadow: none;
+}
+
+.discovery-row-actions .job-row-action:not(:disabled):hover {
+  background: var(--accent-hover);
+  color: var(--accent-ink);
+}
+
+.discovery-row-actions .job-row-action:disabled {
+  border-color: var(--line);
+  background: var(--wash);
+  color: var(--muted);
+  box-shadow: none;
+  opacity: .65;
+  cursor: default;
+}
+
+.job-list-pagination button:disabled {
+  cursor: default;
+}
+
+.job-list-pagination {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.job-list-loading {
+  display: grid;
+  min-height: 96px;
+  place-items: center;
+}
+
+.job-list-loading svg {
+  animation: spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job-list-loading svg {
+    animation: none;
+  }
+}
+
 .job-filter-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:16px;margin:20px 0;padding:18px;border:1px solid var(--line);border-radius:16px}
-.job-filter-controls label{display:grid;gap:8px;min-width:0}.job-filter-controls input,.job-filter-controls select{width:100%;min-width:0}.job-filter-controls p{grid-column:1/-1;margin:0}.job-list-pagination{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:14px;margin:18px 0}.discovery-row-actions{flex-wrap:wrap}.discovery-row-main{min-width:0}
+.job-filter-controls label{display:grid;gap:8px;min-width:0}.job-filter-controls input,.job-filter-controls select{width:100%;min-width:0}.job-filter-controls p{grid-column:1/-1;margin:0}.discovery-row-actions{flex-wrap:wrap}.discovery-row-main{min-width:0}
 @media(max-width:960px){.discovery-job-card .discovery-row-main{flex:0 1 auto;width:100%}.discovery-job-card .discovery-row-actions{min-width:0}.discovery-job-card .discovery-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}}
 
 .discovery-row-title { display: block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1552,4 +1603,4 @@
 .recruiter-outreach textarea {display:block;width:100%;box-sizing:border-box;min-height:180px;margin:10px 0 16px;resize:vertical;}
 .outreach-revision,.outreach-actions {display:flex;gap:12px;flex-wrap:wrap;margin-top:14px;}
 .outreach-revision input {flex:1;min-width:min(240px,100%);}
-.job-source-icon {display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;border-radius:999px;text-decoration:none;color:inherit;background:#f1f1f1;}
+.job-source-icon {display:inline-flex;align-items:center;justify-content:center;padding:12px 18px;text-decoration:none;}

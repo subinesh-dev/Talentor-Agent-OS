@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { RunnableConfig } from "@langchain/core/runnables";
+import { startGeminiDiscoverySpan } from "./discovery-spans.js";
 
 import { config } from "./config.js";
 import { hostedDiscoveryConfigured, hostedDiscoveryEnabled, runHostedDiscovery } from "./hosted-discovery.js";
@@ -131,7 +133,9 @@ export type Planner = (
   previous: unknown,
   trace: DiscoveryTrace,
 ) => Promise<{ plan: SearchPlan; inputTokens?: number; outputTokens?: number }>;
-export const planDiscoveryWithGemini: Planner = async (message, previous, trace) => {
+export async function planDiscoveryWithGemini(
+  message: string, previous: unknown, trace: DiscoveryTrace, traceConfig?: RunnableConfig,
+): ReturnType<Planner> {
   const key = process.env.GEMINI_API_KEY;
   if (!key)
     throw Error(
@@ -166,57 +170,72 @@ export const planDiscoveryWithGemini: Planner = async (message, previous, trace)
       responseJsonSchema: jsonSchema,
     },
   };
-  let response: Response;
+  const model = process.env.DISCOVERY_GEMINI_MODEL || config.model;
+  const finish = await startGeminiDiscoverySpan(traceConfig, model);
+  const started = Date.now();
+  const metric: Parameters<NonNullable<typeof finish>>[0] = { status: "invalid_response", duration_ms: 0 };
+  const signal = AbortSignal.timeout(30000);
   try {
-    response = await tracedDiscoveryFetch(trace)(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(process.env.DISCOVERY_GEMINI_MODEL || config.model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        signal: AbortSignal.timeout(30000),
-        redirect: "error",
-        body: JSON.stringify(body),
-      },
-    );
-  } catch {
-    throw Error(
-      "Gemini connection timed out. No job-source request was sent. Try again.",
-    );
+    let response: Response;
+    try {
+      response = await tracedDiscoveryFetch(trace)(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          signal,
+          redirect: "error",
+          body: JSON.stringify(body),
+        },
+      );
+    } catch {
+      metric.status = signal.aborted ? "timeout" : "network_error";
+      throw Error(
+        "Gemini connection timed out. No job-source request was sent. Try again.",
+      );
+    }
+    metric.http_status = response.status;
+    if (!response.ok) metric.status = response.status === 429 ? "rate_limited" : "http_error";
+    if (response.status === 429)
+      throw Error(
+        "Gemini quota is exhausted or rate limited. No job-source request was sent. Try later; there is no paid fallback.",
+      );
+    if (!response.ok)
+      throw Error(
+        `Gemini rejected the request (HTTP ${response.status}). Check the model and backend connection.`,
+      );
+    let data: any, raw: unknown;
+    try {
+      data = await response.json();
+      metric.usage = data?.usageMetadata;
+      const text = data.candidates?.[0]?.content?.parts
+        ?.map((p: any) => p.text || "")
+        .join("");
+      raw = JSON.parse(text);
+    } catch {
+      throw Error("Gemini returned invalid search-plan JSON. No job-source request was sent. Try again.");
+    }
+    const parsed = planSchema.safeParse(raw);
+    if (!parsed.success)
+      throw Error("Gemini returned an invalid search-plan structure. No job-source request was sent. Try again.");
+    let plan: SearchPlan;
+    try {
+      plan = validateSearchPlan(parsed.data, message, capabilities);
+    } catch (error) {
+      metric.status = "rejected_plan";
+      // Only our fixed validation messages reach the client, never raw provider payloads.
+      throw Error(`Search plan rejected: ${(error as Error).message}. No job-source request was sent.`);
+    }
+    metric.status = "completed";
+    return {
+      plan,
+      inputTokens: data.usageMetadata?.promptTokenCount,
+      outputTokens: data.usageMetadata?.candidatesTokenCount,
+    };
+  } finally {
+    await finish?.({ ...metric, duration_ms: Date.now() - started });
   }
-  if (response.status === 429)
-    throw Error(
-      "Gemini quota is exhausted or rate limited. No job-source request was sent. Try later; there is no paid fallback.",
-    );
-  if (!response.ok)
-    throw Error(
-      `Gemini rejected the request (HTTP ${response.status}). Check the model and backend connection.`,
-    );
-  let data: any, raw: unknown;
-  try {
-    data = await response.json();
-    const text = data.candidates?.[0]?.content?.parts
-      ?.map((p: any) => p.text || "")
-      .join("");
-    raw = JSON.parse(text);
-  } catch {
-    throw Error("Gemini returned invalid search-plan JSON. No job-source request was sent. Try again.");
-  }
-  const parsed = planSchema.safeParse(raw);
-  if (!parsed.success)
-    throw Error("Gemini returned an invalid search-plan structure. No job-source request was sent. Try again.");
-  let plan: SearchPlan;
-  try {
-    plan = validateSearchPlan(parsed.data, message, capabilities);
-  } catch (error) {
-    // Only our fixed validation messages reach the client, never raw provider payloads.
-    throw Error(`Search plan rejected: ${(error as Error).message}. No job-source request was sent.`);
-  }
-  return {
-    plan,
-    inputTokens: data.usageMetadata?.promptTokenCount,
-    outputTokens: data.usageMetadata?.candidatesTokenCount,
-  };
-};
+}
 
 export const planDiscovery: Planner = async (message, previous, trace) => {
   if (!hostedDiscoveryEnabled()) return planDiscoveryWithGemini(message, previous, trace);

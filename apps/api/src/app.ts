@@ -1,9 +1,11 @@
-import {outreachRewriteRoutes} from "./outreach-rewrite.js";
+﻿import {outreachRewriteRoutes} from "./outreach-rewrite.js";
 import { criteriaRevisionRequest, matchCriteria, reviseMatchCriteria } from "./match-criteria.js";
 import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
+import { automaticMatchOutput, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { editJobScorecard, scorecardEdit } from "./job-match-scorecard.js";
 import { discoveryCapabilities } from "./discovery-planner.js";
 import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
@@ -14,7 +16,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { auth, tokenHash, verifyPassword, requireRole } from "./auth.js";
 import { audit, type Database } from "./db.js";
-import { config } from "./config.js";
+import { agentServerEnabled, config } from "./config.js";
 import { jobSheetMirrorStatus } from "./sheets-job-mirror.js";
 import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -40,7 +42,7 @@ import {
 import type { MatchJob } from "./resume-index.js";
 
 export type ResumeIndexController = {
-  status: () => object;
+  status: () => object | Promise<object>;
   matchJob?: (
     job: MatchJob,
     topK?: number,
@@ -95,6 +97,7 @@ export function createApp(
   app.get("/api/health", (_req, res) => res.json({ ok: true }));
   app.get("/api/cron/discovery", async (req, res) => {
     const secret = process.env.CRON_SECRET;
+    if (agentServerEnabled()) return res.sendStatus(404);
     if (
       secret &&
       req.query.key !== secret &&
@@ -113,7 +116,7 @@ export function createApp(
   app.get("/api/setup", async (_req, res) =>
     res.json({
       tokenLocation:
-        process.env.VERCEL === "1" ? "backend_environment" : "local_file",
+        process.env.VERCEL === "1" || agentServerEnabled() ? "backend_environment" : "local_file",
       required: !(
         await db.query(
           "SELECT id FROM users WHERE password_hash <> 'disabled' LIMIT 1",
@@ -134,10 +137,10 @@ export function createApp(
         })
         .parse(req.body);
       let expected = (
-        process.env.VERCEL === "1" ? process.env.SETUP_TOKEN || "" : ""
+        process.env.VERCEL === "1" || agentServerEnabled() ? process.env.SETUP_TOKEN || "" : ""
       ).trim();
       try {
-        if (process.env.VERCEL !== "1")
+        if (process.env.VERCEL !== "1" && !agentServerEnabled())
           expected = (
             await readFile(path.join(config.dataDir, "setup-token.txt"), "utf8")
           ).trim();
@@ -207,7 +210,7 @@ export function createApp(
       res.cookie("talentor_session", token, {
         httpOnly: true,
         sameSite: "strict",
-        secure: process.env.COOKIE_SECURE === "true",
+        secure: process.env.COOKIE_SECURE === "true" || agentServerEnabled(),
         maxAge: 12 * 60 * 60 * 1000,
         path: "/",
       });
@@ -216,6 +219,7 @@ export function createApp(
   );
   // Each open visitor receives a distinct audit identity and an expiring session.
   app.post("/api/guest-session", rateLimit({ keyGenerator: requestRateKey,windowMs:15*60*1000,limit:40}), async (req,res)=>{
+    if (agentServerEnabled()) return res.status(401).json({ error: "Please sign in" });
     const existing=req.headers.cookie?.split(";").map(x=>x.trim()).find(x=>x.startsWith("talentor_session="))?.slice("talentor_session=".length);
     if(existing){
       const current=(await db.query("SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",[tokenHash(existing)])).rows[0];
@@ -323,9 +327,9 @@ export function createApp(
     },
   );
   app.use("/api", auth(db));
-  app.get("/api/resume-index", (_req, res) => {
+  app.get("/api/resume-index", async (_req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
-    res.json(resumeIndexStatus?.() ?? { state: "Off" });
+    res.json(await resumeIndexStatus?.() ?? { state: "Off" });
   });
   app.get("/api/resume-index/candidates", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
@@ -487,10 +491,12 @@ export function createApp(
       usage: usage.rows.filter((u) => !hiddenTasks.has(u.task_id)),
       connections: {
         resumeLibraryAvailable: typeof resumeIndex === "object" && !!resumeIndex.listCandidates,
+        automaticMatchingAvailable: agentServerEnabled(),
+        agentMatchAvailable: agentServerEnabled(),
         resumeVectorMatchAvailable: typeof resumeIndex === "object" && !!resumeIndex.matchJob,
         mindcaseReady: discoveryCapabilities().some(({ provider, ready }) => provider === "mindcase" && ready),
-        workerConnectionRequired: process.env.VERCEL === "1",
-        provider: config.provider === "disabled" ? "Local templates" : config.provider === "gemini" ? "Gemini · public board facts only" : "Mock · public board facts only",
+        workerConnectionRequired: process.env.VERCEL === "1" && !agentServerEnabled(),
+        provider: config.provider === "disabled" ? "Local templates" : config.provider === "gemini" ? "Gemini Â· public board facts only" : "Mock Â· public board facts only",
         aiConfigured:
           config.provider === "gemini" && !!process.env.GEMINI_API_KEY,
         sheets: {
@@ -990,8 +996,6 @@ export function createApp(
   let vectorSearchRunning = false;
   app.post("/api/matches/revise-criteria", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
-    if (typeof resumeIndex !== "object" || !resumeIndex?.matchJob)
-      return res.status(404).json({ error: "Criteria revisions are available with the local dev index." });
     const input = criteriaRevisionRequest.parse(req.body);
     const job = (await db.query(
       "SELECT data FROM records WHERE id=$1 AND kind='job'", [input.jobId],
@@ -999,6 +1003,34 @@ export function createApp(
     if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter || job.vacancyConfirmed !== true)
       return res.status(409).json({ error: "Select a confirmed job to revise its criteria." });
     res.json(await reviseMatchCriteria(job.title, input));
+  });
+  app.get("/api/jobs/:id/agent-match", async (req, res) => {
+    if (!agentServerEnabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const result = await readAgentMatch(db, req.params.id);
+    if (!result) return res.status(404).json({ error: "Confirmed job not found." });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(result);
+  });
+  app.post("/api/jobs/:id/agent-match/scorecard-refresh", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
+    if (!agentServerEnabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    await requestAgentScorecard(db, z.string().min(1).max(150).parse(req.params.id));
+    res.status(202).json({ queued: true });
+  });
+  app.put("/api/jobs/:id/match-scorecard", async (req, res) => {
+    if (!agentServerEnabled()) return res.sendStatus(404);
+    const user = res.locals.user;
+    requireRole(user.role, ["admin", "recruiter"]);
+    res.json(await editJobScorecard(db, req.params.id, scorecardEdit.parse(req.body), user.id));
+  });
+  app.get("/api/jobs/:id/automatic-matches", async (req, res) => {
+    if (!agentServerEnabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const output = await automaticMatchOutput(db, req.params.id);
+    if (!output) return res.sendStatus(404);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ jobId: req.params.id, matchedAt: output.matched_at, ...(output.matching ?? { state: "pending", total: 0, matches: [] }) });
   });
   app.post("/api/matches/vector-search", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
@@ -1043,7 +1075,7 @@ export function createApp(
       }, topK);
       res.json({ jobId, matches });
     } catch {
-      res.status(503).json({ error: "The resume index is temporarily unavailable. Check Talent → Resumes and try again." });
+      res.status(503).json({ error: "The resume index is temporarily unavailable. Check Talent â†’ Resumes and try again." });
     } finally {
       vectorSearchRunning = false;
     }

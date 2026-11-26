@@ -10,6 +10,7 @@ import {
   ChatCircleText,
   CircleNotch,
 } from "@phosphor-icons/react";
+import { RecentFetchedJobs, type JobHistoryRecord } from "./RecentFetchedJobs";
 import "./discovery-chat.css";
 type Run = {
   id: string;
@@ -34,9 +35,11 @@ type Event = {
   created_at: string;
 };
 type Capability = { provider: string; name: string; ready: boolean };
-type Props = {
+export type DiscoveryChatProps = {
   api: (path: string, method?: string, body?: unknown) => Promise<any>;
   saved: () => Promise<void>;
+  records: JobHistoryRecord[];
+  onResults: () => void;
 };
 const working = (status: string) =>
   ["queued", "planning", "running", "waiting"].includes(status);
@@ -65,7 +68,7 @@ const discoveryModes = [
   { id: "preloaded", label: "Pre-loaded", description: "Choose or edit a saved search prompt.", icon: ListBullets },
 ] as const;
 
-export function DiscoveryChat({ api, saved }: Props) {
+export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatProps) {
   const [runs, setRuns] = useState<Run[]>([]),
     [capabilities, setCapabilities] = useState<Capability[]>([]),
     [gemini, setGemini] = useState<{
@@ -218,6 +221,7 @@ export function DiscoveryChat({ api, saved }: Props) {
   return (
     <div className="discovery-chat-page">
       {!mode ? (
+        <>
         <div className="discovery-mode-grid" role="group" aria-label="Job discovery options">
           {discoveryModes.map(({ id, label, description, icon: Icon }) => (
             <button
@@ -236,6 +240,8 @@ export function DiscoveryChat({ api, saved }: Props) {
             </button>
           ))}
         </div>
+        <RecentFetchedJobs api={api} records={records} onResults={onResults} />
+        </>
       ) : (
       <>
       <section className="discovery-conversation" aria-labelledby="discovery-mode-heading">

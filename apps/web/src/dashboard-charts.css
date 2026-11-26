@@ -19,3 +19,9 @@
 :root[data-theme="dark"] .activity-chart rect[fill="#17191c"] { fill:#e7ebf1; }
 @media(max-width:1000px) { .dashboard-charts { grid-template-columns:1fr; } }
 @media(max-width:600px) { .job-counts { grid-template-columns:1fr; gap:12px; } .chart-panel { padding:20px; } .chart-heading { flex-wrap:wrap; } .chart-total { text-align:left; } }
+
+.job-counts-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.dashboard-metric-link { padding: 0; color: inherit; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.dashboard-index-status { grid-column: 1 / -1; }
+@media (min-width: 601px) and (max-width: 1200px) { .job-counts-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .job-counts-four { grid-template-columns: 1fr; } }

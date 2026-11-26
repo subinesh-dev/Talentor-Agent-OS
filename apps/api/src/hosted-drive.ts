@@ -1,0 +1,165 @@
+import { createHash, createSign, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { Database } from "./db.js";
+import { extractMetadata, extractPdf, resumePhone } from "./resume-index.js";
+
+const driveFiles = "https://www.googleapis.com/drive/v3/files";
+const tokenEndpoint = "https://oauth2.googleapis.com/token";
+const maxBytes = 3 * 1024 * 1024;
+const folderIdPattern = /^[\w-]{10,128}$/;
+const credentialsSchema = z.object({ client_email: z.email(), private_key: z.string().min(100) });
+const oauthSchema = z.object({ client_id: z.string().endsWith(".apps.googleusercontent.com"), client_secret: z.string().min(1), refresh_token: z.string().min(1) });
+const pageSchema = z.object({
+  nextPageToken: z.string().optional(),
+  files: z.array(z.object({
+    id: z.string().regex(folderIdPattern), name: z.string(), size: z.string().optional(), md5Checksum: z.string().optional(),
+  })).default([]),
+});
+let cachedToken: { value: string; expiresAt: number } | undefined;
+
+export async function initializeHostedDriveIntake(db: Database) {
+  await db.transaction(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(724040)");
+    await tx.query(`CREATE TABLE IF NOT EXISTS hosted_drive_scan (
+      folder_id text PRIMARY KEY, cursor text, leased_until timestamptz, lease_token text
+    );
+    CREATE TABLE IF NOT EXISTS hosted_drive_import (
+      file_id text PRIMARY KEY, revision text NOT NULL, resume_id text NOT NULL REFERENCES private_resumes(id),
+      candidate_id text NOT NULL REFERENCES records(id)
+    );
+    ALTER TABLE hosted_drive_scan ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE hosted_drive_import ENABLE ROW LEVEL SECURITY;
+    REVOKE ALL ON TABLE hosted_drive_scan, hosted_drive_import FROM PUBLIC, anon, authenticated;`);
+  });
+}
+
+function serviceAccountGrant(credentialsJson: string) {
+  const credentials = credentialsSchema.parse(JSON.parse(credentialsJson));
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const claims = encode({ alg: "RS256", typ: "JWT" }) + "." + encode({
+    iss: credentials.client_email,
+    scope: "https://www.googleapis.com/auth/drive.readonly",
+    aud: tokenEndpoint,
+    iat: now,
+    exp: now + 3600,
+  });
+  const signature = createSign("RSA-SHA256").update(claims).sign(credentials.private_key, "base64url");
+  return new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: claims + "." + signature });
+}
+
+async function accessToken(credentialsJson: string, oauth: boolean) {
+  if (cachedToken && cachedToken.expiresAt > Date.now() + 60000) return cachedToken.value;
+  const body = oauth
+    ? new URLSearchParams({ grant_type: "refresh_token", ...oauthSchema.parse(JSON.parse(credentialsJson)) })
+    : serviceAccountGrant(credentialsJson);
+  const response = await fetch(tokenEndpoint, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(15000), body,
+  });
+  if (!response.ok) throw new Error("Drive authorization failed");
+  const token = z.object({ access_token: z.string(), expires_in: z.number() }).parse(await response.json());
+  cachedToken = { value: token.access_token, expiresAt: Date.now() + 1000 * token.expires_in };
+  return token.access_token;
+}
+
+async function importFile(db: Database, token: string, file: z.infer<typeof pageSchema>["files"][number]) {
+  const size = Number(file.size);
+  const revision = file.md5Checksum;
+  if (!Number.isInteger(size) || size <= 0 || size > maxBytes || !revision || !/^[a-f0-9]{32}$/i.test(revision)) return;
+  if ((await db.query("SELECT 1 FROM hosted_drive_import WHERE file_id=$1 AND revision=$2", [file.id, revision])).rows.length) return;
+
+  const response = await fetch(driveFiles + "/" + encodeURIComponent(file.id) + "?alt=media&supportsAllDrives=true", {
+    headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok || !response.body) throw new Error("Drive file download failed");
+  const chunks: Uint8Array[] = [];
+  const reader = response.body.getReader();
+  let length = 0;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    length += next.value.byteLength;
+    if (length > size) {
+      await reader.cancel();
+      return;
+    }
+    chunks.push(next.value);
+  }
+  const bytes = Buffer.concat(chunks);
+  if (bytes.length !== size || bytes.subarray(0, 5).toString() !== "%PDF-" ||
+      createHash("md5").update(bytes).digest("hex") !== revision) return;
+  const filename = file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 255);
+  let text = "";
+  try {
+    const parsed = await extractPdf(bytes);
+    text = [parsed.header, ...parsed.chunks.filter(({ page }) => page > 1).map(({ text }) => text)].join("\n").slice(0, 30000);
+  } catch {
+    // Keep a file that could not be parsed available to the recruiter.
+  }
+  const meta = extractMetadata(filename, text);
+  await db.transaction(async (tx) => {
+    await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["drive-resume:" + file.id]);
+    const prior = (await tx.query<{ revision: string; resume_id: string; candidate_id: string }>(
+      "SELECT revision,resume_id,candidate_id FROM hosted_drive_import WHERE file_id=$1", [file.id],
+    )).rows[0];
+    if (prior?.revision === revision) return;
+    const resumeId = prior?.resume_id ?? randomUUID();
+    const candidateId = prior?.candidate_id ?? randomUUID();
+    if (prior) {
+      await tx.query("SELECT id FROM private_resumes WHERE id=$1 FOR UPDATE", [resumeId]);
+      if ((await tx.query("SELECT 1 FROM hosted_resume_ingest WHERE resume_id=$1 AND state='processing' AND lease_until>now()", [resumeId])).rows.length) return;
+      const retired = (await tx.query("DELETE FROM hosted_resume_ingest WHERE resume_id=$1 RETURNING resume_hash", [resumeId])).rows[0];
+      if (retired?.resume_hash) await tx.query("DELETE FROM indexed_resume WHERE hash=$1", [retired.resume_hash]);
+    }
+    await tx.query(`INSERT INTO private_resumes(id,bytes) VALUES($1,$2)
+      ON CONFLICT(id) DO UPDATE SET bytes=EXCLUDED.bytes`, [resumeId, bytes]);
+    await tx.query(`INSERT INTO records(id,kind,data) VALUES($1,'resume',$2),($3,'candidate',$4)
+      ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data`, [
+      resumeId, JSON.stringify({ candidateId, filename, size, type: "pdf", classification: "confidential" }),
+      candidateId, JSON.stringify({
+        name: meta.candidateName, email: meta.email, phone: resumePhone(text.slice(0, 1800)), title: meta.title,
+        skills: meta.skills, experience: text, resumeId, source: "private_drive", classification: "confidential",
+        status: "Needs recruiter review",
+      }),
+    ]);
+    await tx.query(`INSERT INTO hosted_drive_import(file_id,revision,resume_id,candidate_id) VALUES($1,$2,$3,$4)
+      ON CONFLICT(file_id) DO UPDATE SET revision=EXCLUDED.revision`, [file.id, revision, resumeId, candidateId]);
+  });
+}
+
+export async function scanHostedDrive(db: Database) {
+  const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
+  const oauth = process.env.TALENTOR_HOSTED_DRIVE_OAUTH_JSON;
+  const credentials = oauth || process.env.TALENTOR_HOSTED_DRIVE_SERVICE_ACCOUNT_JSON;
+  if (!folder || !credentials) return;
+  if (!folderIdPattern.test(folder)) throw new Error("Invalid hosted Drive folder");
+  const lease = randomUUID();
+  const scan = (await db.query<{ cursor: string | null }>(`
+    INSERT INTO hosted_drive_scan(folder_id,leased_until,lease_token) VALUES($1,now()+interval '4 minutes',$2)
+    ON CONFLICT(folder_id) DO UPDATE SET leased_until=EXCLUDED.leased_until,lease_token=EXCLUDED.lease_token
+    WHERE hosted_drive_scan.leased_until IS NULL OR hosted_drive_scan.leased_until<now()
+    RETURNING cursor`, [folder, lease])).rows[0];
+  if (!scan) return;
+  let cursor = scan.cursor;
+  try {
+    const token = await accessToken(credentials, Boolean(oauth));
+    const query = new URLSearchParams({
+      q: "'" + folder + "' in parents and trashed=false and mimeType='application/pdf'",
+      fields: "nextPageToken,files(id,name,size,md5Checksum)", pageSize: "10",
+      supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+      ...(cursor ? { pageToken: cursor } : {}),
+    });
+    const response = await fetch(driveFiles + "?" + query, {
+      headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 400 && cursor) { cursor = null; return; }
+    if (!response.ok) throw new Error("Drive listing failed");
+    const page = pageSchema.parse(await response.json());
+    for (const file of page.files) await importFile(db, token, file);
+    cursor = page.nextPageToken ?? null;
+  } catch {
+    console.warn("The private Drive scan is temporarily unavailable.");
+  } finally {
+    await db.query("UPDATE hosted_drive_scan SET cursor=$3,leased_until=NULL,lease_token=NULL WHERE folder_id=$1 AND lease_token=$2", [folder, lease, cursor]);
+  }
+}

@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Express } from "express";
 import { audit, type Database } from "./db.js";
 import { requireRole } from "./auth.js";
-import { config } from "./config.js";
+import { agentServerEnabled, config } from "./config.js";
 import { discoveryTick } from "./discovery.js";
 import { fetchPublicBoard, type Input } from "./sources.js";
 import { redactDiscovery, type DiscoveryTrace } from "./discovery-transport.js";
@@ -449,7 +449,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
   app.put("/api/discovery/auto", async (req,res) => {
     access(res.locals.user.role);
     const {enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body);
-    if(enabled && !cloudQueueEnabled()) throw fail("Automatic search requires the Vercel queue",503);
+    if (enabled && !cloudQueueEnabled() && !agentServerEnabled()) throw fail("Automatic search requires a hosted worker", 503);
     await db.query("INSERT INTO discovery_auto(actor,enabled,next_run_at) VALUES($1,$2,now()) ON CONFLICT(actor) DO UPDATE SET enabled=$2,next_run_at=now(),last_error=NULL",[res.locals.user.id,enabled]);
     res.json({enabled});
   });
@@ -470,7 +470,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
         model: process.env.DISCOVERY_GEMINI_MODEL || config.model,
       },
       workerRequired: process.env.VERCEL === "1" && !cloudQueueEnabled(),
-      execution: cloudQueueEnabled() ? "vercel_queue" : "local_worker",
+      execution: agentServerEnabled() ? "langsmith" : cloudQueueEnabled() ? "vercel_queue" : "local_worker",
       workerEnabled: cloudQueueEnabled() || process.env.WORKER_ENABLED !== "false",
     });
   });

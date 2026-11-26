@@ -6,6 +6,7 @@ export const root =
     ? process.cwd()
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 dotenv.config({ path: path.join(root, ".env"), quiet: true });
+export const agentServerEnabled = () => process.env.TALENTOR_AGENT_SERVER === "true";
 export const config = {
   port: Number(process.env.PORT || 4100),
   mode: process.env.DATABASE_MODE || "embedded",
