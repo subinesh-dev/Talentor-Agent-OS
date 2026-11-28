@@ -268,11 +268,11 @@ export async function previewRecruitmentPost(db: Database, jobId: string) {
   if (agentServerEnabled()) {
     assertConfirmedPost(job);
     const saved = (await db.query("SELECT draft FROM hosted_job_outputs WHERE job_id=$1", [jobId])).rows[0]?.draft;
-    if (saved) return { ...saved, serviceAgreed: job.serviceAgreed === true };
+    if (saved) return { ...saved, serviceAgreed: job.serviceAgreed === true, preparedByAgent: true };
   }
   if (!agentServerEnabled() && (!process.argv.includes("--local-dev") || process.env.VERCEL || process.env.NODE_ENV === "production")) {
     assertConfirmedPost(job);
-    return buildRecruitmentPost(job, jobId);
+    return { ...buildRecruitmentPost(job, jobId), preparedByAgent: false };
   }
   const started = Date.now();
   let draft: ReturnType<typeof buildRecruitmentPost> | undefined;
@@ -294,7 +294,7 @@ export async function previewRecruitmentPost(db: Database, jobId: string) {
     await graph.invoke({});
     if (!draft) throw new Error("Recruitment draft was not prepared.");
     recordPostDraft(started, true);
-    return draft;
+    return { ...draft, preparedByAgent: false };
   } catch (error) {
     recordPostDraft(started, false);
     throw error;

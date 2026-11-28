@@ -229,7 +229,15 @@ export async function saveRecords(
         ["candidateId", "candidate"],
         ["resumeId", "resume"],
       ]) {
-        if (r.data[key] && lookup.get(r.data[key])?.kind !== kind)
+        if (
+          r.data[key] &&
+          lookup.get(r.data[key])?.kind !== kind &&
+          !(
+            r.kind === "placement" &&
+            key === "candidateId" &&
+            old?.data?.source === "agent_match"
+          )
+        )
           fail("Unknown " + key + " reference");
       }
       if (

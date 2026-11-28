@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "./db.js";
+import { activeHostedDriveFolder, activeHostedResumeHashes, hostedResumeInScope } from "./hosted-drive-scope.js";
 import type { ResumeIndexController } from "./app.js";
 import { extractPdf, loadEmbedder, resumeChunks, runMatchEvidenceAgent, saveResumeVectors } from "./resume-index.js";
 
@@ -29,9 +30,9 @@ export async function indexHostedResume(db: Database) {
       "FROM private_resumes p JOIN records r ON r.id=p.id AND r.kind='resume'",
       "JOIN records c ON c.id=r.data->>'candidateId' AND c.kind='candidate' AND (c.data->>'consent'='true' OR EXISTS (SELECT 1 FROM hosted_drive_import d WHERE d.candidate_id=c.id AND d.resume_id=p.id))",
       "LEFT JOIN hosted_resume_ingest s ON s.resume_id=p.id",
-      "WHERE s.resume_id IS NULL OR (s.state='processing' AND s.lease_until<now())",
-      "ORDER BY p.created_at, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED",
-    ].join(" "));
+      "WHERE (s.resume_id IS NULL OR (s.state='processing' AND s.lease_until<now())) AND " + hostedResumeInScope("$2"),
+      "ORDER BY COALESCE(r.data->>'sourceDriveFolderId'=$1::text,false) DESC, p.created_at, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED",
+    ].join(" "), [process.env.TALENTOR_HOSTED_DRIVE_PRIORITY_FOLDER_ID || null, activeHostedDriveFolder()]);
     const row = rows[0];
     if (row) {
       await tx.query([
@@ -42,7 +43,7 @@ export async function indexHostedResume(db: Database) {
     }
     return row;
   });
-  if (!resume) return false;
+  if (!resume) return "idle";
   let chunks: ReturnType<typeof resumeChunks>;
   try {
     chunks = resume.type === "pdf"
@@ -51,7 +52,7 @@ export async function indexHostedResume(db: Database) {
     if (!chunks.some(({ text }) => text.trim())) throw new Error("Missing text");
   } catch {
     await db.query("UPDATE hosted_resume_ingest SET state='unreadable',lease_token=NULL,lease_until=NULL WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease]);
-    return false;
+    return "unreadable";
   }
   const hash = createHash("sha256").update(resume.id).digest("hex");
   let stage = "model loading";
@@ -68,23 +69,26 @@ export async function indexHostedResume(db: Database) {
     throw new Error("The hosted embedding step failed during " + stage + hint + ".");
   }
   await db.query("UPDATE hosted_resume_ingest SET state='indexed',resume_hash=$3,lease_token=NULL,lease_until=NULL WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease, hash]);
-  return true;
+  return "indexed";
+}
+
+export async function readHostedResumeStatus(db: Database) {
+  const { rows } = await db.query<{ indexed: number; chunks: number; failed: number; pending: number }>([
+    "WITH eligible AS (SELECT s.state,s.resume_hash FROM private_resumes p JOIN records r ON r.id=p.id AND r.kind='resume'",
+    "JOIN records c ON c.id=r.data->>'candidateId' AND c.kind='candidate' AND (c.data->>'consent'='true' OR EXISTS (SELECT 1 FROM hosted_drive_import d WHERE d.candidate_id=c.id AND d.resume_id=p.id))",
+    "LEFT JOIN hosted_resume_ingest s ON s.resume_id=p.id WHERE " + hostedResumeInScope("$1") + ")",
+    "SELECT count(*) FILTER (WHERE state='indexed')::int AS indexed,",
+    "(SELECT count(*)::int FROM resume_chunk rc WHERE $1::text IS NULL OR EXISTS (SELECT 1 FROM eligible e WHERE e.resume_hash=rc.resume_hash AND e.state='indexed')) AS chunks,",
+    "count(*) FILTER (WHERE state='unreadable')::int AS failed,",
+    "count(*) FILTER (WHERE state IS NULL OR state='processing')::int AS pending FROM eligible",
+  ].join(" "), [activeHostedDriveFolder()]);
+  const counts = rows[0];
+  return { ...counts, source: "hosted", state: counts.pending ? "Indexing" : "Ready" };
 }
 
 export function hostedResumeIndex(db: Database): ResumeIndexController {
   return {
-    async status() {
-      const { rows } = await db.query<{ indexed: number; chunks: number; failed: number; pending: number }>([
-        "SELECT (SELECT count(*)::int FROM hosted_resume_ingest WHERE state='indexed') AS indexed,",
-        " (SELECT count(*)::int FROM resume_chunk) AS chunks,",
-        " (SELECT count(*)::int FROM hosted_resume_ingest WHERE state='unreadable') AS failed,",
-        " (SELECT count(*)::int FROM private_resumes p JOIN records r ON r.id=p.id AND r.kind='resume'",
-        "   JOIN records c ON c.id=r.data->>'candidateId' AND c.kind='candidate' AND (c.data->>'consent'='true' OR EXISTS (SELECT 1 FROM hosted_drive_import d WHERE d.candidate_id=c.id AND d.resume_id=p.id))",
-        "   LEFT JOIN hosted_resume_ingest s ON s.resume_id=p.id WHERE s.state IS NULL OR s.state='processing') AS pending",
-      ].join(" "));
-      const counts = rows[0];
-      return { ...counts, source: "hosted", state: counts.pending ? "Indexing" : "Ready" };
-    },
+    status: () => readHostedResumeStatus(db),
     async openResume(hash) {
       const { rows } = await db.query<{ bytes: Buffer; type: string }>([
         "SELECT p.bytes, r.data->>'type' AS type FROM hosted_resume_ingest s",
@@ -93,6 +97,6 @@ export function hostedResumeIndex(db: Database): ResumeIndexController {
       ].join(" "), [hash]);
       return rows[0] ? { bytes: Buffer.from(rows[0].bytes), pdf: rows[0].type === "pdf" } : null;
     },
-    matchJob: (job, topK = 10) => runMatchEvidenceAgent(db, job, topK),
+    matchJob: async (job, topK = 10) => runMatchEvidenceAgent(db, job, topK, await activeHostedResumeHashes(db)),
   };
 }

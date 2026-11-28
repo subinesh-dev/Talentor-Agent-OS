@@ -54,13 +54,13 @@ test('targeted deliveries cannot claim another run or bypass live leases; recove
  await db.query("UPDATE discovery_chat_runs SET created_at=now()-interval '2 hours',lease_until=now()-interval '1 minute' WHERE id=$1",[id]);let sent=0;await recoverDiscoveryQueue(db,async()=>{sent++;return{}});assert.equal(sent,0);assert.equal((await db.query('SELECT status FROM discovery_chat_runs WHERE id=$1',[id])).rows[0].status,'failed');
  }finally{await db.close()}
 });
-test('only public boards and Mindcase are active, removed providers cannot be created or fetched',async()=>{
+test('Mindcase is the only provider and Greenhouse requires a supplied employer board',async()=>{
  const db=await openDb(true);await migrate(db);try{
- assert.deepEqual(discoveryCapabilities().map(x=>x.provider).sort(),['ashby','greenhouse','lever','mindcase']);
- for(const provider of ['jsearch','mantiks','jooble','serpapi','enrichlayer']){
+ assert.deepEqual(discoveryCapabilities().map(x=>x.provider).sort(),['mindcase']);
+ for(const provider of ['greenhouse','lever','ashby','jsearch','mantiks','jooble','serpapi','enrichlayer']){
  await assert.rejects(()=>addSource(db,{provider,board:'jobs'},user));await assert.rejects(()=>fetchPublicBoard({provider,board:'jobs'} as any));
  }
- const plan={reply:'Read public board',clarification:false,searches:[{provider:'lever',board:'example',keyword:'jobs',location:'Singapore',maxJobs:1,companyDomain:'',searchId:'',windowDays:30}]};
- assert.equal(validateSearchPlan(plan,'Find 1 job on Lever board example in Singapore').searches[0].board,'example');assert.throws(()=>validateSearchPlan(plan,'Find 1 job on Lever in Singapore'),/board slug/);
+ const plan={reply:'Read public board',clarification:false,searches:[{provider:'mindcase',source:'greenhouse',board:'example',keyword:'jobs',location:'Singapore',maxJobs:1,companyDomain:'',searchId:'',windowDays:30}]};
+ assert.equal(validateSearchPlan(plan,'Find 1 job using Mindcase on Greenhouse board example in Singapore').searches[0].board,'example');assert.throws(()=>validateSearchPlan(plan,'Find 1 job using Mindcase on Greenhouse in Singapore'),/Supply the Greenhouse employer board/);
  }finally{await db.close()}
 });

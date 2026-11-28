@@ -256,10 +256,12 @@ export async function matchJobToResumes(
   topK = 10,
   customEmbed?: Embed,
   includeUnverified = false,
+  eligibleHashes?: string[],
 ): Promise<CandidateMatchResult[]> {
   const hasResumes = (
     await db.query<{ present: boolean }>(
-      "SELECT EXISTS (SELECT 1 FROM resume_chunk) AS present",
+      "SELECT EXISTS (SELECT 1 FROM resume_chunk WHERE $1::text[] IS NULL OR resume_hash=ANY($1::text[])) AS present",
+      [eligibleHashes ?? null],
     )
   ).rows[0].present;
   if (!hasResumes) return [];
@@ -315,13 +317,15 @@ export async function matchJobToResumes(
       `
     WITH semantic AS (
       SELECT resume_hash, row_number() OVER (ORDER BY min(embedding <=> $1::vector), resume_hash) AS rank
-      FROM resume_chunk GROUP BY resume_hash ORDER BY rank LIMIT $2
+      FROM resume_chunk WHERE $5::text[] IS NULL OR resume_hash=ANY($5::text[])
+      GROUP BY resume_hash ORDER BY rank LIMIT $2
     ), terms AS (
       SELECT CASE WHEN $4 THEN websearch_to_tsquery('english', term) ELSE plainto_tsquery('english', term) END AS query FROM unnest($3::text[]) AS term
     ), lexical AS (
       SELECT c.resume_hash,
         row_number() OVER (ORDER BY max(ts_rank_cd(to_tsvector('english', c.body), t.query)) DESC, c.resume_hash) AS rank
       FROM terms t JOIN resume_chunk c ON to_tsvector('english', c.body) @@ t.query
+      WHERE $5::text[] IS NULL OR c.resume_hash=ANY($5::text[])
       GROUP BY c.resume_hash ORDER BY rank LIMIT $2
     ), pool AS (
       SELECT COALESCE(s.resume_hash, l.resume_hash) AS resume_hash,
@@ -343,7 +347,7 @@ export async function matchJobToResumes(
       [query, poolSize, includeUnverified ? [job.title, ...lexicalRequirements.map((criterion) =>
         (criterion.match(/[\p{L}][\p{L}\d]*/gu) ?? []).filter((word) => word.length >= 3 &&
           !/^(?:experience|with|such|related|hands|modern|years|work|using|skills|programming|development)$/i.test(word)).join(" OR "),
-      )] : [job.title, ...lexicalRequirements], includeUnverified],
+      )] : [job.title, ...lexicalRequirements], includeUnverified, eligibleHashes ?? null],
     )
   ).rows;
   if (!candidates.length) return [];
@@ -456,7 +460,10 @@ export async function listIndexedCandidates(db: PGlite, query: string, offset: n
     return {
       total: count.rows[0].total,
       items: page.rows.map(({ header, ...item }) => ({
-        ...item, filename: localResumeName(item.filename), phone: resumePhone(header ?? ""),
+        ...item,
+        filename: localResumeName(item.filename),
+        phone: resumePhone(header ?? ""),
+        excerpt: (header ?? "").replace(/\s+/g, " ").trim().slice(0, 1400),
       })),
     };
   });
@@ -464,7 +471,7 @@ export async function listIndexedCandidates(db: PGlite, query: string, offset: n
 
 const MatchAgentState = Annotation.Root({ matchesReturned: Annotation<number>() });
 
-export async function runMatchEvidenceAgent(db: VectorStore, job: MatchJob, topK: number) {
+export async function runMatchEvidenceAgent(db: VectorStore, job: MatchJob, topK: number, eligibleHashes?: string[]) {
   const started = Date.now();
   let candidates: CandidateMatchResult[] = [];
   const titleOnly = job.requirements.length === 1 &&
@@ -473,7 +480,7 @@ export async function runMatchEvidenceAgent(db: VectorStore, job: MatchJob, topK
   try {
     const graph = new StateGraph(MatchAgentState)
       .addNode("search_resume_index", async () => {
-        candidates = await matchJobToResumes(db, job, topK);
+        candidates = await matchJobToResumes(db, job, topK, undefined, false, eligibleHashes);
         return { matchesReturned: candidates.length };
       })
       .addNode("check_role_evidence", () => {

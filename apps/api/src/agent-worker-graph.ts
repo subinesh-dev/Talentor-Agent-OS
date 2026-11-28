@@ -1,57 +1,84 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { agentDatabase } from "./agent-server-db.js";
-import { tickDiscoveryAuto } from "./discovery-auto.js";
-import { discoveryChatTick } from "./discovery-chat.js";
-import { discoveryTick } from "./discovery.js";
+import { buildJobDiscoveryGraph } from "./job-discovery-graph.js";
+import { buildCandidateIntakeGraph } from "./candidate-intake-graph.js";
+import { buildJobPostDraftingGraph } from "./job-post-drafting-graph.js";
+import { buildMatchEvidenceGraph } from "./match-evidence-graph.js";
+import { invokeDevWorkflow } from "./dev-workflow-trace.js";
 import { tick } from "./workflow.js";
-import { indexHostedResume } from "./hosted-resumes.js";
-import { randomUUID } from "node:crypto";
-import { scanHostedDrive } from "./hosted-drive.js";
-import { matchConfirmedJob, prepareConfirmedJobDrafts } from "./hosted-job-outputs.js";
 
-const WorkerState = Annotation.Root({ completed: Annotation<boolean>(), matchesReviewed: Annotation<number>(), matchesSaved: Annotation<number>() });
+type Status = "completed" | "failed";
+type Step = "discovery" | "recruitment_queue" | "intake" | "drafting" | "match";
+const State = Annotation.Root({
+  scheduleMode: Annotation<"discovery" | "maintenance">(),
+  steps: Annotation<Partial<Record<Step, Status>>>({
+    reducer: (previous, next) => ({ ...previous, ...next }),
+    default: () => ({}),
+  }),
+  completed: Annotation<boolean>(),
+  matchesReviewed: Annotation<number>(),
+  matchesSaved: Annotation<number>(),
+});
+const metadata = { purpose: "talentor-coordinator-schedule" };
 
-// Keep job details, credentials, and candidate data inside database-backed nodes.
-export const graph = new StateGraph(WorkerState)
-  .addNode("queue_due_searches", async () => {
-    await tickDiscoveryAuto(await agentDatabase());
-    return {};
+// The Agent Server attaches checkpoints to exported Studio graphs. Each inline run
+// uses its own compiled graph and does not share the Studio thread's checkpointer.
+const discovery = buildJobDiscoveryGraph();
+const intake = buildCandidateIntakeGraph();
+const drafting = buildJobPostDraftingGraph();
+const match = buildMatchEvidenceGraph();
+
+async function runStep<T>(step: Step, run: () => Promise<T>) {
+  try {
+    const result = await run();
+    return { steps: { [step]: "completed" as const }, result };
+  } catch {
+    console.warn(`Talentor Coordinator could not complete ${step} in dev.`);
+    return { steps: { [step]: "failed" as const } };
+  }
+}
+
+export const graph = new StateGraph(State)
+  .addNode("run_job_discovery", async () => {
+    const { steps } = await runStep("discovery", () =>
+      invokeDevWorkflow("discovery", { runName: "Scheduled job discovery", metadata },
+        (config) => discovery.invoke({ request: { operation: "scheduled" } }, config)));
+    return { steps };
   })
-  .addNode("process_job_discovery", async () => {
-    const db = await agentDatabase();
-    await discoveryChatTick(db);
-    await discoveryTick(db);
-    return {};
+  .addNode("process_recruitment_queue", async () => {
+    const { steps } = await runStep("recruitment_queue", async () => tick(await agentDatabase()));
+    return { steps };
   })
-  .addNode("process_recruitment_tasks", async () => {
-    await tick(await agentDatabase());
-    return {};
+  .addNode("run_job_post_drafting", async () => {
+    const { steps } = await runStep("drafting", () =>
+      invokeDevWorkflow("drafting", { runName: "Scheduled job post drafting", metadata },
+        (config) => drafting.invoke({}, config)));
+    return { steps };
   })
-  .addNode("scan_private_drive", async () => {
-    await scanHostedDrive(await agentDatabase());
-    return {};
+  .addNode("run_candidate_intake", async () => {
+    const { steps, result } = await runStep("intake", () =>
+      invokeDevWorkflow("intake", { runName: "Scheduled candidate intake", metadata },
+        (config) => intake.invoke({}, config)));
+    return { steps: result?.driveScan?.status === "failed" ? { intake: "failed" as const } : steps };
   })
-  .addNode("index_private_resume", async () => {
-    const db = await agentDatabase();
-    for (let indexed = 0; indexed < 4; indexed++) {
-      if (!(await indexHostedResume(db))) break;
-    }
-    return {};
+  .addNode("run_match_backup", async () => {
+    const { steps, result } = await runStep("match", () =>
+      invokeDevWorkflow("match", { runName: "Scheduled match backup", metadata },
+        (config) => match.invoke({}, config)));
+    return { steps, matchesReviewed: result?.matchesReviewed ?? 0, matchesSaved: result?.matchesSaved ?? 0 };
   })
-  .addNode("prepare_confirmed_job_drafts", async () => {
-    await prepareConfirmedJobDrafts(await agentDatabase());
-    return {};
-  })
-  .addNode("match_confirmed_jobs", async () => {
-    const result = await matchConfirmedJob(await agentDatabase(), randomUUID());
-    return { completed: true, matchesReviewed: result?.reviewed ?? 0, matchesSaved: result?.saved ?? 0 };
-  })
-  .addEdge(START, "queue_due_searches")
-  .addEdge("index_private_resume", "match_confirmed_jobs")
-  .addEdge("match_confirmed_jobs", END)
-  .addEdge("queue_due_searches", "process_job_discovery")
-  .addEdge("process_job_discovery", "process_recruitment_tasks")
-  .addEdge("process_recruitment_tasks", "prepare_confirmed_job_drafts")
-  .addEdge("prepare_confirmed_job_drafts", "scan_private_drive")
-  .addEdge("scan_private_drive", "index_private_resume")
+  .addNode("report_cycle", ({ steps }) => ({
+    completed: Object.values(steps).every((status) => status === "completed"),
+  }))
+  .addConditionalEdges(START, ({ scheduleMode }) =>
+    scheduleMode === "maintenance" ? "process_recruitment_queue" : "run_job_discovery",
+    ["process_recruitment_queue", "run_job_discovery"])
+  .addConditionalEdges("run_job_discovery", ({ scheduleMode }) =>
+    scheduleMode === "discovery" ? "report_cycle" : "process_recruitment_queue",
+    ["report_cycle", "process_recruitment_queue"])
+  .addEdge("process_recruitment_queue", "run_job_post_drafting")
+  .addEdge("run_job_post_drafting", "run_candidate_intake")
+  .addEdge("run_candidate_intake", "run_match_backup")
+  .addEdge("run_match_backup", "report_cycle")
+  .addEdge("report_cycle", END)
   .compile();

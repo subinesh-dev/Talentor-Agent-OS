@@ -1,9 +1,13 @@
+import { initializeRecruiterWorkflowActions } from "./recruiter-workflow-actions.js";
+import { initializeCandidateSourcing } from "./candidate-sourcing.js";
 import { openDb, migrate, type Database } from "./db.js";
 import { bootstrap } from "./bootstrap.js";
 import { initializeHostedResumeIndex } from "./hosted-resumes.js";
 import { initializeMatchScorecards } from "./job-match-scorecard.js";
 import { initializeHostedJobOutputs } from "./hosted-job-outputs.js";
 import { initializeHostedDriveIntake } from "./hosted-drive.js";
+import { initializeRecruiterWorkspace } from "./recruiter-workspace.js";
+import { initializeJobShortlist } from "./job-shortlist.js";
 
 let connection: Promise<Database> | undefined;
 
@@ -26,8 +30,12 @@ export function agentDatabase() {
       await bootstrap(db);
       await initializeHostedResumeIndex(db);
       await initializeHostedJobOutputs(db);
+      await initializeJobShortlist(db);
+      await initializeRecruiterWorkspace(db);
+      await initializeRecruiterWorkflowActions(db);
       await initializeMatchScorecards(db);
       await initializeHostedDriveIntake(db);
+      await initializeCandidateSourcing(db);
       return db;
     } catch (error) {
       await db.close();

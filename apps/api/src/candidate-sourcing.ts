@@ -1,0 +1,208 @@
+import { randomUUID } from "node:crypto";
+import type { Express } from "express";
+import { z } from "zod";
+import { requireRole } from "./auth.js";
+import { agentServerEnabled } from "./config.js";
+import type { Database } from "./db.js";
+import { buildCandidateSearch, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
+import { assessLinkedInCandidate } from "./candidate-sourcing-match.js";
+
+const enabled = () => agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
+export const linkedinCandidateSearchEnabled = () => enabled() && process.env.TALENTOR_LINKEDIN_SOURCING_DEV === "true";
+const validId = z.string().min(1).max(150);
+const stages = z.enum(["results", "review", "confirmed"]);
+
+export async function initializeCandidateSourcing(db: Database) {
+  if (!enabled()) return;
+  await db.transaction(async tx => {
+    if (db.mode === "postgres") await tx.query("SELECT pg_advisory_xact_lock(724055)");
+    const statements = `
+      CREATE TABLE IF NOT EXISTS candidate_sourcing_runs (
+        id text PRIMARY KEY, job_id text NOT NULL REFERENCES records(id), scorecard_revision int NOT NULL,
+        params jsonb NOT NULL, criteria jsonb NOT NULL, status text NOT NULL DEFAULT 'queued',
+        remote_id text, idempotency_key text NOT NULL, lease_token text, lease_until timestamptz,
+        error text, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+        UNIQUE(job_id, scorecard_revision)
+      );
+      CREATE TABLE IF NOT EXISTS candidate_sourcing_results (
+        job_id text NOT NULL REFERENCES records(id), source_id text NOT NULL, profile jsonb NOT NULL,
+        assessment jsonb NOT NULL, scorecard_revision int NOT NULL, stage text NOT NULL DEFAULT 'results',
+        created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY(job_id,source_id)
+      );
+      CREATE TABLE IF NOT EXISTS talent_drive_stages (
+        candidate_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+        stage text NOT NULL DEFAULT 'results', updated_at timestamptz NOT NULL DEFAULT now()
+      );
+      ALTER TABLE talent_drive_stages ENABLE ROW LEVEL SECURITY;
+      REVOKE ALL ON TABLE talent_drive_stages FROM PUBLIC;
+      ALTER TABLE candidate_sourcing_runs ADD COLUMN IF NOT EXISTS diagnostics jsonb NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE candidate_sourcing_runs ENABLE ROW LEVEL SECURITY;
+      ALTER TABLE candidate_sourcing_results ENABLE ROW LEVEL SECURITY;
+      REVOKE ALL ON TABLE candidate_sourcing_runs,candidate_sourcing_results FROM PUBLIC;
+    `;
+    for (const statement of statements.split(";").map(value => value.trim()).filter(Boolean)) {
+      await tx.query(statement);
+    }
+    if (db.mode === "postgres") await tx.query("REVOKE ALL ON TABLE candidate_sourcing_runs,candidate_sourcing_results,talent_drive_stages FROM anon,authenticated");
+  });
+}
+
+export async function enqueueCandidateSearches(db: Database) {
+  if (!linkedinCandidateSearchEnabled()) return 0;
+  const jobs = (await db.query(`
+    SELECT r.id,r.data,s.revision,s.criteria
+    FROM records r JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards
+      WHERE job_id=r.id ORDER BY revision DESC LIMIT 1) s ON true
+    WHERE r.kind='job' AND r.data->>'vacancyConfirmed'='true'
+      AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
+      AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+      AND jsonb_array_length(s.criteria->'mustHaves')>0
+      AND NOT EXISTS (SELECT 1 FROM candidate_sourcing_runs q WHERE q.job_id=r.id AND q.scorecard_revision=s.revision)
+    ORDER BY r.created_at,r.id LIMIT 1
+  `)).rows;
+  const job = jobs[0];
+  if (!job) return 0;
+  const params = buildCandidateSearch(job.data, { criteria: job.criteria });
+  const result = await db.query(
+    "INSERT INTO candidate_sourcing_runs(id,job_id,scorecard_revision,params,criteria,idempotency_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(job_id,scorecard_revision) DO NOTHING RETURNING id",
+    [randomUUID(), job.id, job.revision, JSON.stringify(params), JSON.stringify(job.criteria), randomUUID()],
+  );
+  return result.rows.length;
+}
+
+export async function processCandidateSearch(db: Database, fetcher: typeof fetch = fetch) {
+  if (!linkedinCandidateSearchEnabled()) return false;
+  const key = process.env.MINDCASE_API_KEY;
+  if (!key) throw new Error("Mindcase API key is unavailable.");
+  const token = randomUUID();
+  const run = await db.transaction(async tx => {
+    const row = (await tx.query(`
+      SELECT q.* FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id
+      WHERE q.status IN ('queued','waiting') AND (q.lease_until IS NULL OR q.lease_until<now())
+        AND r.data->>'vacancyConfirmed'='true'
+        AND q.scorecard_revision=(SELECT max(revision) FROM job_match_scorecards WHERE job_id=q.job_id)
+      ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED
+    `)).rows[0];
+    if (!row) return null;
+    await tx.query("UPDATE candidate_sourcing_runs SET status=CASE WHEN remote_id IS NULL THEN 'submitting' ELSE 'waiting' END,lease_token=$2,lease_until=now()+interval '2 minutes',updated_at=now() WHERE id=$1", [row.id,token]);
+    return row;
+  });
+  if (!run) return false;
+  const started = Date.now();
+  try {
+    const endpoint = run.remote_id
+      ? "https://api.mindcase.co/v1/jobs/" + encodeURIComponent(run.remote_id) + "/results"
+      : "https://api.mindcase.co/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15";
+    const response = await fetcher(endpoint, {
+      method: run.remote_id ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(25000),
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "Idempotency-Key": run.idempotency_key },
+      ...(run.remote_id ? {} : { body: JSON.stringify({ params: run.params }) }),
+    });
+    if (!response.ok) throw new Error("Mindcase returned HTTP " + response.status);
+    const body = await response.json() as { job_id?: unknown; status?: unknown; data?: unknown; truncated?: unknown; row_count?: unknown };
+    const remote = typeof body.job_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id) ? body.job_id : run.remote_id;
+    if (body.status === "queued" || body.status === "running") {
+      if (!remote) throw new Error("Mindcase did not return a run identifier.");
+      await db.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status='waiting',lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",[run.id,token,remote]);
+      return true;
+    }
+    if (body.status === "rejected_balance") throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
+    if (body.status === "failed" || body.status === "cancelled") throw new Error("Mindcase search " + body.status + ". Check the provider console.");
+    if (body.status === "completed" && body.row_count === 0 && body.data == null) body.data = [];
+    if (body.status !== "completed" || body.truncated || !Array.isArray(body.data)) throw new Error("Mindcase search did not return complete results.");
+    const rows = body.data;
+    let validProfiles = 0;
+    let openProfiles = 0;
+    await db.transaction(async tx => {
+      const owned = await tx.query("SELECT id FROM candidate_sourcing_runs WHERE id=$1 AND lease_token=$2 FOR UPDATE",[run.id,token]);
+      if (!owned.rows.length) throw new Error("Candidate search lease expired.");
+      for (const raw of rows.slice(0,25)) {
+        const profile = normalizeLinkedInCandidate(raw);
+        if (!profile) continue;
+        validProfiles++;
+        if (profile.openToWork !== true) continue;
+        openProfiles++;
+        const assessment = assessLinkedInCandidate(profile,run.criteria);
+        await tx.query(`
+          INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision)
+          VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(job_id,source_id) DO UPDATE SET profile=EXCLUDED.profile,assessment=EXCLUDED.assessment,
+            scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now()
+        `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision]);
+      }
+      await tx.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status='completed',diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",[run.id,token,remote,JSON.stringify({method:run.remote_id ? "result check" : "new search",httpStatus:response.status,durationMs:Date.now()-started,returned:rows.length,validProfiles,openProfiles})]);
+    });
+    return true;
+  } catch (error) {
+    await db.query("UPDATE candidate_sourcing_runs SET status='failed',error=$3,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+      [run.id,token,error instanceof Error ? error.message.slice(0,200) : "Candidate search failed."]);
+    throw error;
+  }
+}
+
+export function candidateSourcingRoutes(app: Express, db: Database) {
+  app.get("/api/talent-sourcing", async (_req,res) => {
+    if (!enabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role,["admin","recruiter"]);
+    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics,r.data->>'title' AS title,r.data->>'company' AS company
+      FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id ORDER BY q.created_at DESC LIMIT 100`)).rows;
+    const candidates = (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,
+      (SELECT max(revision) FROM job_match_scorecards WHERE job_id=c.job_id) AS current_revision
+      FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
+      WHERE r.data->>'vacancyConfirmed'='true' ORDER BY c.updated_at DESC LIMIT 250`)).rows;
+    const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
+    const drive = (await db.query(`
+      SELECT c.id,c.data->>'name' AS name,c.data->>'title' AS title,
+        c.data->'skills' AS skills,c.data->>'summary' AS summary,
+        r.id AS resume_id,r.data->>'filename' AS filename,
+        COALESCE(s.stage,'results') AS stage
+      FROM records c JOIN records r ON r.id=c.data->>'resumeId' AND r.kind='resume'
+      JOIN hosted_resume_ingest i ON i.resume_id=r.id AND i.state='indexed'
+      LEFT JOIN talent_drive_stages s ON s.candidate_id=c.id
+      WHERE c.kind='candidate' AND c.data->>'source'='private_drive'
+        AND r.data->>'sourceDriveFolderId'=$1
+      ORDER BY c.created_at DESC,c.id LIMIT 250
+    `,[folder])).rows;
+    res.json({runs,candidates,drive,linkedinSearchEnabled:linkedinCandidateSearchEnabled()});
+  });
+  app.post("/api/talent-sourcing/:runId/retry", async (req,res) => {
+    if (!enabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role,["admin","recruiter"]);
+    if (!linkedinCandidateSearchEnabled()) return res.status(409).json({error:"Live LinkedIn searches are paused."});
+    const id=validId.parse(req.params.runId);
+    const updated=await db.query(
+      "UPDATE candidate_sourcing_runs SET status='queued',error=NULL,remote_id=NULL,idempotency_key=$2,updated_at=now() WHERE id=$1 AND status='failed' AND error='Mindcase balance is insufficient. Top up before retrying this search.' RETURNING id",
+      [id,randomUUID()],
+    );
+    if (!updated.rows.length) return res.status(409).json({error:"This search cannot be retried automatically."});
+    return res.json({queued:true});
+  });
+  app.put("/api/talent-sourcing/drive/:candidateId",async (req,res) => {
+    if (!enabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role,["admin","recruiter"]);
+    const candidateId=validId.parse(req.params.candidateId);
+    const {stage}=z.object({stage:stages}).strict().parse(req.body);
+    const folder=process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
+    const updated=await db.query(`
+      INSERT INTO talent_drive_stages(candidate_id,stage)
+      SELECT c.id,$2 FROM records c JOIN records r ON r.id=c.data->>'resumeId'
+      JOIN hosted_resume_ingest i ON i.resume_id=r.id AND i.state='indexed'
+      WHERE c.id=$1 AND c.kind='candidate' AND c.data->>'source'='private_drive'
+        AND r.data->>'sourceDriveFolderId'=$3
+      ON CONFLICT(candidate_id) DO UPDATE SET stage=EXCLUDED.stage,updated_at=now()
+      RETURNING stage
+    `,[candidateId,stage,folder]);
+    if (!updated.rows.length) return res.sendStatus(404);
+    res.json(updated.rows[0]);
+  });
+  app.put("/api/talent-sourcing/:jobId/:sourceId",async (req,res) => {
+    if (!enabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role,["admin","recruiter"]);
+    const jobId=validId.parse(req.params.jobId),sourceId=validId.parse(req.params.sourceId);
+    const {stage}=z.object({stage:stages}).strict().parse(req.body);
+    const updated=await db.query("UPDATE candidate_sourcing_results SET stage=$3,updated_at=now() WHERE job_id=$1 AND source_id=$2 RETURNING stage",[jobId,sourceId,stage]);
+    if (!updated.rows.length) return res.sendStatus(404);
+    res.json(updated.rows[0]);
+  });
+}

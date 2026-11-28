@@ -4,6 +4,58 @@
 .job-count { margin:0; }
 .chart-panel { min-width:0; margin:0; padding:28px; }
 .chart-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+.chart-heading-end { display:flex; align-items:center; gap:14px; flex-wrap:nowrap; justify-content:flex-end; flex-shrink:0; }
+.intake-chart-badge {
+  display:inline-flex;
+  align-items:center;
+  gap:10px;
+  padding:6px 11px 6px 7px;
+  border-radius:var(--ui-corner-radius);
+  background:var(--glass-soft, rgba(255,255,255,.08));
+  border:1px solid var(--line);
+}
+.intake-chart-badge.is-working {
+  border-color:rgba(134,239,172,.5);
+}
+.intake-chart-badge-copy {
+  display:grid;
+  gap:2px;
+  text-align:left;
+}
+.intake-chart-badge-status {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  width:fit-content;
+  padding:1px 7px;
+  border-radius:var(--ui-corner-radius);
+  font-size:10px;
+  font-weight:700;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+  color:var(--muted);
+  background:var(--wash);
+}
+.intake-chart-badge-status[data-status="working"] {
+  color:var(--good);
+  background:var(--good-bg);
+}
+.intake-chart-badge-status[data-status="failed"] {
+  color:var(--bad);
+  background:var(--bad-bg);
+}
+.intake-status-pulse {
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:currentColor;
+}
+.intake-chart-badge-copy strong {
+  font-size:12px;
+  font-weight:600;
+  color:var(--ink);
+  line-height:1.2;
+}
 .chart-heading h2 { font-size:20px; margin:0 0 6px; }
 .chart-heading p:not(.chart-kicker) { margin:0; color:var(--muted); font-size:13px; }
 .chart-kicker { color:var(--muted); font-size:10px; font-weight:700; letter-spacing:.09em; margin:0 0 12px; }
@@ -21,7 +73,5 @@
 @media(max-width:600px) { .job-counts { grid-template-columns:1fr; gap:12px; } .chart-panel { padding:20px; } .chart-heading { flex-wrap:wrap; } .chart-total { text-align:left; } }
 
 .job-counts-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.dashboard-metric-link { padding: 0; color: inherit; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
-.dashboard-index-status { grid-column: 1 / -1; }
 @media (min-width: 601px) and (max-width: 1200px) { .job-counts-four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .job-counts-four { grid-template-columns: 1fr; } }

@@ -1,17 +1,23 @@
 import { useEffect, useState } from "react";
 import { CircleNotch } from "@phosphor-icons/react";
+import {
+  EmployerAvatar,
+} from "./AgentAvatar";
 
 export type JobHistoryRecord = {
   id?: string;
   kind?: string;
   provider?: string;
+  source?: string;
   retrieved_at?: string;
   data?: {
     title?: string;
     company?: string;
+    companyLogoUrl?: string;
     location?: string;
     retrievedAt?: string;
     provider?: string;
+    source?: string;
     discoveryProposalId?: string;
     vacancyConfirmed?: boolean;
     removedByRecruiter?: boolean;
@@ -74,14 +80,16 @@ export function RecentFetchedJobs({ api, records, onResults }: {
     kind === "job" && data?.vacancyConfirmed === true &&
     !data.removedByRecruiter && !data.retiredDiscoveryProvider &&
     Boolean(data.discoveryProposalId || sources[data.provider ?? ""]),
-  )].flatMap(({ id, data, provider, retrieved_at }) => {
+  )].flatMap(({ id, data, retrieved_at }) => {
     const retrievedAt = retrieved_at ?? data?.retrievedAt ?? "";
     const timestamp = Date.parse(retrievedAt);
     if (!id || !data?.title || !Number.isFinite(timestamp)) return [];
     return [{
       id,
       title: data.title,
-      details: [data.company, data.location, sources[provider ?? data.provider ?? ""]].filter(Boolean).join(" · "),
+      company: data.company ?? "",
+      logoUrl: data.companyLogoUrl,
+      details: [data.company, data.location].filter(Boolean).join(" · "),
       retrievedAt,
       timestamp,
     }];
@@ -113,10 +121,18 @@ export function RecentFetchedJobs({ api, records, onResults }: {
       {history && latest.length === 0 && !failed && <p className="muted">Fetched jobs will appear here after a search.</p>}
       {latest.length > 0 && (
         <ul className="discovery-recent-list">
-          {latest.map(({ id, title, details, retrievedAt, timestamp }) => (
+          {latest.map(({ id, title, company, logoUrl, details, retrievedAt, timestamp }) => (
             <li key={id}>
-              <div><strong>{title}</strong>{details && <p>{details}</p>}</div>
-              <time dateTime={retrievedAt}>{dateFormat.format(timestamp)}</time>
+              <div className="discovery-recent-lead">
+                <EmployerAvatar company={company} logoUrl={logoUrl} size={34} />
+                <div>
+                  <strong>{title}</strong>
+                  {details && <p>{details}</p>}
+                </div>
+              </div>
+              <div className="discovery-recent-meta">
+                <time dateTime={retrievedAt}>{dateFormat.format(timestamp)}</time>
+              </div>
             </li>
           ))}
         </ul>

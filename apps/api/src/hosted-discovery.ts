@@ -8,7 +8,7 @@ export function hostedDiscoveryConfigured() {
     !!process.env.LANGSMITH_API_KEY?.trim();
 }
 
-export async function runHostedDiscovery(input: Record<string, unknown>) {
+export async function runHostedDiscovery(input: Record<string, unknown>, graph: "job_discovery" | "job_post_drafting" = "job_discovery") {
   const key = process.env.LANGSMITH_API_KEY?.trim();
   const value = process.env.DISCOVERY_LANGSMITH_URL?.trim();
   if (!hostedDiscoveryConfigured() || !value || !key)
@@ -28,7 +28,7 @@ export async function runHostedDiscovery(input: Record<string, unknown>) {
       redirect: "error",
       signal: AbortSignal.timeout(65000),
       body: JSON.stringify({
-        assistant_id: "job_discovery",
+        assistant_id: graph,
         input: { request: input },
         config: { metadata: { talentor_environment: "development" } },
         on_completion: "delete",

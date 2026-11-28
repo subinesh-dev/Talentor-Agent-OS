@@ -1,20 +1,27 @@
-﻿import {outreachRewriteRoutes} from "./outreach-rewrite.js";
+import {outreachRewriteRoutes} from "./outreach-rewrite.js";
 import { criteriaRevisionRequest, matchCriteria, reviseMatchCriteria } from "./match-criteria.js";
 import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
 import { automaticMatchOutput, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
+import { checkSeekPlayground } from "./seek-playground.js";
+import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
 import { editJobScorecard, scorecardEdit } from "./job-match-scorecard.js";
+import { candidateSourcingRoutes } from "./candidate-sourcing.js";
+import { recruiterWorkspaceRoutes } from "./recruiter-workspace.js";
+import { jobShortlistRoutes } from "./job-shortlist.js";
 import { discoveryCapabilities } from "./discovery-planner.js";
 import { importPublicBoard } from "./sources.js";
 import { searchRoutes, access as mandateAccess } from "./search.js";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import multer from "multer";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { auth, tokenHash, verifyPassword, requireRole } from "./auth.js";
+import { agentOfficeActivityRoutes } from "./agent-office-activity.js";
 import { audit, type Database } from "./db.js";
 import { agentServerEnabled, config } from "./config.js";
 import { jobSheetMirrorStatus } from "./sheets-job-mirror.js";
@@ -70,6 +77,15 @@ export function createApp(
         ? () => resumeIndex.status()
         : undefined;
 
+  function candidateYearsForWorkspace(data: Record<string, unknown>) {
+    if (typeof data.yearsExperience === "number") return data.yearsExperience;
+    if (!agentServerEnabled() || process.env.TALENTOR_IMMEDIATE_MATCH_DEV !== "true" ||
+        typeof data.experience !== "string") return undefined;
+    const profile = data.experience.match(/(?:^|\n)\s*(?:professional summary|career summary|summary|professional profile|profile)\s*[:\n]([^\n]*(?:\n[^\n]+)?)/i)?.[1];
+    const duration = profile?.match(/\b(\d{1,2})\s*\+?\s*years? of (?:professional |work |relevant )?experience\b/i);
+    return duration ? Number(duration[1]) : undefined;
+  }
+
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -86,6 +102,8 @@ export function createApp(
           `http://127.0.0.1:${config.port}`,
           `http://localhost:${config.port}`,
           ...(process.env.APP_ORIGIN ? [process.env.APP_ORIGIN] : []),
+          ...(agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" && process.env.TALENTOR_DEV_WEB_ORIGIN
+            ? [process.env.TALENTOR_DEV_WEB_ORIGIN] : []),
         ].includes(origin)
       )
         return res.status(403).json({ error: "Origin not permitted" });
@@ -327,6 +345,16 @@ export function createApp(
     },
   );
   app.use("/api", auth(db));
+  if (agentServerEnabled() && process.env.TALENTOR_SEEK_DEV_ENABLED === "true") {
+    app.get("/api/integrations/seek/playground",
+      rateLimit({ keyGenerator: requestRateKey, windowMs: 60_000, limit: 6 }),
+      async (_req, res) => {
+        requireRole(res.locals.user.role, ["admin", "recruiter"]);
+        res.setHeader("Cache-Control", "no-store");
+        res.json(await checkSeekPlayground());
+      },
+    );
+  }
   app.get("/api/resume-index", async (_req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     res.json(await resumeIndexStatus?.() ?? { state: "Off" });
@@ -391,6 +419,7 @@ export function createApp(
   });
   discoveryChatRoutes(app, db);
   outreachRewriteRoutes(app,db);
+  agentOfficeActivityRoutes(app);
   discoveryRoutes(app, db);
   app.use("/api/tasks/:id", async (req, res, next) => {
     const t = (
@@ -414,11 +443,18 @@ export function createApp(
     next();
   });
   app.get("/api/workspace", async (_req, res) => {
+    const driveFolder = activeHostedDriveFolder();
     const [records, agents, tasks, approvals, activity, usage] =
       await Promise.all(
         ["records", "agents", "tasks", "approvals", "activity", "usage"].map(
-          (table) =>
-            db.query(
+          (table) => table === "records" && driveFolder
+            ? db.query(
+              "SELECT r.* FROM records r WHERE NOT EXISTS (" +
+              "SELECT 1 FROM hosted_drive_import d JOIN records rr ON rr.id=d.resume_id " +
+              "WHERE (r.id=d.resume_id OR r.id=d.candidate_id) AND rr.data->>'sourceDriveFolderId' IS DISTINCT FROM $1)",
+              [driveFolder],
+            )
+            : db.query(
               `SELECT * FROM ${table} ${table === "activity" ? "ORDER BY id DESC LIMIT 100" : table === "usage" ? "ORDER BY created_at DESC LIMIT 1000" : ""}`,
             ),
         ),
@@ -471,7 +507,7 @@ export function createApp(
       }))
       .map((r) =>
         r.kind === "candidate"
-          ? { ...r, data: { ...r.data, experience: undefined } }
+          ? { ...r, data: { ...r.data, yearsExperience: candidateYearsForWorkspace(r.data), experience: undefined } }
           : r,
       );
     res.json({
@@ -892,7 +928,8 @@ export function createApp(
         confirmationNotes: z.string().min(10).max(2000),
       })
       .parse(req.body);
-    await db.transaction(async (tx) => {
+    const confirmed = await db.transaction(async (tx) => {
+      const confirmedAt = new Date().toISOString();
       const r = (
         await tx.query(
           "SELECT * FROM records WHERE id=$1 AND kind='job' FOR UPDATE",
@@ -906,7 +943,7 @@ export function createApp(
           ...r.data,
           ...input,
           confirmedBy: res.locals.user.id,
-          confirmedAt: new Date().toISOString(),
+          confirmedAt,
         }),
       ]);
       await audit(
@@ -916,8 +953,10 @@ export function createApp(
         r.id,
         "Vacancy and service agreement evidence recorded by recruiter",
       );
+      if (input.vacancyConfirmed && r.data.vacancyConfirmed !== true) return { jobId: String(r.id), confirmedAt };
     });
-    res.json({ ok: true });
+    const matchRunId = confirmed && startConfirmedJobMatch(db, confirmed);
+    res.json({ ok: true, ...(matchRunId ? { matchRunId } : {}) });
   });
   app.get("/api/resumes/:id", async (req, res) => {
     const r = (
@@ -1023,6 +1062,81 @@ export function createApp(
     const user = res.locals.user;
     requireRole(user.role, ["admin", "recruiter"]);
     res.json(await editJobScorecard(db, req.params.id, scorecardEdit.parse(req.body), user.id));
+  });
+  recruiterWorkspaceRoutes(app, db);
+  candidateSourcingRoutes(app, db);
+  jobShortlistRoutes(app, db);
+  app.put("/api/jobs/:id/agent-match/placement", async (req, res) => {
+    if (!agentServerEnabled()) return res.sendStatus(404);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const jobId = z.string().min(1).max(150).parse(req.params.id);
+    const body = z
+      .object({
+        resumeHash: z.string().regex(/^[a-f0-9]{64}$/),
+        candidateName: z.string().min(1).max(200),
+        fileName: z.string().max(260).optional(),
+        cvScore: z.number().nullable().optional(),
+        passed: z.boolean(),
+      })
+      .parse(req.body);
+    const job = (
+      await db.query("SELECT id, data FROM records WHERE id=$1 AND kind='job'", [jobId])
+    ).rows[0];
+    if (!job) return res.status(404).json({ error: "Confirmed job not found." });
+    const placementId =
+      "pl_" + createHash("sha256").update(`${job.id}:${body.resumeHash}`).digest("hex").slice(0, 24);
+    await db.transaction(async (tx) => {
+      if (body.passed) {
+        const matchedCandidate = (
+          await tx.query(
+            "SELECT id FROM records WHERE kind='candidate' AND (data->>'resumeHash'=$1 OR lower(data->>'name')=lower($2)) LIMIT 1",
+            [body.resumeHash, body.candidateName],
+          )
+        ).rows[0];
+        const placementData = {
+          id: placementId,
+          jobId: job.id,
+          clientId: job.data.clientId || "",
+          candidateId: matchedCandidate?.id || body.resumeHash,
+          resumeHash: body.resumeHash,
+          candidateName: body.candidateName,
+          fileName: body.fileName ?? "",
+          cvScore: body.cvScore ?? null,
+          jobTitle: job.data.title ?? "",
+          company: job.data.company ?? "",
+          location: job.data.location ?? "",
+          status: "Passed",
+          source: "agent_match",
+          passedAt: new Date().toISOString(),
+        };
+        await tx.query(
+          "INSERT INTO records(id,kind,data,fingerprint) VALUES($1,'placement',$2,NULL) ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data",
+          [placementId, JSON.stringify(placementData)],
+        );
+        await tx.query(
+          "INSERT INTO record_versions(id,version) VALUES($1,1) ON CONFLICT(id) DO NOTHING",
+          [placementId],
+        );
+        await audit(
+          tx,
+          res.locals.user.id,
+          "placement.passed",
+          placementId,
+          "Candidate marked Passed in Agent Match and added to Placements.",
+        );
+      } else {
+        await tx.query("DELETE FROM record_versions WHERE id=$1", [placementId]);
+        await tx.query("DELETE FROM records WHERE id=$1 AND kind='placement'", [placementId]);
+        await audit(
+          tx,
+          res.locals.user.id,
+          "placement.waiting",
+          placementId,
+          "Candidate returned to Waiting in Agent Match.",
+        );
+      }
+    });
+    res.json({ ok: true, id: placementId, passed: body.passed });
   });
   app.get("/api/jobs/:id/automatic-matches", async (req, res) => {
     if (!agentServerEnabled()) return res.sendStatus(404);

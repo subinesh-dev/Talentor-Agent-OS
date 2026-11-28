@@ -1,3 +1,4 @@
+import { devFeatures } from "./dev-features";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -17,6 +18,49 @@ type Draft = {
 };
 
 const linkedInPostingDocs = "https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview";
+const jobstreetEmployer = "https://sg.employer.seek.com/";
+const seekIntegrationRequest = "https://sg.employer.seek.com/partners/integration-request/";
+
+const seekConnectionMessages = {
+  needs_credentials: "Waiting for SEEK Playground credentials.",
+  connected: "Playground connection verified. Direct posting requires a SEEK test hirer.",
+  credentials_rejected: "SEEK rejected the credentials. Check the Playground client ID and secret.",
+  unavailable: "The Playground check could not complete. Try again shortly.",
+};
+
+function JobstreetChannel() {
+  const [message, setMessage] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  async function checkConnection() {
+    setChecking(true);
+    setMessage("");
+    try {
+      const result: { status: keyof typeof seekConnectionMessages } = await api("/integrations/seek/playground");
+      setMessage(seekConnectionMessages[result.status] ?? seekConnectionMessages.unavailable);
+    } catch {
+      setMessage(seekConnectionMessages.unavailable);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <div className="post-seek-channel">
+      <p className="post-channel-status">Copy the draft, then submit it from your Jobstreet employer account.</p>
+      <div className="post-seek-links">
+        <a className="secondary" href={jobstreetEmployer} target="_blank" rel="noreferrer">
+          Open Jobstreet <ArrowUpRight size={14} aria-hidden="true" />
+        </a>
+        <a href={seekIntegrationRequest} target="_blank" rel="noreferrer">Request SEEK API access</a>
+      </div>
+      <button className="secondary" type="button" disabled={checking} onClick={() => void checkConnection()}>
+        {checking ? "Checking Playground…" : "Check Playground connection"}
+      </button>
+      {message && <p className="post-channel-status" role="status">{message}</p>}
+    </div>
+  );
+}
 
 type JobPostRecord = {
   id?: string;
@@ -150,7 +194,9 @@ function RecruitmentPostPreview({
       setStatus(
         draft.publicLinkConfigured
           ? "Draft and application link copied."
-          : "Draft text copied. Add a public application link before posting.",
+                    : devFeatures
+            ? "Draft text copied. Choose an application method in Jobstreet."
+            : "Draft text copied. Add a public application link before posting.",
       );
     } catch {
       setError(
@@ -213,12 +259,12 @@ function RecruitmentPostPreview({
         />
       </div>
       <section className="post-composer-preview" aria-label="Job post preview">
-        <h2 className="post-preview-label">LinkedIn preview</h2>
+        <h2 className="post-preview-label">{devFeatures ? "Jobstreet draft preview" : "LinkedIn preview"}</h2>
         <article className="post-preview-card">
           <header className="post-preview-header">
             <div className="post-preview-brand">
               <span>
-                <img src="/favicon.png?v=3" alt="" width={25} height={25} />
+                <img src={import.meta.env.BASE_URL + "favicon.png?v=3"} alt="" width={25} height={25} />
               </span>
               <strong>Talentor</strong>
             </div>
@@ -240,12 +286,16 @@ function RecruitmentPostPreview({
             </p>
           </div>
         </article>
-        <p className="post-channel-status">
-          LinkedIn publishing requires an approved partner connection.{" "}
-          <a href={linkedInPostingDocs} target="_blank" rel="noreferrer">
-            Integration requirements
-          </a>
-        </p>
+        {devFeatures ? (
+          <JobstreetChannel />
+        ) : (
+          <p className="post-channel-status">
+            LinkedIn publishing requires an approved partner connection.{" "}
+            <a href={linkedInPostingDocs} target="_blank" rel="noreferrer">
+              Integration requirements
+            </a>
+          </p>
+        )}
       </section>
       <div className="post-composer-actions">
         {error && (

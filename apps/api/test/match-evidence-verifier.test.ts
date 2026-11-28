@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyCriterion } from "../src/match-evidence-verifier.js";
+import { restoreEvidencePages, summarizeVerifiedMatch, verifyCriterion } from "../src/match-evidence-verifier.js";
+import { resumeChunks } from "../src/resume-index.js";
 import { draftJobScorecard } from "../src/job-match-scorecard.js";
 import type { CandidateMatchResult } from "../src/resume-index.js";
 
@@ -96,4 +97,102 @@ test("cleans mojibake and isolates bulleted experience without cutting off mid-s
     result.evidence?.text,
     "Provided clear informative lectures on working with Robotics kits, programming, and theory",
   );
+});
+
+test("verified evidence joins wrapped PDF lines into complete quotations", () => {
+  const résumé = [
+    "EXPERIENCE",
+    "Trellis Lantern 2023 - Present",
+    "AI Applications Engineer",
+    "Developed AI agents with LangChain and implemented function calling for",
+    "ticket lookup and scheduling.",
+    "Built multi-agent architectures with separate retrieval and validation steps for",
+    "support drafts.",
+    "Designed prompt engineering tests and reduced unsupported tool calls from",
+    "12% to 3%.",
+    "Implemented REST APIs and Python workers for ticket routing across 11",
+    "queues.",
+    "Fictional résumé for testing 1 / 1",
+  ].join("\n");
+  const pages = restoreEvidencePages(resumeChunks([{ num: 1, text: résumé }]));
+  for (const [criterion, expected] of [
+    ["Agent development and function calling", "Developed AI agents with LangChain and implemented function calling for ticket lookup and scheduling."],
+    ["Multi-agent architectures", "Built multi-agent architectures with separate retrieval and validation steps for support drafts."],
+    ["Prompt engineering", "Designed prompt engineering tests and reduced unsupported tool calls from 12% to 3%."],
+    ["Python programming", "Implemented REST APIs and Python workers for ticket routing across 11 queues."],
+  ]) {
+    const result = verifyCriterion({ criterion, priority: "must", status: "missing", evidence: null }, pages);
+    assert.equal(result.verdict, "supported");
+    assert.deepEqual(result.evidence, { page: 1, text: expected });
+  }
+});
+
+test("quotes preserve bullet boundaries, punctuation, and long source sentences", () => {
+  const quote = "Built Python services for processing invoices; the services validated customer accounts against billing records and published daily reconciliation reports, " +
+    "then alerted finance teams when amounts diverged from the ledger and attached transaction histories so reviewers could resolve exceptions before the next scheduled payment run.";
+  const result = evaluate("Python", "• " + quote + "\n• Maintained billing reports");
+  assert.equal(result.verdict, "supported");
+  assert.equal(result.evidence?.text, quote);
+  const bullets = evaluate("Python", "• Built services for staging\n  and production\n• Developed Python automation for daily reports");
+  assert.equal(bullets.evidence?.text, "Developed Python automation for daily reports");
+  assert.equal(evaluate("Python", "Developed Python automation for").evidence, null);
+  assert.equal(evaluate("Kubernetes", "Deployed services using\nManaged Kubernetes clusters.").evidence?.text,
+    "Deployed services using Managed Kubernetes clusters.");
+});
+
+test("broken or incomplete stored windows are discarded without affecting other pages", () => {
+  const source = "Built Python services. ".repeat(34);
+  const indexed = resumeChunks([{ num: 1, text: source }, { num: 2, text: "Used Git for code reviews." }]);
+  assert.deepEqual(restoreEvidencePages(indexed.filter((_, index) => index !== 1)), [{ page: 2, text: "Used Git for code reviews." }]);
+});
+
+test("prompt and context engineering require separate evidence", () => {
+  const criterion = "Prompt and context engineering";
+  const prompt = "Designed prompt engineering tests and reduced unsupported tool calls from 12% to 3%.";
+  const context = "Implemented context engineering for retrieval and conversation history.";
+  const partial = evaluate(criterion, prompt);
+  assert.equal(partial.verdict, "partial");
+  assert.deepEqual(partial.matchedSkills, ["prompt engineering"]);
+  assert.equal(evaluate("Context engineering", prompt).verdict, "not_found");
+  assert.equal(evaluate("Prompt engineering", context).verdict, "not_found");
+  assert.equal(evaluate(criterion, prompt + " " + context).verdict, "supported");
+});
+
+test("evidence prefers the concrete implementation to a general experience statement", () => {
+  const quote = "Developed AI agents with LangChain and implemented function calling for ticket lookup and scheduling.";
+  const result = evaluate("Agent development and function calling",
+    "AI Applications Engineer with years of experience and a focus on function calling. " + quote);
+  assert.deepEqual(result.evidence, { page: 2, text: quote });
+  assert.equal(result.citations, undefined);
+});
+
+test("agent summary counts documented partial skills and excludes unsupported skill claims", () => {
+  const criteria = [
+    evaluate("Prompt and context engineering", "Designed prompt engineering tests."),
+    evaluate("Python", "Never used Python."),
+    evaluate("Kubernetes", "Managed Kubernetes services."),
+  ];
+  const coverage = { required: 4, supportedRequired: 1, partialRequired: 2, preferred: 1, supportedPreferred: 0 };
+  assert.deepEqual(summarizeVerifiedMatch({ criteria, coverage }), {
+    fit: "partial_fit", partialRequired: 1, skills: ["prompt engineering", "Kubernetes"],
+  });
+});
+
+test("model deployment credit requires both deployment and model or inference work", () => {
+  const criterion = "Model deployment with Docker or GPU inference";
+  assert.equal(evaluate(criterion, "Built GPU inference dashboards for engineering and operations teams.").score, 0);
+  assert.equal(evaluate(criterion, "Deployed Python and Docker services on EKS.").score, 0);
+  const quote = "Packaged inference services with Docker and deployed a GPU endpoint for batch document classification.";
+  const passage = "Machine Learning Engineer\n" + quote;
+  assert.equal(evaluate(criterion, passage).verdict, "supported");
+  assert.equal(evaluate(criterion, passage).evidence?.text, quote);
+});
+
+test("applied fine-tuning, evaluation, and quantisation get credit for what the quote documents", () => {
+  assert.equal(evaluate("Fine-tuning open-weight models", "Fine-tuned open-weight language models in Python.").verdict, "supported");
+  assert.equal(evaluate("Model evaluation and benchmarking", "Ran model evaluation and benchmarking for answer grounding.").verdict, "supported");
+  const quant = evaluate("Model distillation and quantisation", "Benchmarked model quality and throughput under quantization.");
+  assert.equal(quant.score, 6);
+  assert.deepEqual(quant.matchedSkills, ["quantisation"]);
+  assert.equal(evaluate("Prompt and context engineering", "Evaluated prompt engineering changes against labeled incidents.").score, 6);
 });

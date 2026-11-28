@@ -1,14 +1,26 @@
+import { RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
 import type { Database, Sql } from "./db.js";
+import { enqueueCandidateSearches, processCandidateSearch } from "./candidate-sourcing.js";
+import { agentServerEnabled } from "./config.js";
+import { meetsRequiredCriteria, previousMatchOrder, rankRecommendations } from "./match-recommendations.js";
 import { buildRecruitmentPost } from "./recruitment.js";
 import { matchJobToResumes } from "./resume-index.js";
+import { activeHostedDriveFolder, activeHostedResumeHashes, scopedIndexedResumes } from "./hosted-drive-scope.js";
 import { generateMatchCriteria } from "./match-criteria.js";
-import { restoreEvidencePages, verifyCandidate } from "./match-evidence-verifier.js";
+import { restoreEvidencePages, summarizeVerifiedMatch, verifyCandidate } from "./match-evidence-verifier.js";
 import { confirmedMatchJob, draftJobScorecard, currentScorecard, persistScorecard } from "./job-match-scorecard.js";
 
-const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || COALESCE(max(indexed_at)::text,'') AS version FROM indexed_resume";
+const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || COALESCE(max(i.indexed_at)::text,'') || " +
+  "CASE WHEN $1::text IS NULL THEN '' ELSE ':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) END AS version " +
+  "FROM indexed_resume i WHERE $1::text IS NULL OR i.hash IN (" + scopedIndexedResumes + ")";
+const useRequiredCoverage = () => agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
+const matchPrefix = (folder: string | null) => {
+  const version = folder ? (process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? "evidence-v12:" : "evidence-v11:") + folder + ":" : "evidence-v7:";
+  return useRequiredCoverage() ? version + "required-coverage-v1:" : version;
+};
 const jobSignatureSQL = "md5(jsonb_build_array(r.data->'title',r.data->'requirements',r.data->'description')::text)";
-const revisionJoin = "LEFT JOIN LATERAL (SELECT revision FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
-const signatureSQL = "'evidence-v7:' || " + jobSignatureSQL + " || ':' || COALESCE(scorecard.revision,0)::text || ':' || library.version";
+const revisionJoin = "LEFT JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
+const signatureSQL = "$2::text || " + jobSignatureSQL + " || ':' || COALESCE(scorecard.revision,0)::text || ':' || library.version";
 const candidateLimit = 400;
 const reviewedLimit = 20;
 
@@ -22,6 +34,20 @@ export async function initializeHostedJobOutputs(db: Database) {
       "ALTER TABLE hosted_job_outputs ENABLE ROW LEVEL SECURITY;",
       "REVOKE ALL ON TABLE hosted_job_outputs FROM PUBLIC, anon, authenticated;",
     ].join("\n"));
+    if (useRequiredCoverage()) {
+      await tx.query(`
+        CREATE TABLE IF NOT EXISTS job_match_report_history (
+          job_id text NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+          match_version text NOT NULL,
+          scorecard_revision int NOT NULL,
+          report jsonb NOT NULL,
+          matched_at timestamptz NOT NULL,
+          PRIMARY KEY (job_id,match_version)
+        );
+        ALTER TABLE job_match_report_history ENABLE ROW LEVEL SECURITY;
+        REVOKE ALL ON TABLE job_match_report_history FROM PUBLIC, anon, authenticated;
+      `);
+    }
   });
 }
 
@@ -30,26 +56,29 @@ export async function prepareConfirmedJobDrafts(db: Database) {
     "SELECT r.id,r.data FROM records r LEFT JOIN hosted_job_outputs o ON o.job_id=r.id WHERE " +
     confirmedMatchJob + " AND o.draft IS NULL ORDER BY r.created_at,r.id LIMIT 15",
   )).rows;
+  let prepared = 0;
   for (const { id, data } of jobs) {
-    await db.query(
-      "INSERT INTO hosted_job_outputs(job_id,draft) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET draft=EXCLUDED.draft WHERE hosted_job_outputs.draft IS NULL",
+    const result = await db.query(
+      "INSERT INTO hosted_job_outputs(job_id,draft) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET draft=EXCLUDED.draft WHERE hosted_job_outputs.draft IS NULL RETURNING job_id",
       [id, JSON.stringify(buildRecruitmentPost(data, id))],
     );
+    prepared += result.rows.length;
   }
+  return prepared;
 }
 
 type JobToMatch = { id: string; data: Record<string, unknown>; indexed: number; signature: string; libraryVersion: string; generateScorecard: boolean };
-async function claimJob(tx: Sql, lease: string) {
+async function claimJob(tx: Sql, lease: string, folder: string | null, jobId: string | null) {
   await tx.query("SELECT pg_advisory_xact_lock(724039)");
   const { rows } = await tx.query<JobToMatch>([
     "WITH library AS (" + librarySQL + ")",
     "SELECT r.id,r.data,library.indexed," + jobSignatureSQL + ' AS signature,library.version AS "libraryVersion", (scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM '+jobSignatureSQL+') AS "generateScorecard"',
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
     revisionJoin,
-    "WHERE " + confirmedMatchJob + " AND (o.lease_until IS NULL OR o.lease_until<now())",
+    "WHERE " + confirmedMatchJob + " AND ($3::text IS NULL OR r.id=$3) AND (o.lease_until IS NULL OR o.lease_until<now())",
     "AND (scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + " OR o.match_version IS DISTINCT FROM (" + signatureSQL + "))",
     "ORDER BY (o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + ") DESC, (o.agent_match->>'scorecardRevision' IS DISTINCT FROM scorecard.revision::text) DESC, o.matched_at NULLS FIRST,r.created_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
-  ].join("\n"));
+  ].join("\n"), [folder, matchPrefix(folder), jobId]);
   const job = rows[0];
   if (!job) return;
   await tx.query(
@@ -87,24 +116,27 @@ export async function requestAgentScorecard(db: Database, jobId: string) {
     if (!result.rows.length) throw Object.assign(new Error("The agent is reviewing this job. Try again after it finishes."), { status: 409 });
   });
 }
-export async function matchConfirmedJob(db: Database, lease: string) {
+// The phase spans record timings and outcomes without passing résumé content to LangSmith.
+async function matchPhase<T>(name: string, action: () => Promise<T>, config?: RunnableConfig): Promise<T> {
+  if (!config || !useRequiredCoverage()) return action();
+  let result!: T;
+  await RunnableLambda.from(async () => {
+    result = await action();
+    return { completed: true };
+  }).invoke({}, { ...config, runName: name, runId: undefined });
+  return result;
+}
+
+export async function assessMatchCandidates(db: Database, jobId: string, data: Record<string, unknown>,
+  criteria: { mustHaves: string[]; niceToHaves: string[] }, folder: string | null, config?: RunnableConfig) {
   const started = Date.now();
-  const job = await db.transaction((tx) => claimJob(tx, lease));
-  if (!job) return;
-  try {
-    const scorecard = job.generateScorecard ? await generateJobScorecard(db, job, lease) : await currentScorecard(db, job.id);
-    if (!scorecard) throw new Error("A job scorecard was unavailable.");
-    const version = "evidence-v7:" + job.signature + ":" + scorecard.revision + ":" + job.libraryVersion;
-    const { mustHaves, niceToHaves } = scorecard.criteria;
-    let elapsed = Date.now() - started;
-    const activity = [{ step: job.generateScorecard ? "generate_scorecard" : "scorecard", count: mustHaves.length + niceToHaves.length, durationMs: elapsed }];
-    const candidates = mustHaves.length || niceToHaves.length ? await matchJobToResumes(db, {
-      id: job.id, title: String(job.data.title ?? ""), description: String(job.data.description ?? ""),
-      requirements: mustHaves, niceToHaves,
-    }, candidateLimit, undefined, true) : [];
-    const retrievalElapsed = Date.now() - started;
-    activity.push({ step: "retrieve", count: candidates.length, durationMs: retrievalElapsed - elapsed });
-    elapsed = retrievalElapsed;
+  const { mustHaves, niceToHaves } = criteria;
+  const candidates = await matchPhase("office_match_retrieve", async () => mustHaves.length || niceToHaves.length ? matchJobToResumes(db, {
+    id: jobId, title: String(data.title ?? ""), description: String(data.description ?? ""),
+    requirements: mustHaves, niceToHaves,
+  }, candidateLimit, undefined, true, await activeHostedResumeHashes(db, folder)) : [], config);
+  const retrievalMs = Date.now() - started;
+  const verified = await matchPhase("office_match_verify", async () => {
     const passages = new Map<string, { page: number; text: string }[]>();
     if (candidates.length) {
       const { rows } = await db.query<{ resume_hash: string; page: number; text: string }>(
@@ -117,12 +149,35 @@ export async function matchConfirmedJob(db: Database, lease: string) {
         else passages.set(resume_hash, [{ page, text }]);
       }
     }
-    const ranked = candidates.map((candidate) => verifyCandidate(candidate, restoreEvidencePages(passages.get(candidate.resumeHash) ?? candidate.excerpts)))
-      .sort((a, b) => (b.cvScore ?? 0) - (a.cvScore ?? 0) || b.coverage.supportedRequired - a.coverage.supportedRequired);
-    const fullySupported = ranked.filter(({ coverage }) => coverage.required > 0 && coverage.supportedRequired === coverage.required).length;
-    activity.push({ step: "verify", count: ranked.length, durationMs: Date.now() - started - elapsed });
-    const selection = ranked.filter(({ criteria }) => criteria.some(({ score }) => (score ?? 0) >= 6)).slice(0, reviewedLimit);
-    const legacyMatches = ranked.filter(({ coverage }) => coverage.required > 0 && coverage.supportedRequired === coverage.required)
+    return candidates.map(candidate => verifyCandidate(candidate, restoreEvidencePages(passages.get(candidate.resumeHash) ?? [])));
+  }, config);
+  return { verified, retrievalMs, verificationMs: Date.now() - started - retrievalMs };
+}
+
+export async function matchConfirmedJob(db: Database, lease: string, jobId: string | null = null, config?: RunnableConfig) {
+  const started = Date.now();
+  const folder = activeHostedDriveFolder();
+  const job = await db.transaction((tx) => claimJob(tx, lease, folder, jobId));
+  if (!job) return;
+  const claimedAt = Date.now();
+  try {
+    const scorecard = await matchPhase("office_match_scorecard", () =>
+      job.generateScorecard ? generateJobScorecard(db, job, lease) : currentScorecard(db, job.id), config);
+    if (!scorecard) throw new Error("A job scorecard was unavailable.");
+    const version = matchPrefix(folder) + job.signature + ":" + scorecard.revision + ":" + job.libraryVersion;
+    const { mustHaves, niceToHaves } = scorecard.criteria;
+    const elapsed = Date.now() - started;
+    const activity = [{ step: job.generateScorecard ? "generate_scorecard" : "scorecard", count: mustHaves.length + niceToHaves.length, durationMs: elapsed }];
+    const { verified, retrievalMs, verificationMs } = await assessMatchCandidates(db, job.id, job.data, scorecard.criteria, folder, config);
+    activity.push({ step: "retrieve", count: verified.length, durationMs: retrievalMs });
+    activity.push({ step: "verify", count: verified.length, durationMs: verificationMs });
+    const ranked = previousMatchOrder(verified);
+    const fullySupported = ranked.filter(meetsRequiredCriteria).length;
+    const result = useRequiredCoverage() ? rankRecommendations(verified, reviewedLimit) : null;
+    const selected = result?.recommended ?? ranked.filter(({ criteria }) => criteria.some(({ score }) => (score ?? 0) >= 6)).slice(0, reviewedLimit);
+    const summarize = (candidate: typeof verified[number]) => ({ ...candidate, summary: summarizeVerifiedMatch(candidate) });
+    const selection = selected.map(summarize);
+    const legacyMatches = (result?.recommended ?? ranked.filter(meetsRequiredCriteria))
       .slice(0, reviewedLimit).map(({ criteria, coverage, ...candidate }) => ({
         ...candidate,
         score: Math.round(100 * (coverage.supportedRequired + coverage.supportedPreferred) / (coverage.required + coverage.preferred)),
@@ -134,20 +189,54 @@ export async function matchConfirmedJob(db: Database, lease: string) {
     const output = {
       scorecardRevision: scorecard.revision, indexed: job.indexed, reviewed: ranked.length,
       fullySupported, matches: selection,
+      ...(result ? { needsReview: result.needsReview.map(summarize), recommendedCount: result.recommendedCount, needsReviewCount: result.needsReviewCount } : {}),
       activity: [...activity, { step: "save", count: selection.length, durationMs: null }],
     };
-    await db.query(
-      "UPDATE hosted_job_outputs SET agent_match=$3,match_version=$4,matching=$5,matched_at=now(),lease_until=NULL,lease_token=NULL WHERE job_id=$1 AND lease_token=$2",
+    const saveReport = "UPDATE hosted_job_outputs SET agent_match=$3,match_version=$4,matching=$5,matched_at=now(),lease_until=NULL,lease_token=NULL WHERE job_id=$1 AND lease_token=$2";
+    await matchPhase("office_match_save", () => db.query(
+      useRequiredCoverage() ? `WITH saved AS (${saveReport} RETURNING job_id,match_version,agent_match,matched_at)
+        INSERT INTO job_match_report_history(job_id,match_version,scorecard_revision,report,matched_at)
+        SELECT job_id,match_version,(agent_match->>'scorecardRevision')::int,agent_match,matched_at FROM saved
+        ON CONFLICT(job_id,match_version) DO NOTHING` : saveReport,
       [job.id, lease, JSON.stringify(output), version, JSON.stringify({ state: "ready", total: fullySupported, matches: legacyMatches })],
-    );
-    return { reviewed: ranked.length, saved: selection.length };
+    ), config);
+    if (useRequiredCoverage()) {
+      setImmediate(() => {
+        void enqueueCandidateSearches(db).then(() => processCandidateSearch(db)).catch(() => {
+          console.warn("Candidate sourcing will be retried by Candidate Intake.");
+        });
+      });
+    }
+    return { reviewed: ranked.length, saved: selection.length, claimedAt };
   } catch {
     await db.query("UPDATE hosted_job_outputs SET lease_until=now()+interval '11 minutes',lease_token=NULL WHERE job_id=$1 AND lease_token=$2", [job.id, lease]);
     throw new Error("The confirmed-job matching step failed.");
   }
 }
 
-export async function readAgentMatch(db: Database, jobId: string) {
+export async function readMatchQueueStatus(db: Database) {
+  const folder = activeHostedDriveFolder();
+  const { rows } = await db.query<{
+    total: number; queued: number; running: number; retrying: number; ready: number; needsScorecard: number;
+  }>([
+    "WITH library AS (" + librarySQL + "), jobs AS (",
+    "SELECT CASE WHEN o.lease_until>now() THEN CASE WHEN o.lease_token IS NULL THEN 'retrying' ELSE 'running' END",
+    "WHEN scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + " THEN 'queued'",
+    "WHEN jsonb_array_length(scorecard.criteria->'mustHaves')+jsonb_array_length(scorecard.criteria->'niceToHaves')=0 THEN 'needs_scorecard'",
+    "WHEN o.agent_match IS NOT NULL AND o.match_version=(" + signatureSQL + ") THEN 'ready' ELSE 'queued' END AS state",
+    "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
+    revisionJoin,
+    "WHERE " + confirmedMatchJob + ")",
+    "SELECT count(*)::int AS total,count(*) FILTER (WHERE state='queued')::int AS queued,",
+    "count(*) FILTER (WHERE state='running')::int AS running,count(*) FILTER (WHERE state='retrying')::int AS retrying,",
+    "count(*) FILTER (WHERE state='ready')::int AS ready,count(*) FILTER (WHERE state='needs_scorecard')::int AS \"needsScorecard\" FROM jobs",
+  ].join("\n"), [folder, matchPrefix(folder)]);
+  return rows[0];
+}
+
+export async function readAgentMatch(db: Sql, jobId: string) {
+  const folder = activeHostedDriveFolder();
+  const prefix = matchPrefix(folder);
   const { rows } = await db.query([
     "WITH library AS (" + librarySQL + ")",
     "SELECT r.data,o.agent_match,o.matched_at,o.match_version," + signatureSQL + " AS version,",
@@ -155,22 +244,24 @@ export async function readAgentMatch(db: Database, jobId: string) {
     "CASE WHEN o.lease_until>now() THEN CASE WHEN o.lease_token IS NULL THEN 'retrying' ELSE 'running' END END AS execution",
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
     revisionJoin,
-    "WHERE r.id=$1 AND " + confirmedMatchJob,
-  ].join("\n"), [jobId]);
+    "WHERE r.id=$3 AND " + confirmedMatchJob,
+  ].join("\n"), [folder, prefix, jobId]);
   const row = rows[0];
   if (!row) return;
   const scorecard = await currentScorecard(db, jobId) ?? draftJobScorecard(row.data);
-  const report = row.match_version?.startsWith("evidence-v7:") && row.agent_match?.scorecardRevision === scorecard.revision ? row.agent_match : null;
+  const report = row.match_version?.startsWith(prefix) && row.agent_match?.scorecardRevision === scorecard.revision ? row.agent_match : null;
   const pendingScorecard: boolean = row.pending_scorecard;
   const state = row.execution ?? (pendingScorecard ? "queued" : !scorecard.criteria.mustHaves.length && !scorecard.criteria.niceToHaves.length ? "needs_scorecard"
     : report && row.match_version === row.version ? "ready" : "queued");
-  return { jobId, scorecard, pendingScorecard, state, report, matchedAt: report ? row.matched_at : null };
+  return { jobId, scorecard, pendingScorecard, state, report, matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
 }
 
 export async function automaticMatchOutput(db: Database, jobId: string) {
+  const folder = activeHostedDriveFolder();
   return (await db.query(
-    "SELECT o.matching,o.matched_at FROM records r LEFT JOIN hosted_job_outputs o ON o.job_id=r.id WHERE r.id=$1 AND " + confirmedMatchJob,
-    [jobId],
+    "SELECT o.matching,o.matched_at FROM records r LEFT JOIN hosted_job_outputs o ON o.job_id=r.id " +
+    "AND ($2::text IS NULL OR left(o.match_version,length($2))=$2) WHERE r.id=$1 AND " + confirmedMatchJob,
+    [jobId, folder ? matchPrefix(folder) : null],
   )).rows[0];
 }
 

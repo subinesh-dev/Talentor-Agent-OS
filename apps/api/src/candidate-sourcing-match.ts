@@ -1,0 +1,36 @@
+import { verifyCriterion } from "./match-evidence-verifier.js";
+import type { CandidateProfile } from "./candidate-sourcing-profile.js";
+
+type Scorecard = {
+  mustHaves: string[];
+  niceToHaves: string[];
+};
+
+export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Scorecard) {
+  const sections = [...profile.evidence];
+  if (profile.skills.length) {
+    sections.push({ section: "Skills", text: "Skills: " + profile.skills.join(", ") });
+  }
+  const passages = sections.map((entry, index) => ({ page: index + 1, text: entry.text }));
+  const checks = [
+    ...scorecard.mustHaves.map(criterion => ({ criterion, priority: "must" as const })),
+    ...scorecard.niceToHaves.map(criterion => ({ criterion, priority: "nice" as const })),
+  ].map(({ criterion, priority }) => {
+    const verified = verifyCriterion({ criterion, priority, status: "missing", evidence: null }, passages);
+    const references = (verified.citations ?? (verified.evidence ? [verified.evidence] : []))
+      .map(({ page, text }) => ({ section: sections[page - 1]?.section, text, url: profile.sourceUrl }))
+      .filter(reference => reference.section);
+    const { evidence: _evidence, citations: _citations, ...assessment } = verified;
+    return { ...assessment, references };
+  });
+  const required = checks.filter(check => check.priority === "must");
+  const preferred = checks.filter(check => check.priority === "nice");
+  const supportedRequired = required.filter(check => check.verdict === "supported").length;
+  const supportedPreferred = preferred.filter(check => check.verdict === "supported").length;
+  return {
+    checks,
+    coverage: { required: required.length, supportedRequired, preferred: preferred.length, supportedPreferred },
+    recommended: required.length > 0 && supportedRequired === required.length,
+    availability: profile.openToWork === true ? "open_to_work" : profile.openToWork === false ? "not_marked_open" : "unknown",
+  };
+}

@@ -26,7 +26,7 @@ async function fixture() {
   await migrate(db);
   const source = await addSource(
     db,
-    { provider: "greenhouse", board: "test", companyName: job.company },
+    { provider: "mindcase", board: "test", companyName: job.company },
     user,
   );
   return { db, id: source.id };
@@ -42,7 +42,9 @@ test("discovery is off by default, stages jobs without importing, deduplicates a
     assert.equal(await discoveryTick(db, fetcher), false);
     assert.equal(calls, 0);
     await configureMonitor(db, { enabled: true, intervalMinutes: 15 }, user);
-    await discoveryTick(db, fetcher);
+    assert.equal(await discoveryTick(db, fetcher), false);
+    assert.equal(calls, 0);
+    await discoveryTick(db, fetcher, true);
     assert.equal(calls, 1);
     assert.equal((await db.query("SELECT * FROM records")).rows.length, 0);
     const proposal = (await db.query("SELECT * FROM discovery_proposals"))
@@ -52,7 +54,7 @@ test("discovery is off by default, stages jobs without importing, deduplicates a
       "UPDATE discovery_sources SET next_run_at=now() WHERE id=$1",
       [id],
     );
-    await discoveryTick(db, fetcher);
+    await discoveryTick(db, fetcher, true);
     assert.equal(
       (await db.query("SELECT * FROM discovery_proposals")).rows.length,
       1,
@@ -105,31 +107,31 @@ test("discovery is off by default, stages jobs without importing, deduplicates a
     await db.close();
   }
 });
-test("pause discards in-flight discoveries; rejection survives future scans; expired claim is recovered", async () => {
+test("disabling a source discards in-flight discoveries; rejection survives future scans; expired claim is recovered", async () => {
   const { db, id } = await fixture();
   try {
     await configureMonitor(db, { enabled: true, intervalMinutes: 15 }, user);
     await discoveryTick(db, async () => {
-      await configureMonitor(db, { enabled: false, intervalMinutes: 15 }, user);
+      await db.query("UPDATE discovery_sources SET enabled=false WHERE id=$1", [id]);
       return result;
-    });
+    }, true);
     assert.equal(
       (await db.query("SELECT * FROM discovery_proposals")).rows.length,
       0,
     );
     await configureMonitor(db, { enabled: true, intervalMinutes: 15 }, user);
     await db.query(
-      "UPDATE discovery_sources SET next_run_at=now(),lease_token='dead-worker',lease_until=now()-interval '1 second' WHERE id=$1",
+      "UPDATE discovery_sources SET enabled=true,next_run_at=now(),lease_token='dead-worker',lease_until=now()-interval '1 second' WHERE id=$1",
       [id],
     );
-    await discoveryTick(db, async () => result);
+    await discoveryTick(db, async () => result, true);
     const p = (await db.query("SELECT * FROM discovery_proposals")).rows[0];
     await reviewProposal(db, p.id, { decision: "rejected" }, user);
     await db.query(
       "UPDATE discovery_sources SET next_run_at=now() WHERE id=$1",
       [id],
     );
-    await discoveryTick(db, async () => result);
+    await discoveryTick(db, async () => result, true);
     assert.equal(
       (
         await db.query(
@@ -155,7 +157,7 @@ test("live leases prevent duplicate execution and failures back off without stor
     await discoveryTick(db, async () => {
       calls++;
       return result;
-    });
+    }, true);
     assert.equal(calls, 0);
     await db.query(
       "UPDATE discovery_sources SET lease_until=now()-interval '1 second' WHERE id=$1",
@@ -166,9 +168,9 @@ test("live leases prevent duplicate execution and failures back off without stor
         "UPDATE discovery_sources SET next_run_at=now() WHERE id=$1",
         [id],
       );
-      await discoveryTick(db, async () => {
+      await assert.rejects(discoveryTick(db, async () => {
         throw new Error("SECRET must never persist");
-      });
+      }, true), /Source unavailable/);
       const s = (
         await db.query("SELECT * FROM discovery_sources WHERE id=$1", [id])
       ).rows[0];
@@ -222,7 +224,7 @@ test("discovery schedule and proposals survive a database close/reopen", async (
     await migrate(db);
     const source = await addSource(
       db,
-      { provider: "lever", board: "fixture", companyName: job.company },
+      { provider: "mindcase", board: "fixture", companyName: job.company },
       user,
     );
     await configureMonitor(db, { enabled: true, intervalMinutes: 60 }, user);
@@ -236,7 +238,7 @@ test("discovery schedule and proposals survive a database close/reopen", async (
       (await db.query("SELECT enabled FROM discovery_monitor")).rows[0].enabled,
       true,
     );
-    await discoveryTick(db, async () => result);
+    await discoveryTick(db, async () => result, true);
     const p = (await db.query("SELECT * FROM discovery_proposals")).rows[0];
     await db.close();
     db = await openDb(false, dir);
@@ -279,7 +281,7 @@ test("scan progress and history reflect actual fetching, success and failure", a
         1,
       );
       return result;
-    });
+    }, true);
     assert.equal(
       (
         await db.query("SELECT scan_phase FROM discovery_sources WHERE id=$1", [
@@ -301,9 +303,9 @@ test("scan progress and history reflect actual fetching, success and failure", a
       "UPDATE discovery_sources SET next_run_at=now() WHERE id=$1",
       [id],
     );
-    await discoveryTick(db, async () => {
+    await assert.rejects(discoveryTick(db, async () => {
       throw Error("private error payload");
-    });
+    }, true), /Source unavailable/);
     assert.equal(
       (
         await db.query(
@@ -345,7 +347,7 @@ test("progress API omits claim tokens, supports lightweight refresh and denies c
   const url = "http://127.0.0.1:" + address.port + "/api/discovery";
   try {
     await configureMonitor(db, { enabled: true, intervalMinutes: 15 }, user);
-    await discoveryTick(db, async () => result);
+    await discoveryTick(db, async () => result, true);
     const headers = { cookie: "talentor_session=test-reviewer-token" };
     const full = (await (await fetch(url, { headers })).json()) as any;
     assert.equal(full.proposals.length, 1);
@@ -378,81 +380,47 @@ test("progress API omits claim tokens, supports lightweight refresh and denies c
   }
 });
 
-test("starter sources are real configurations, do not import jobs and preserve user sources and pauses", async () => {
+test("startup disables and unlocks retired sources without creating new ones or changing paused Mindcase sources", async () => {
   const { ensureDiscoverySources } = await import("../src/discovery.js");
   const db = await openDb(true);
   try {
     await migrate(db);
     await ensureDiscoverySources(db);
-    const sources = (
-      await db.query(
-        "SELECT provider,board FROM discovery_sources ORDER BY board",
-      )
-    ).rows;
-    assert.deepEqual(
-      sources.map((s) => s.board),
-      ["adyen", "airwallex", "stripe"],
-    );
-    assert.equal(
-      (await db.query("SELECT enabled FROM discovery_monitor")).rows[0].enabled,
-      false,
-    );
-    assert.equal((await db.query("SELECT * FROM records")).rows.length, 0);
-    await db.query(
-      "UPDATE discovery_sources SET enabled=false WHERE board='adyen'",
-    );
+    assert.equal((await db.query("SELECT id FROM discovery_sources")).rows.length, 0);
+    const active = await addSource(db, { provider: "mindcase", board: "fixture" }, user);
+    await db.query("UPDATE discovery_sources SET enabled=false WHERE id=$1", [active.id]);
+    await db.query("INSERT INTO discovery_sources(id,provider,board,company_name,enabled,lease_token,lease_until,scan_phase) VALUES('retired','ashby','example','Example',true,'old-lease',now()+interval '1 minute','fetching')");
     await ensureDiscoverySources(db);
-    assert.equal(
-      (
-        await db.query(
-          "SELECT enabled FROM discovery_sources WHERE board='adyen'",
-        )
-      ).rows[0].enabled,
-      false,
-    );
-    assert.equal(
-      (await db.query("SELECT * FROM discovery_sources")).rows.length,
-      3,
-    );
+    await ensureDiscoverySources(db);
+    const sources = (await db.query("SELECT id,enabled,lease_token,lease_until,scan_phase FROM discovery_sources")).rows;
+    assert.equal(sources.length, 2);
+    assert.equal(sources.find(source => source.id === active.id)?.enabled, false);
+    assert.deepEqual(sources.find(source => source.id === "retired"), {
+      id: "retired", enabled: false, lease_token: null, lease_until: null, scan_phase: "idle",
+    });
+    assert.equal((await db.query("SELECT id FROM records")).rows.length, 0);
   } finally {
     await db.close();
   }
-  const custom = await fixture();
-  try {
-    await ensureDiscoverySources(custom.db);
-    assert.equal(
-      (await custom.db.query("SELECT * FROM discovery_sources")).rows.length,
-      1,
-    );
-  } finally {
-    await custom.db.close();
-  }
 });
-test("Singapore posts after the first 100 global jobs are still discovered", async () => {
-  const { fetchPublicBoard } = await import("../src/sources.js");
-  const original = globalThis.fetch;
-  const jobs = Array.from({ length: 120 }, (_, i) => ({
-    title: "Test global vacancy",
-    location: { name: "London" },
-    absolute_url: "https://boards.greenhouse.io/test/jobs/" + i,
-  }));
-  jobs.push({
-    title: "Test Singapore Accountant",
-    location: { name: "Singapore" },
-    absolute_url: "https://boards.greenhouse.io/test/jobs/sg",
-  });
-  globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ jobs }), { status: 200 })) as typeof fetch;
+
+test("manual discovery selects only active Mindcase sources and never leases a retired source", async () => {
+  const { db, id } = await fixture();
   try {
-    const r = await fetchPublicBoard({
-      provider: "greenhouse",
-      board: "test",
-      companyName: "Synthetic test employer",
-    });
-    assert.equal(r.examined, 121);
-    assert.equal(r.proposals.length, 1);
-    assert.equal(r.proposals[0].location, "Singapore");
+    await db.query("INSERT INTO discovery_sources(id,provider,board,company_name,enabled,next_run_at) VALUES('retired','greenhouse','example','Example',true,now()-interval '1 day')");
+    const scanned: string[] = [];
+    const fetcher = async ({ provider }: { provider: string }) => {
+      scanned.push(provider);
+      return result;
+    };
+    await assert.rejects(discoveryTick(db, fetcher, true, 1, false, user.id, "retired"), { status: 410 });
+    assert.equal(await discoveryTick(db, fetcher, true), true);
+    assert.deepEqual(scanned, ["mindcase"]);
+    const rows = (await db.query("SELECT id,lease_token,scan_phase FROM discovery_sources ORDER BY id")).rows;
+    assert.equal(rows.length, 2);
+    assert.ok(rows.some(source => source.id === id));
+    assert.ok(rows.every(source => source.lease_token === null && source.scan_phase === "idle"));
   } finally {
-    globalThis.fetch = original;
+    await db.close();
   }
 });

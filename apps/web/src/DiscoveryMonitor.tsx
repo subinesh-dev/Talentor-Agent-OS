@@ -1,12 +1,16 @@
+import { devFeatures } from "./dev-features";
+import { SampleCompanyAvatar } from "./AgentAvatar";
 import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
 import { pageLabel } from "./job-page-labels";
 import "./discovery.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Envelope,
   CaretDown,
+  CaretLeft,
+  CaretRight,
   CaretUp,
   Briefcase,
   CheckSquare,
@@ -21,8 +25,9 @@ import {
   ClockCounterClockwise,
   CircleNotch,
   Trash,
-  ChatCircleDots,
+  User,
   PaperPlaneRight,
+  PencilSimple,
   Robot,
 } from "@phosphor-icons/react";
 
@@ -30,10 +35,55 @@ type Props = {
   api: (path: string, method?: string, body?: unknown) => Promise<any>;
   saved: () => Promise<void>;
   onRecord?: (record: any) => void;
+  refreshTrigger?: unknown;
   view?: "monitor" | "review" | "verification";
+  headerLeft?: ReactNode;
+  onJobCount?: (count: number | null) => void;
 };
 
-function JobSourceButton({ source }: { source: unknown }) {
+function cleanJobText(value: unknown) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/<\/?(?:p|li|br|h[1-6])\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{2,}/g, "\n")
+    .trim();
+}
+
+function jobFieldText(value: unknown) {
+  const text = cleanJobText(value);
+  return text && !/^(?:not published|unknown|not stated)$/i.test(text)
+    ? text
+    : "Not published";
+}
+
+export function jobBasicDetails(data: Record<string, unknown>) {
+  return [
+    ["Location", jobFieldText(data.location)],
+    ["Employment type", jobFieldText(data.employmentType)],
+    ["Salary", jobFieldText(data.salary)],
+    ["Contact person", jobFieldText(data.contactName)],
+  ] as const;
+}
+
+export function candidateNeedSummary(data: Record<string, unknown>) {
+  const reqs = Array.isArray(data.requirements)
+    ? data.requirements.map((item) => cleanJobText(item)).filter(Boolean)
+    : [];
+  if (reqs.length > 0) {
+    const shown = reqs.slice(0, 4).join(", ");
+    const extra = reqs.length > 4 ? ` (+${reqs.length - 4} more)` : "";
+    return `Looking for candidates with ${shown}${extra}.`;
+  }
+  const desc = cleanJobText(data.description).replace(/\n+/g, " ").trim();
+  if (!desc) return "No candidate summary or requirements published yet.";
+  if (desc.length <= 300) return desc;
+  const sliced = desc.slice(0, 300);
+  const lastBreak = Math.max(sliced.lastIndexOf(". "), sliced.lastIndexOf(" "));
+  return (lastBreak > 180 ? sliced.slice(0, lastBreak) : sliced).trim() + "…";
+}
+export function JobSourceButton({ source }: { source: unknown }) {
   const url = typeof source === "string" ? URL.parse(source) : null;
   const available = url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
   const icon = <ArrowSquareOut size={20} aria-hidden="true" />;
@@ -53,7 +103,7 @@ function JobSourceButton({ source }: { source: unknown }) {
 
 type RecruiterContactMedium = "email" | "chat";
 
-function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, onOpen }: {
+export function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, onOpen }: {
   email: unknown;
   profile: unknown;
   openDraft: boolean;
@@ -66,7 +116,7 @@ function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, on
   const actions = [
     { medium: "email", Icon: Envelope, available: emailAvailable,
       label: openDraft ? "Open recruiter email draft" : "View recruiter email", missing: "Recruiter email unavailable" },
-    { medium: "chat", Icon: ChatCircleDots, available: profileAvailable,
+    { medium: "chat", Icon: User, available: profileAvailable,
       label: openDraft ? "Open recruiter message draft" : "View recruiter profile", missing: "Recruiter profile unavailable" },
   ] as const;
 
@@ -74,7 +124,7 @@ function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, on
     <button
       key={medium}
       type="button"
-      className="secondary job-row-action"
+      className="secondary job-row-action job-contact-icon"
       disabled={!available}
       aria-label={available ? label : missing}
       title={available ? label : missing}
@@ -86,7 +136,7 @@ function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, on
   ));
 }
 
-export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Props) {
+export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = "monitor", headerLeft, onJobCount }: Props) {
   const [data, setData] = useState<any>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -113,12 +163,14 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
       if (sequence !== jobRequest.current.sequence) return;
       setJobList(result);
       setJobListStatus({ url: jobsUrl });
+      onJobCount?.(typeof result?.total === "number" ? result.total : null);
     } catch (cause) {
       if (sequence !== jobRequest.current.sequence) return;
       const error = cause instanceof Error ? cause.message : "Could not load jobs.";
       setJobListStatus({ url: jobsUrl, error });
+      onJobCount?.(null);
     }
-  }, [api, jobsUrl]);
+  }, [api, jobsUrl, onJobCount]);
   useEffect(() => {
     if (view === "monitor") return;
     jobRequest.current.url = jobsUrl;
@@ -132,7 +184,13 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
       window.clearInterval(timer);
     };
   }, [jobsUrl, loadJobs, view]);
-  const openJob = (p: any) => { if (p.kind === "record") { onRecord?.(p); return; } setSelected(p); setDraft({ ...p.data, requirements: Array.isArray(p.data.requirements) ? p.data.requirements : [] }); setDescExpanded(false); };
+  useEffect(() => {
+    if (view !== "monitor" && refreshTrigger !== undefined) {
+      void loadJobs();
+    }
+  }, [refreshTrigger, loadJobs, view]);
+  const openReviewModal = (p: any) => { setSelected(p); setDraft({ ...p.data, requirements: Array.isArray(p.data.requirements) ? p.data.requirements : [] }); setDescExpanded(false); };
+  const openJob = (p: any) => { if (p.kind === "record") { onRecord?.(p); return; } openReviewModal(p); };
   const setFilter = (name: string, value: string) => setFilters(f => ({ ...f, [name]: value, page: 1 }));
   const sourcesSectionRef = useRef<HTMLElement>(null);
   const [formSearchMode, setFormSearchMode] = useState<"company_jobs" | "broad_jobs" | "exact_verification">("company_jobs");
@@ -148,6 +206,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
   const descTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
+  const [openDetailsJobId, setOpenDetailsJobId] = useState<string | null>(null);
   const [chats, setChats] = useState<
     Record<string, Array<{ sender: "agent" | "user"; text: string; time: string }>>
   >({});
@@ -704,9 +763,22 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
       </>}
       {(view === "review" || view === "verification") && <>
         <section aria-label={pageLabel(view === "review" ? "Discovered jobs" : "In verification")}>
-          <div className="section-heading"><div style={{display:"flex",alignItems:"center",gap:12}}><h2>{pageLabel(view === "review" ? "Discovered jobs" : "In verification")}</h2>{!jobListLoading && !jobListError && <span className="discovery-count-badge pending">{jobList.total} jobs</span>}</div><button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button></div>
+          <div className="section-heading discovery-monitor-heading">
+            <div className="discovery-monitor-heading-left">{headerLeft}</div>
+            <div className="discovery-monitor-heading-right">
+              <div className="search">
+                <MagnifyingGlass size={18} aria-hidden="true" />
+                <input
+                  aria-label="Search jobs"
+                  placeholder="Search jobs…"
+                  value={filters.search}
+                  onChange={(e) => setFilter("search", e.target.value)}
+                />
+              </div>
+              <button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button>
+            </div>
+          </div>
           <div className="discovery-box-content">
-            <p className="muted">{view === "review" ? "All fetched jobs are saved here. Review a job before moving it to client verification." : "Jobs your team has moved here for vacancy confirmation and service agreement."}</p>
             {showFilters && <div id="job-filters" className="job-filter-controls">
               <label>Recruiter details<select aria-label="Recruiter details" value={filters.contact} onChange={e => setFilter("contact", e.target.value)}><option value="all">All jobs</option><option value="any">With contact details</option><option value="email">With email</option><option value="phone">With phone</option><option value="missing">Without contact details</option></select></label>
               <label>Company<select aria-label="Company" value={filters.company} onChange={e => setFilter("company", e.target.value)}><option value="">All companies</option>{jobList.companies.map((x: string) => <option key={x}>{x}</option>)}</select></label>
@@ -721,7 +793,11 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
               </div>
             )}
             {jobListError && <p className="error" role="alert">{jobListError}</p>}
-            {!jobListLoading && !jobListError && !jobList.jobs.length && <p>No jobs in this view. {view === "review" ? "Run a search in Discover or adjust your filters." : "Review a discovered job to move it into verification."}</p>}
+            {!jobListLoading && !jobListError && !jobList.jobs.length && (
+              <div className="empty">
+                <p>No jobs in this view. {view === "review" ? "Run a search in Fetch or adjust your filters." : "Review a lead to move it into Pitch."}</p>
+              </div>
+            )}
             {!jobListLoading && !jobListError && jobList.jobs.length > 0 && (
               <div className="discovery-horizontal-list">
                 {jobList.jobs.map((p: any) => (
@@ -729,8 +805,16 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                     key={p.id}
                     className={`discovery-job-card ${expandedJobId === p.id ? "expanded" : ""}`}
                   >
-                    <article className="discovery-horizontal-row">
-                      <div className="discovery-row-main">
+                    <article
+                      className="discovery-horizontal-row is-clickable"
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest(".discovery-row-actions")) return;
+                        setOpenDetailsJobId((prev) => (prev === p.id ? null : p.id));
+                      }}
+                    >
+                      <div className="discovery-row-lead">
+                        <SampleCompanyAvatar company={p.data.company} />
+                        <div className="discovery-row-main">
                         <div className="discovery-row-title-line">
                           <strong className="discovery-row-title">
                             {p.data.title}
@@ -773,6 +857,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                             )}
                         </div>
                       </div>
+                      </div>
 
                       <div className="discovery-row-meta">
                         <span>Retrieved</span>
@@ -782,27 +867,93 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                       </div>
 
                       <div className="discovery-row-actions">
-                        {view === "verification" && <button type="button" className="secondary job-row-action" disabled={busy} onClick={()=>void act(async()=>{await api("/discovery/jobs/"+p.id+"/confirm","POST",{});await saved();await loadJobs();})}>Confirm job</button>}
-                        {view === "review" && p.kind === "record" && <button type="button" className="secondary job-row-action" disabled={busy} onClick={() => void act(async () => { await api("/discovery/jobs/" + p.id + "/verification", "POST"); await saved(); })}>Move to verification</button>}
-                        <JobSourceButton source={p.data.sourceUrl} />
-
-                        <RecruiterContactButtons
-                          email={p.data.contactEmail}
-                          profile={p.data.contactProfileUrl}
-                          openDraft={view === "verification"}
-                          expandedMedium={expandedJobId === p.id ? outreachMedium : undefined}
-                          onOpen={(medium) => {
-                            if (view === "review") {
-                              openJob(p);
-                              return;
-                            }
-                            setExpandedJobId(expandedJobId === p.id && outreachMedium === medium ? null : p.id);
-                            setOutreachMedium(medium);
-                          }}
-                        />
-                        {view === "review" && <button type="button" className="discovery-btn job-row-action" onClick={() => openJob(p)}><CheckSquare size={16} weight="bold" /><span>Review job</span></button>}
+                        {view === "verification" ? (
+                          <>
+                            <button
+                              type="button"
+                              className="secondary job-row-action"
+                              aria-label="Edit job"
+                              title="Edit job"
+                              disabled={busy}
+                              onClick={() => openJob(p)}
+                            >
+                              <PencilSimple size={20} aria-hidden="true" />
+                            </button>
+                            <RecruiterContactButtons
+                              email={p.data.contactEmail}
+                              profile={p.data.contactProfileUrl}
+                              openDraft={true}
+                              expandedMedium={expandedJobId === p.id ? outreachMedium : undefined}
+                              onOpen={(medium) => {
+                                setExpandedJobId(expandedJobId === p.id && outreachMedium === medium ? null : p.id);
+                                setOutreachMedium(medium);
+                              }}
+                            />
+                            <JobSourceButton source={p.data.sourceUrl} />
+                            <button type="button" className="discovery-btn job-row-action" disabled={busy} onClick={() => openReviewModal(p)}><CheckSquare size={16} weight="bold" /><span>Review job</span></button>
+                          </>
+                        ) : (
+                          <>
+                            <JobSourceButton source={p.data.sourceUrl} />
+                            <RecruiterContactButtons
+                              email={p.data.contactEmail}
+                              profile={p.data.contactProfileUrl}
+                              openDraft={false}
+                              expandedMedium={expandedJobId === p.id ? outreachMedium : undefined}
+                              onOpen={() => openJob(p)}
+                            />
+                            {view === "review" && (
+                              <button
+                                type="button"
+                                className="discovery-btn job-row-action"
+                                disabled={busy}
+                                onClick={() =>
+                                  void act(async () => {
+                                    if (p.kind === "proposal") {
+                                      await api("/discovery/proposals/" + p.id + "/review", "POST", {
+                                        decision: "approved",
+                                        job: p.data,
+                                      });
+                                    } else {
+                                      await api("/discovery/jobs/" + p.id + "/verification", "POST");
+                                    }
+                                    await saved();
+                                    await loadJobs();
+                                  })
+                                }
+                              >
+                                <CheckSquare size={16} weight="bold" />
+                                <span>Pitch</span>
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
                     </article>
+                    {openDetailsJobId === p.id && (
+                      <div className="job-quality">
+                        <ul className="job-quality-checks">
+                          {jobBasicDetails(p.data).map(([label, value]) => (
+                            <li key={label}>
+                              <span>{label}</span>
+                              <strong data-present={value !== "Not published"}>{value}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="job-candidate-summary">
+                          <span>Candidates needed</span>
+                          <p>{candidateNeedSummary(p.data)}</p>
+                        </div>
+                        {Array.isArray(p.possible_duplicates) && p.possible_duplicates.length > 0 && (
+                          <div>
+                            <strong>Possible duplicates</strong>
+                            <ul>{p.possible_duplicates.map((other: { id: string; title: string; source?: string }) => (
+                              <li key={other.id}>{other.title} <JobSourceButton source={other.source} /></li>
+                            ))}</ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {view === "verification" && expandedJobId === p.id && <RecruiterOutreach key={p.id+outreachMedium} job={p} medium={outreachMedium} api={api} onConfirm={async()=>{await api("/discovery/jobs/"+p.id+"/confirm","POST",{});setExpandedJobId(null);await saved();await loadJobs();}} />}
 
@@ -812,9 +963,27 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
             )}
 
             <nav className="job-list-pagination" aria-label="Job list pagination">
-              <button type="button" className="secondary" disabled={jobListLoading || !!jobListError || filters.page === 1} onClick={() => setFilters(f => ({ ...f, page: f.page - 1 }))}>Previous</button>
+              <button
+                type="button"
+                className="secondary"
+                aria-label="Previous page"
+                title="Previous page"
+                disabled={jobListLoading || !!jobListError || filters.page === 1}
+                onClick={() => setFilters(f => ({ ...f, page: f.page - 1 }))}
+              >
+                <CaretLeft size={16} weight="bold" aria-hidden="true" />
+              </button>
               <span>Page {filters.page}</span>
-              <button type="button" className="secondary" disabled={jobListLoading || !!jobListError || filters.page * (jobList.pageSize ?? 25) >= jobList.total} onClick={() => setFilters(f => ({ ...f, page: f.page + 1 }))}>Next</button>
+              <button
+                type="button"
+                className="secondary"
+                aria-label="Next page"
+                title="Next page"
+                disabled={jobListLoading || !!jobListError || filters.page * (jobList.pageSize ?? 25) >= jobList.total}
+                onClick={() => setFilters(f => ({ ...f, page: f.page + 1 }))}
+              >
+                <CaretRight size={16} weight="bold" aria-hidden="true" />
+              </button>
             </nav>
 
             {selected && draft && typeof document !== "undefined" &&
@@ -822,24 +991,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                 <div
                   className="modal-backdrop"
                   onClick={() => setSelected(null)}
-                  style={{
-                    position: "fixed",
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    width: "100vw",
-                    height: "100vh",
-                    zIndex: 99999,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    background: "rgba(10, 25, 20, 0.75)",
-                    backdropFilter: "blur(6px)",
-                    WebkitBackdropFilter: "blur(6px)",
-                    padding: "20px",
-                    boxSizing: "border-box",
-                  }}
+                  style={{ zIndex: 99999 }}
                 >
                   <section
                     className="modal"
@@ -847,16 +999,8 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                     aria-modal="true"
                     aria-label={"Review: " + selected.data.title}
                     onClick={(e) => e.stopPropagation()}
-                    style={{
-                      maxWidth: "760px",
-                      width: "100%",
-                      maxHeight: "90vh",
-                      overflowY: "auto",
-                      boxShadow: "0 25px 70px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.1)",
-                      borderRadius: "16px",
-                    }}
                   >
-                    <header style={{ marginBottom: "20px" }}>
+                    <header>
                       <h2 style={{ fontSize: "18px", margin: 0, fontWeight: 700 }}>
                         Review: {selected.data.title}
                       </h2>
@@ -873,13 +1017,18 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                       onSubmit={(e) => {
                         e.preventDefault();
                         void act(async () => {
-                          await api(
-                            "/discovery/proposals/" + selected.id + "/review",
-                            "POST",
-                            { decision: "approved", job: draft },
-                          );
+                          if (selected.kind === "record") {
+                            await api("/discovery/jobs/" + selected.id + "/confirm", "POST", {});
+                          } else {
+                            await api(
+                              "/discovery/proposals/" + selected.id + "/review",
+                              "POST",
+                              { decision: "approved", job: draft },
+                            );
+                          }
                           setSelected(null);
                           await saved();
+                          await loadJobs();
                         });
                       }}
                     >
@@ -950,7 +1099,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                       {error && <p className="error" role="alert">{error}</p>}
 
                       {selected.agency_restriction_status !== "clear" && selected.agency_restriction_evidence && <p className="error">{selected.agency_restriction_evidence}</p>}
-                      <h4 style={{ margin: "16px 0 8px", color: "#111827" }}>Auditable Contact Fields</h4>
+                      <h4 style={{ margin: "16px 0 8px" }}>Auditable Contact Fields</h4>
                       <div className="record-form-grid">
                         {([["contactName", "Contact person"], ["contactRole", "Role"], ["contactEmail", "Email"], ["contactPhone", "Phone"], ["contactProfileUrl", "Profile link"], ["contactEvidenceUrl", "Contact evidence URL"]] as const).map(([key, label]) => (
                           <label key={key}>{label}<input type={key === "contactEmail" ? "email" : key.endsWith("Url") ? "url" : "text"} value={draft[key] || ""} onChange={e => setDraft({ ...draft, [key]: e.target.value })} placeholder={key === "contactEvidenceUrl" ? "https://… (required for contact details)" : "Not published"} /></label>
@@ -964,27 +1113,29 @@ export function DiscoveryMonitor({ api, saved, onRecord, view = "monitor" }: Pro
                           disabled={busy}
                         >
                           <Check size={16} weight="bold" />
-                          <span>Approve and move to verification</span>
+                          <span>{selected.kind === "record" ? "Approve and move to Jobs" : "Approve and move to Pitch"}</span>
                         </button>
-                        <button
-                          type="button"
-                          className="discovery-btn btn-reject"
-                          disabled={busy}
-                          onClick={() =>
-                            void act(async () => {
-                              await api(
-                                "/discovery/proposals/" + selected.id + "/review",
-                                "POST",
-                                { decision: "rejected" },
-                              );
-                              setSelected(null);
-                              await saved();
-                            })
-                          }
-                        >
-                          <X size={15} weight="bold" />
-                          <span>Reject job</span>
-                        </button>
+                        {selected.kind !== "record" && (
+                          <button
+                            type="button"
+                            className="discovery-btn btn-reject"
+                            disabled={busy}
+                            onClick={() =>
+                              void act(async () => {
+                                await api(
+                                  "/discovery/proposals/" + selected.id + "/review",
+                                  "POST",
+                                  { decision: "rejected" },
+                                );
+                                setSelected(null);
+                                await saved();
+                              })
+                            }
+                          >
+                            <X size={15} weight="bold" />
+                            <span>Reject job</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="discovery-btn btn-cancel"

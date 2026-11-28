@@ -1,6 +1,7 @@
 import { createHash, createSign, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { Database } from "./db.js";
+import type { Database, Sql } from "./db.js";
+import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { extractMetadata, extractPdf, resumePhone } from "./resume-index.js";
 
 const driveFiles = "https://www.googleapis.com/drive/v3/files";
@@ -62,11 +63,24 @@ async function accessToken(credentialsJson: string, oauth: boolean) {
   return token.access_token;
 }
 
-async function importFile(db: Database, token: string, file: z.infer<typeof pageSchema>["files"][number]) {
+async function refreshDriveFolder(db: Sql, fileId: string, revision: string, folder: string) {
+  if (activeHostedDriveFolder() !== folder) return;
+  await db.query(
+    "UPDATE records r SET data=jsonb_set(r.data, '{sourceDriveFolderId}', to_jsonb($3::text)) " +
+    "FROM hosted_drive_import d WHERE d.resume_id=r.id AND d.file_id=$1 AND d.revision=$2 " +
+    "AND r.data->>'sourceDriveFolderId' IS DISTINCT FROM $3",
+    [fileId, revision, folder],
+  );
+}
+
+async function importFile(db: Database, folder: string, token: string, file: z.infer<typeof pageSchema>["files"][number]) {
   const size = Number(file.size);
   const revision = file.md5Checksum;
   if (!Number.isInteger(size) || size <= 0 || size > maxBytes || !revision || !/^[a-f0-9]{32}$/i.test(revision)) return;
-  if ((await db.query("SELECT 1 FROM hosted_drive_import WHERE file_id=$1 AND revision=$2", [file.id, revision])).rows.length) return;
+  if ((await db.query("SELECT 1 FROM hosted_drive_import WHERE file_id=$1 AND revision=$2", [file.id, revision])).rows.length) {
+    await refreshDriveFolder(db, file.id, revision, folder);
+    return;
+  }
 
   const response = await fetch(driveFiles + "/" + encodeURIComponent(file.id) + "?alt=media&supportsAllDrives=true", {
     headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000),
@@ -102,7 +116,10 @@ async function importFile(db: Database, token: string, file: z.infer<typeof page
     const prior = (await tx.query<{ revision: string; resume_id: string; candidate_id: string }>(
       "SELECT revision,resume_id,candidate_id FROM hosted_drive_import WHERE file_id=$1", [file.id],
     )).rows[0];
-    if (prior?.revision === revision) return;
+    if (prior?.revision === revision) {
+      await refreshDriveFolder(tx, file.id, revision, folder);
+      return;
+    }
     const resumeId = prior?.resume_id ?? randomUUID();
     const candidateId = prior?.candidate_id ?? randomUUID();
     if (prior) {
@@ -115,7 +132,7 @@ async function importFile(db: Database, token: string, file: z.infer<typeof page
       ON CONFLICT(id) DO UPDATE SET bytes=EXCLUDED.bytes`, [resumeId, bytes]);
     await tx.query(`INSERT INTO records(id,kind,data) VALUES($1,'resume',$2),($3,'candidate',$4)
       ON CONFLICT(id) DO UPDATE SET data=EXCLUDED.data`, [
-      resumeId, JSON.stringify({ candidateId, filename, size, type: "pdf", classification: "confidential" }),
+      resumeId, JSON.stringify({ candidateId, filename, size, type: "pdf", sourceDriveFolderId: folder, classification: "confidential" }),
       candidateId, JSON.stringify({
         name: meta.candidateName, email: meta.email, phone: resumePhone(text.slice(0, 1800)), title: meta.title,
         skills: meta.skills, experience: text, resumeId, source: "private_drive", classification: "confidential",
@@ -127,11 +144,16 @@ async function importFile(db: Database, token: string, file: z.infer<typeof page
   });
 }
 
-export async function scanHostedDrive(db: Database) {
+export type DriveScanResult = {
+  status: "completed" | "failed" | "cursor_reset" | "already_running" | "not_configured";
+  filesChecked: number;
+};
+
+export async function scanHostedDrive(db: Database): Promise<DriveScanResult> {
   const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
   const oauth = process.env.TALENTOR_HOSTED_DRIVE_OAUTH_JSON;
   const credentials = oauth || process.env.TALENTOR_HOSTED_DRIVE_SERVICE_ACCOUNT_JSON;
-  if (!folder || !credentials) return;
+  if (!folder || !credentials) return { status: "not_configured", filesChecked: 0 };
   if (!folderIdPattern.test(folder)) throw new Error("Invalid hosted Drive folder");
   const lease = randomUUID();
   const scan = (await db.query<{ cursor: string | null }>(`
@@ -139,8 +161,9 @@ export async function scanHostedDrive(db: Database) {
     ON CONFLICT(folder_id) DO UPDATE SET leased_until=EXCLUDED.leased_until,lease_token=EXCLUDED.lease_token
     WHERE hosted_drive_scan.leased_until IS NULL OR hosted_drive_scan.leased_until<now()
     RETURNING cursor`, [folder, lease])).rows[0];
-  if (!scan) return;
+  if (!scan) return { status: "already_running", filesChecked: 0 };
   let cursor = scan.cursor;
+  let filesChecked = 0;
   try {
     const token = await accessToken(credentials, Boolean(oauth));
     const query = new URLSearchParams({
@@ -152,13 +175,21 @@ export async function scanHostedDrive(db: Database) {
     const response = await fetch(driveFiles + "?" + query, {
       headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000),
     });
-    if (response.status === 400 && cursor) { cursor = null; return; }
+    if (response.status === 400 && cursor) {
+      cursor = null;
+      return { status: "cursor_reset", filesChecked };
+    }
     if (!response.ok) throw new Error("Drive listing failed");
     const page = pageSchema.parse(await response.json());
-    for (const file of page.files) await importFile(db, token, file);
+    for (const file of page.files) {
+      await importFile(db, folder, token, file);
+      filesChecked++;
+    }
     cursor = page.nextPageToken ?? null;
+    return { status: "completed", filesChecked };
   } catch {
     console.warn("The private Drive scan is temporarily unavailable.");
+    return { status: "failed", filesChecked };
   } finally {
     await db.query("UPDATE hosted_drive_scan SET cursor=$3,leased_until=NULL,lease_token=NULL WHERE folder_id=$1 AND lease_token=$2", [folder, lease, cursor]);
   }

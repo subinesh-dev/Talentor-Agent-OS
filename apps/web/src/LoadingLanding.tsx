@@ -1,7 +1,7 @@
 import "./loading-landing.css";
 export function LoadingLanding({message = "Opening your workspace…", error = false, onRetry}: {message?: string; error?: boolean; onRetry?: () => void}) {
   return <div className="loading-landing">
-    <div className="landing-brand" aria-label="Talentor Agent OS"><img className="landing-brand-mark landing-circle-logo" src="/favicon.png?v=3" alt="" /><span><strong>Talentor</strong><small>AGENT OS</small></span></div>
+    <div className="landing-brand" aria-label="Talentor Agent OS"><img className="landing-brand-mark landing-circle-logo" src={import.meta.env.BASE_URL + "favicon.png?v=3"} alt="" /><span><strong>Talentor</strong><small>AGENT OS</small></span></div>
     <div className="landing-watermark" aria-hidden="true">TALENTOR</div>
     <div className="landing-status" role={error ? "alert" : "status"} aria-live="polite">
       <span className="landing-status-mark" aria-hidden="true" />

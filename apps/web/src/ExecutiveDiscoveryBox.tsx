@@ -463,24 +463,7 @@ export function ExecutiveDiscoveryBox({
               <div
                 className="modal-backdrop"
                 onClick={() => setSelectedProposal(null)}
-                style={{
-                  position: "fixed",
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  width: "100vw",
-                  height: "100vh",
-                  zIndex: 99999,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  background: "rgba(10, 25, 20, 0.75)",
-                  backdropFilter: "blur(6px)",
-                  WebkitBackdropFilter: "blur(6px)",
-                  padding: "20px",
-                  boxSizing: "border-box",
-                }}
+                style={{ zIndex: 99999 }}
               >
                 <section
                   className="modal"
@@ -488,16 +471,8 @@ export function ExecutiveDiscoveryBox({
                   aria-modal="true"
                   aria-label={"Review Executive Job: " + selectedProposal.data.title}
                   onClick={(e) => e.stopPropagation()}
-                  style={{
-                    maxWidth: "760px",
-                    width: "100%",
-                    maxHeight: "90vh",
-                    overflowY: "auto",
-                    boxShadow: "0 25px 70px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.1)",
-                    borderRadius: "16px",
-                  }}
                 >
-                  <header style={{ marginBottom: "20px" }}>
+                  <header>
                     <h2 style={{ fontSize: "18px", margin: 0, fontWeight: 700 }}>
                       Review Executive Job: {selectedProposal.data.title}
                     </h2>

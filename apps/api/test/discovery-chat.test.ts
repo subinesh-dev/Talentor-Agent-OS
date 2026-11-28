@@ -439,15 +439,17 @@ test("chat endpoints enforce recruiter roles, owner-only logs, and cancellation"
 test("repeated employer-board searches use unique internal sources and preserve the requested board", async () => mocked(async () => {
   const db = await setup();
   try {
-    const boardPlan = { ...plan, searches: [{ ...search, provider: "lever", board: "synthetic", keyword: "jobs", maxJobs: 1 }] };
+    const boardPlan = { ...plan, searches: [{ ...search, source: "greenhouse", board: "synthetic", keyword: "jobs", maxJobs: 1 }] };
     const boardPlanner: Planner = async () => ({ plan: boardPlan as any });
     let calls = 0;
     const fetcher = async (input: any) => {
-      assert.equal(input.board, "synthetic"); calls++;
+      assert.equal(input.mindcaseRun.source, "greenhouse");
+      assert.equal(input.mindcaseRun.board, "synthetic");
+      calls++;
       return { proposals: [], examined: 0, skipped: 0, invalid: 0 } as any;
     };
     for (let i = 0; i < 2; i++) {
-      await enqueue(db, "Find 1 job in Singapore using Lever board synthetic");
+      await enqueue(db, "Find 1 job in Singapore using Mindcase on Greenhouse board synthetic");
       await discoveryChatTick(db, boardPlanner, fetcher);
     }
     assert.equal(calls, 2);
@@ -458,3 +460,22 @@ test("repeated employer-board searches use unique internal sources and preserve 
   } finally { await db.close(); }
 }));
 
+
+test("dev Job Discovery returns a clear error and leaves the queue empty when no source is ready", async t => {
+  for (const [key, value] of Object.entries({
+    TALENTOR_AGENT_SERVER: "true",
+    TALENTOR_IMMEDIATE_MATCH_DEV: "true",
+    MINDCASE_JOB_SEARCH_ENABLED: "false",
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const db = await setup();
+  t.after(() => db.close());
+  await assert.rejects(enqueue(db), { status: 503, message: /no ready source/ });
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM discovery_chat_runs")).rows[0].count, 0);
+});

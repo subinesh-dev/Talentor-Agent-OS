@@ -288,24 +288,26 @@ test("matching uses consented applications only for a confirmed vacancy", async 
     assert.equal(matches[0].data.criteria[0].evidence, "Excel reporting.");
   } finally { await db.close(); }
 });
-test("AI drafting receives only fresh public board facts and pauses for review", async () => {
+test("a saved job from a retired source gets an internal draft and pauses for review", async () => {
   const db = await database();
   const realFetch = globalThis.fetch;
   const publicUrl = "https://boards.greenhouse.io/example/jobs/123";
-  let received: unknown;
+  let providerRequests = 0;
+  let modelCalls = 0;
   try {
     await saveRecords(db, [{kind:"job", data:{...job, sourceUrl:publicUrl, title:"User-edited private title", description:"Private note never send to model"}}], "admin", "dashboard");
     await db.query("UPDATE agents SET tools='[\"review_records\"]' WHERE id='discovery'");
     await db.query("INSERT INTO records(id,kind,data) VALUES('private-candidate','candidate',$1)", [JSON.stringify({jobId:job.id,consent:true,experience:"Private resume never send to model",synthetic:false})]);
-    globalThis.fetch = (async () => new Response(JSON.stringify({jobs:[{title:"Public Accountant",location:{name:"Singapore"},absolute_url:publicUrl,content:"Published role description",departments:[]}]}), {status:200})) as typeof fetch;
-    const ai = {name:"test", model:"public-facts", draftSynthetic: async () => {throw new Error("wrong path")}, draftPublicJob: async (facts:any) => {received=facts;return {result:{draft:"Dear hiring team, please confirm the vacancy remains open.",missingInformation:[]}}}};
+    globalThis.fetch = async () => { providerRequests++; throw Error("retired provider"); };
+    const ai = {name:"test", model:"public-facts", draftSynthetic: async () => {throw new Error("wrong path")}, draftPublicJob: async (facts:any) => {modelCalls++; throw Error("private job data must remain local")}};
     const id = await createTask(db,"Review public vacancy","admin",job.id);
     for (let i=0;i<10;i++) await tick(db,ai);
-    assert.deepEqual(received,{title:"Public Accountant",company:"example",location:"Singapore"});
+    assert.equal(providerRequests, 0);
+    assert.equal(modelCalls, 0);
     const task = (await db.query("SELECT * FROM tasks WHERE id=$1",[id])).rows[0];
     assert.equal(task.status,"waiting_for_approval");
-    assert.equal(task.model_calls,1);
-    assert.equal((await db.query("SELECT outcome FROM usage WHERE task_id=$1",[id])).rows[0].outcome,"success");
+    assert.equal(task.model_calls, 0);
+    assert.equal((await db.query("SELECT outcome FROM usage WHERE task_id=$1", [id])).rows.length, 0);
   } finally { globalThis.fetch = realFetch; await db.close(); }
 });
 test("Sheet import requires admin and missing runtime credentials do not mutate records", async () => {

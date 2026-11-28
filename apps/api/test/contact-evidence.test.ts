@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {publishedContactEmail} from "../src/sources.js";
 import {openDb,migrate} from "../src/db.js";
-import {addSource,configureMonitor,discoveryTick,reviewProposal} from "../src/discovery.js";
+import {addSource,discoveryTick,reviewProposal} from "../src/discovery.js";
 const sourceUrl="https://example.invalid/jobs/1";
 const job={title:"Accountant",company:"Synthetic Company",category:"Accounting",location:"Singapore",sourceUrl,description:"Example",requirements:[],salary:"Not published",employmentType:"Full time"};
 test("extracts only clearly labelled, unambiguous email evidence",()=>{
@@ -12,8 +12,8 @@ test("extracts only clearly labelled, unambiguous email evidence",()=>{
 });
 test("review requires evidence and persists contact details without declaring them verified",async()=>{
  const db=await openDb(true);const user={id:"test-reviewer",role:"recruiter"};
- try{await migrate(db);await addSource(db,{provider:"greenhouse",board:"fixture",companyName:job.company},user);await configureMonitor(db,{enabled:true,intervalMinutes:60},user);
- await discoveryTick(db,async()=>({proposals:[job],examined:1,skipped:0,invalid:0}));
+ try{await migrate(db);const source=await addSource(db,{provider:"mindcase",board:"fixture",companyName:job.company},user);
+ await discoveryTick(db,async()=>({proposals:[job],examined:1,skipped:0,invalid:0}),true,1,false,user.id,source.id);
  const proposal=(await db.query("SELECT * FROM discovery_proposals")).rows[0];
  await assert.rejects(()=>reviewProposal(db,proposal.id,{decision:"approved",job:{...job,contactName:"Test Recruiter"}},user));
  assert.equal((await db.query("SELECT * FROM records")).rows.length,0);

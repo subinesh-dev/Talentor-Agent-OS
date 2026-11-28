@@ -1,38 +1,79 @@
+import { devFeatures } from "./dev-features";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowLeft,
   ArrowRight,
+  CaretDown,
+  Check,
   Clock,
+  ClockCounterClockwise,
   ListBullets,
+  PencilSimple,
   Stop,
-  TerminalWindow,
   ChatCircleText,
   CircleNotch,
 } from "@phosphor-icons/react";
+import {
+  EmployerAvatar,
+  LinkedInIcon,
+  formatSourceLabel,
+} from "./AgentAvatar";
 import { RecentFetchedJobs, type JobHistoryRecord } from "./RecentFetchedJobs";
 import "./discovery-chat.css";
+
+type SearchPlanItem = {
+  provider: string;
+  source?: string;
+  maxJobs: number;
+  keyword: string;
+  location: string;
+};
 type Run = {
   id: string;
   message: string;
   reply?: string;
   status: string;
   created_at: string;
+  updated_at?: string;
   plan?: {
-    searches: {
-      provider: string;
-      maxJobs: number;
-      keyword: string;
-      location: string;
-    }[];
+    clarification?: boolean;
+    searches: SearchPlanItem[];
   };
 };
 type Event = {
   id: string;
+  request_id?: string | null;
   provider: string;
   kind: string;
-  payload: unknown;
+  payload: any;
   created_at: string;
+};
+type ChatRequestRecord = {
+  id: string;
+  position: number;
+  provider: string;
+  source?: string | null;
+  status: string;
+  attempts: number;
+  summary?: { staged?: number; duplicates?: number; error?: string } | null;
+};
+type SavedRunJob = {
+  id: string;
+  provider?: string | null;
+  source?: string | null;
+  retrieved_at?: string;
+  run_id?: string;
+  request_id?: string;
+  data?: {
+    title?: string;
+    company?: string;
+    location?: string;
+    salary?: string;
+    employmentType?: string;
+    companyLogoUrl?: string;
+    sourceUrl?: string;
+  };
 };
 type Capability = { provider: string; name: string; ready: boolean };
 export type DiscoveryChatProps = {
@@ -53,12 +94,12 @@ const names: Record<string, string> = {
 };
 const statusLabel: Record<string, string> = {
   queued: "Queued",
-  planning: "Understanding your request",
+  planning: "Plan search",
   running: "Searching",
-  waiting: "Waiting for the provider",
-  completed: "Complete",
+  waiting: "Waiting for source",
+  completed: "Completed",
   partial: "Partially complete",
-  failed: "Needs attention",
+  failed: "Failed",
   clarification: "Your input needed",
   cancelled: "Stopped",
 };
@@ -67,6 +108,217 @@ const discoveryModes = [
   { id: "chat", label: "Chat", description: "Describe the jobs you want to find.", icon: ChatCircleText },
   { id: "preloaded", label: "Pre-loaded", description: "Choose or edit a saved search prompt.", icon: ListBullets },
 ] as const;
+
+type StepState = "pending" | "active" | "waiting" | "done" | "failed" | "stopped";
+
+function deriveSearchSteps(run: Run, runEvents: Event[]): Array<{ label: string; state: StepState }> {
+  const hasPlan = Boolean(run.plan) || runEvents.some((e) => e.provider === "gemini" && e.kind === "plan");
+  const hasSourceActivity = runEvents.some((e) => e.provider !== "gemini" && e.provider !== "system");
+  const hasSourceDone = ["completed", "partial"].includes(run.status);
+
+  let planState: StepState = "pending";
+  if (hasPlan) planState = "done";
+  else if (run.status === "planning") planState = "active";
+  else if (run.status === "failed") planState = "failed";
+  else if (run.status === "cancelled") planState = "stopped";
+  else if (run.status === "queued") planState = "pending";
+
+  let searchState: StepState = "pending";
+  if (run.plan?.clarification) {
+    searchState = "stopped";
+  } else if (hasSourceDone) {
+    searchState = "done";
+  } else if (run.status === "waiting") {
+    searchState = "waiting";
+  } else if (run.status === "running" || (hasPlan && hasSourceActivity && working(run.status))) {
+    searchState = "active";
+  } else if (run.status === "failed" && hasPlan) {
+    searchState = "failed";
+  } else if (run.status === "cancelled" && hasPlan) {
+    searchState = "stopped";
+  }
+
+  let saveState: StepState = "pending";
+  if (["completed", "partial"].includes(run.status)) {
+    saveState = "done";
+  } else if (run.status === "failed" && hasSourceActivity) {
+    saveState = "failed";
+  } else if (run.status === "cancelled" && hasSourceActivity) {
+    saveState = "stopped";
+  }
+
+  return [
+    { label: "Plan search", state: planState },
+    { label: "Search sources", state: searchState },
+    { label: "Save results", state: saveState },
+  ];
+}
+
+function savedReviewCount(run: Run, savedJobsCount: number, runRequests: ChatRequestRecord[], runEvents: Event[]): number | null {
+  if (runRequests.length > 0 && runRequests.some((r) => r.summary && typeof r.summary.staged === "number")) {
+    return runRequests.reduce((sum, r) => sum + Number(r.summary?.staged || 0), 0);
+  }
+  const replyMatch = run.reply?.match(/(\d+)\s+new\s+jobs?\s+saved/i);
+  if (replyMatch) return Number(replyMatch[1]);
+  const stagedEvents = runEvents.filter((e) => e.kind === "result" && typeof e.payload?.staged === "number");
+  if (stagedEvents.length > 0) {
+    return stagedEvents.reduce((sum, e) => sum + Number(e.payload.staged || 0), 0);
+  }
+  return savedJobsCount > 0 ? savedJobsCount : null;
+}
+
+type CompactJob = {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  source: string;
+  provider: string;
+  salary?: string;
+  employmentType?: string;
+  logoUrl?: string;
+  runId?: string;
+  requestId?: string;
+  savedAt?: string;
+};
+
+function compactJobsForRun(run: Run, savedJobs: SavedRunJob[]): CompactJob[] {
+  return savedJobs.slice(0, 6).map((job) => {
+    const provider = job.provider || run.plan?.searches?.[0]?.provider || "mindcase";
+    const source = job.source || run.plan?.searches?.[0]?.source || provider;
+    return {
+      id: job.id,
+      title: job.data?.title || "Untitled role",
+      company: job.data?.company || "Employer unlisted",
+      location: job.data?.location || "Singapore",
+      source,
+      provider,
+      salary: job.data?.salary && job.data.salary !== "Not published" ? job.data.salary : undefined,
+      employmentType:
+        job.data?.employmentType && job.data.employmentType !== "Not published"
+          ? job.data.employmentType
+          : undefined,
+      logoUrl: job.data?.companyLogoUrl,
+      runId: job.run_id,
+      requestId: job.request_id,
+      savedAt: job.retrieved_at,
+    };
+  });
+}
+
+function sourceFromRequestEvent(ev: Event, run?: Run): string {
+  const url = typeof ev.payload?.url === "string" ? ev.payload.url : "";
+  const urlMatch = url.match(/\/v1\/data\/([a-z0-9_-]+)\//i);
+  if (urlMatch?.[1]) return urlMatch[1].toLowerCase();
+  const matchingSearch = run?.plan?.searches?.find((s) => s.provider === ev.provider);
+  return (matchingSearch?.source || ev.provider || "mindcase").toLowerCase();
+}
+
+function isResultCheckEvent(ev: Event, indexForRequest: number): boolean {
+  const op = String(ev.payload?.operation || "").toLowerCase();
+  const method = String(ev.payload?.method || "").toUpperCase();
+  const url = String(ev.payload?.url || "");
+  if (op === "poll" || /\/results\b/i.test(url)) return true;
+  if (method === "GET" && indexForRequest > 0) return true;
+  if (method === "GET" && ev.provider === "mindcase") return true;
+  return false;
+}
+
+function formatDurationMs(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "";
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
+}
+
+function deriveProviderActivity(
+  run: Run | undefined,
+  runEvents: Event[],
+  runRequests: ChatRequestRecord[],
+) {
+  if (!run) return null;
+  const providerEvents = runEvents.filter((e) => e.provider !== "gemini" && e.provider !== "system");
+  const requestEvents = providerEvents.filter((e) => e.kind === "request");
+  const responseEvents = providerEvents.filter((e) => e.kind === "response");
+  const errorEvents = providerEvents.filter((e) => e.kind === "error");
+
+  const plannedSearch = run.plan?.searches?.[0];
+  const primaryProvider =
+    requestEvents.at(-1)?.provider ||
+    runRequests[0]?.provider ||
+    plannedSearch?.provider ||
+    "";
+  if (!primaryProvider) return null;
+  const latestRequest = requestEvents.at(-1);
+  const primarySource =
+    runRequests.find(({ id }) => id === latestRequest?.request_id)?.source ||
+    (latestRequest ? sourceFromRequestEvent(latestRequest, run) : null) ||
+    runRequests[0]?.source ||
+    plannedSearch?.source ||
+    "";
+
+  const perRequestSeen = new Map<string, number>();
+  let newSearchCount = 0;
+  let resultCheckCount = 0;
+  let lastRequestKind: "new_search" | "result_check" | null = null;
+
+  for (const ev of requestEvents) {
+    const key = ev.request_id || "default";
+    const count = perRequestSeen.get(key) ?? 0;
+    perRequestSeen.set(key, count + 1);
+    const check = isResultCheckEvent(ev, count);
+    if (check) {
+      resultCheckCount++;
+      lastRequestKind = "result_check";
+    } else {
+      newSearchCount++;
+      lastRequestKind = "new_search";
+    }
+  }
+
+  const lastResponse = responseEvents.at(-1);
+  let elapsedMs: number | null =
+    typeof lastResponse?.payload?.durationMs === "number"
+      ? lastResponse.payload.durationMs
+      : null;
+  if (elapsedMs == null && requestEvents.length > 0 && lastResponse) {
+    const firstReqTs = Date.parse(requestEvents[0].created_at);
+    const lastResTs = Date.parse(lastResponse.created_at);
+    if (Number.isFinite(firstReqTs) && Number.isFinite(lastResTs) && lastResTs >= firstReqTs) {
+      elapsedMs = lastResTs - firstReqTs;
+    }
+  } else if (elapsedMs == null && errorEvents.length > 0) {
+    const lastErr = errorEvents.at(-1);
+    if (typeof lastErr?.payload?.durationMs === "number") {
+      elapsedMs = lastErr.payload.durationMs;
+    }
+  }
+
+  let statusText = statusLabel[run.status] || run.status;
+  let tone: "neutral" | "active" | "waiting" | "good" | "bad" = "neutral";
+  if (run.status === "completed") tone = "good";
+  else if (run.status === "partial") tone = "waiting";
+  else if (run.status === "failed") tone = "bad";
+  else if (run.status === "cancelled") tone = "neutral";
+  else if (run.status === "waiting") tone = "waiting";
+  else if (working(run.status)) tone = "active";
+
+  if (runRequests.some((r) => r.status === "waiting") && working(run.status)) {
+    statusText = "Waiting for source";
+    tone = "waiting";
+  }
+
+  return {
+    providerLabel: names[primaryProvider] || primaryProvider,
+    providerKey: primaryProvider,
+    sourceLabel: primarySource && primarySource !== primaryProvider ? formatSourceLabel(primarySource) : "",
+    sourceKey: primarySource,
+    newSearchCount,
+    resultCheckCount,
+    lastRequestKind,
+    statusText,
+    tone,
+    elapsed: formatDurationMs(elapsedMs),
+  };
+}
 
 export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatProps) {
   const [runs, setRuns] = useState<Run[]>([]),
@@ -86,19 +338,49 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
     lastMode.current = mode;
   }, [mode]);
   const [prompts, setPrompts] = useState<string[]>(() => {
-    const defaults = ["Find 10 jobs in Singapore using Mindcase", "Find 10 accounting jobs in Singapore", "Find 10 sales jobs in Singapore"];
-    try { const saved = JSON.parse(localStorage.getItem("talentor.discovery.prompts") || "null"); return Array.isArray(saved) && saved.every(p => typeof p === "string" && p.length <= 1200) ? saved : defaults; } catch { return defaults; }
+    const defaults = [
+      "Find 10 senior software engineering and AI infrastructure jobs in Singapore using Mindcase with recruiter contact details",
+      "Find 10 corporate accounting, financial reporting, and audit manager roles across Singapore’s central business district",
+      "Search for 10 enterprise B2B SaaS sales and account executive positions in Singapore with hiring manager contacts",
+      "Find 10 supply chain, logistics operations, and procurement lead vacancies around Jurong and Tuas in Singapore",
+      "Search for 10 product design, UX research, and frontend engineering roles in Singapore at growing technology companies",
+    ];
+    const previousDefaults = [
+      "Find 10 jobs in Singapore using Mindcase",
+      "Find 10 accounting jobs in Singapore",
+      "Find 10 sales jobs in Singapore",
+    ];
+    try {
+      const saved = JSON.parse(localStorage.getItem("talentor.discovery.prompts") || "null");
+      if (
+        Array.isArray(saved) &&
+        saved.every((p) => typeof p === "string" && p.length <= 1200) &&
+        !(
+          saved.length === previousDefaults.length &&
+          saved.every((p, index) => p === previousDefaults[index])
+        )
+      ) {
+        return saved;
+      }
+      return defaults;
+    } catch {
+      return defaults;
+    }
   });
   const [editingPrompts, setEditingPrompts] = useState(false);
   const [promptDrafts, setPromptDrafts] = useState<string[]>([]);
   const [expanded, setExpanded] = useState(false);
+  const [openResultsRunId, setOpenResultsRunId] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
+  const [autoError, setAutoError] = useState("");
   const [message, setMessage] = useState(""),
     [error, setError] = useState(""),
     [connectionError, setConnectionError] = useState(""),
     [sending, setSending] = useState(false),
     [selected, setSelected] = useState<string | null>(null),
     [events, setEvents] = useState<Event[]>([]),
+    [runRequests, setRunRequests] = useState<ChatRequestRecord[]>([]),
+    [runJobs, setRunJobs] = useState<SavedRunJob[]>([]),
     [loaded, setLoaded] = useState(false),
     [workerRequired, setWorkerRequired] = useState(false);
   const clientKey = useRef<{ message: string; key: string } | null>(null),
@@ -110,6 +392,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
     const result = await api("/discovery/chat");
     setRuns(result.runs || []);
     setAuto(!!result.auto?.enabled);
+    setAutoError(typeof result.auto?.last_error === "string" ? result.auto.last_error : "");
     setCapabilities(result.capabilities || []);
     setGemini(result.gemini || null);
     setWorkerRequired(
@@ -140,17 +423,25 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
     let live = true;
     if (!current) {
       setEvents([]);
+      setRunRequests([]);
+      setRunJobs([]);
       return;
     }
     const refresh = async () => {
       try {
         const result = await api(`/discovery/chat/${current.id}/events`);
-        if (live) setEvents(result.events || []);
+        if (live) {
+          setEvents(result.events || []);
+          setRunRequests(result.requests || []);
+          setRunJobs(result.jobs || []);
+        }
       } catch (e) {
         if (live) setConnectionError((e as Error).message);
       }
     };
     setEvents([]);
+    setRunRequests([]);
+    setRunJobs([]);
     void refresh();
     const timer = setInterval(() => {
       if (!document.hidden) void refresh();
@@ -188,6 +479,19 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
         ...(runs.at(-1) ? { parentId: runs.at(-1)!.id } : {}),
       });
       setSelected(result.id);
+      setRuns((prev) =>
+        prev.some((r) => r.id === result.id)
+          ? prev
+          : [
+              ...prev,
+              {
+                id: result.id,
+                message: text,
+                status: "queued",
+                created_at: new Date().toISOString(),
+              },
+            ],
+      );
       setMessage("");
       await load();
     } catch (e) {
@@ -218,6 +522,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
       ...events.map((e) => e.provider).filter((p) => p !== "gemini" && p !== "system"),
     ]),
   ];
+  const activitySummary = deriveProviderActivity(current, events, runRequests);
   return (
     <div className="discovery-chat-page">
       {!mode ? (
@@ -254,24 +559,102 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
             {mode === "chat" && runs.length > 1 && (
               <button
                 type="button"
-                className="secondary"
+                className={"discovery-header-icon-btn" + (expanded ? " is-active" : "")}
+                aria-label={expanded ? "Show latest exchange" : "Show conversation history"}
+                title={expanded ? "Show latest exchange" : "Show conversation history"}
                 aria-expanded={expanded}
                 aria-controls="discovery-transcript"
                 onClick={() => setExpanded((value) => !value)}
               >
-                {expanded ? "Show latest exchange" : "Show conversation history"}
+                <ClockCounterClockwise size={18} aria-hidden="true" />
               </button>
             )}
-            <button type="button" className="secondary" onClick={() => { setError(""); setMode(null); }}>
-              <ArrowLeft size={16} aria-hidden="true" /> Back to options
+            {mode === "preloaded" && (
+              <button
+                type="button"
+                className={"discovery-header-icon-btn" + (editingPrompts ? " is-active" : "")}
+                aria-label={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
+                title={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
+                aria-expanded={editingPrompts}
+                onClick={() => {
+                  if (editingPrompts) {
+                    setEditingPrompts(false);
+                  } else {
+                    setPromptDrafts([...prompts]);
+                    setEditingPrompts(true);
+                  }
+                }}
+              >
+                <PencilSimple size={18} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="discovery-header-icon-btn"
+              aria-label="Back to options"
+              title="Back to options"
+              onClick={() => { setError(""); setEditingPrompts(false); setMode(null); }}
+            >
+              <ArrowLeft size={18} aria-hidden="true" />
             </button>
           </div>
         </div>
         {mode === "auto" && (
           <div className="discovery-auto-panel">
-            <div>
-              <h3>Automatic job search</h3>
-              <p>Search for up to 10 jobs in Singapore every 10 minutes using Mindcase.</p>
+            <div className="discovery-auto-flow-wrap">
+              <ol className={"discovery-auto-steps" + (auto ? " is-enabled" : "")} aria-label="Automatic job search workflow">
+                {[
+                  {
+                    title: "Every 10 min",
+                    detail: "Queues search if idle",
+                    state: active ? "done" : auto ? "active" : "idle",
+                  },
+                  {
+                    title: "Plan search",
+                    detail: "Up to 10 SG jobs",
+                    state: active
+                      ? deriveSearchSteps(active, current?.id === active.id ? events : [])[0].state
+                      : auto
+                        ? "ready"
+                        : "idle",
+                  },
+                  {
+                    title: "Search Mindcase",
+                    detail: "Queries & checks results",
+                    state: active
+                      ? deriveSearchSteps(active, current?.id === active.id ? events : [])[1].state
+                      : auto
+                        ? "ready"
+                        : "idle",
+                  },
+                  {
+                    title: "Save for review",
+                    detail: "Adds to Leads",
+                    state: active
+                      ? deriveSearchSteps(active, current?.id === active.id ? events : [])[2].state
+                      : auto
+                        ? "ready"
+                        : "idle",
+                  },
+                ].map((step, index) => (
+                  <li key={step.title} className={`discovery-auto-step is-${step.state}`}>
+                    <span className="discovery-auto-step-num" aria-hidden="true">
+                      {step.state === "done" ? (
+                        <Check size={12} weight="bold" />
+                      ) : step.state === "active" || step.state === "waiting" ? (
+                        <CircleNotch size={12} className="chat-spinner" />
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    <div className="discovery-auto-step-copy">
+                      <strong>{step.title}</strong>
+                      <span>{step.detail}</span>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              {autoError && <p className="discovery-auto-error" role="status">{autoError}</p>}
             </div>
             <button
               type="button"
@@ -288,44 +671,177 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
           </div>
         )}
         {mode === "chat" && <div id="discovery-transcript" className={"discovery-transcript" + (expanded ? " expanded" : "")} aria-label="Search conversation">
-          {!runs.length && (
-            <div className="discovery-chat-intro">
-              <p>
-                Tell me the roles, location and number of jobs you need. I’ll
-                prepare the API requests and bring the results back for review.
-              </p>
-              <p className="discovery-chat-examples">
-                Try “Find 10 accounting jobs in Singapore” or “Search for sales
-                roles around Jurong, Singapore using Mindcase.”
-              </p>
-            </div>
-          )}
-          {(expanded ? runs : runs.slice(-1)).map((run) => (
-            <article key={run.id} className="discovery-turn">
-              <div className="discovery-user-message">
-                <span>You</span>
-                <p>{run.message}</p>
-              </div>
-              <div className="discovery-agent-message">
-                <span>Talentor assistant</span>
-                <p>
-                  {run.reply ||
-                    (working(run.status)
-                      ? "Your request is saved and queued for processing."
-                      : "No response was saved.")}
-                </p>
-                <div className="discovery-turn-meta">
-                  <span className={`chat-run-status ${run.status}`}>
-                    {working(run.status) && (
-                      <CircleNotch size={14} className="chat-spinner" />
-                    )}
-                    {statusLabel[run.status] || run.status}
-                  </span>
+          {(expanded ? runs : runs.slice(-1)).map((run) => {
+            const isCurrentRun = current?.id === run.id;
+            const runEvents = isCurrentRun ? events : [];
+            const activeRequests = isCurrentRun ? runRequests : [];
+            const activeJobs = isCurrentRun ? runJobs : [];
+            const steps = deriveSearchSteps(run, runEvents);
+            const compactRows = isCurrentRun ? compactJobsForRun(run, activeJobs) : [];
+            const isWorking = working(run.status);
+            const canToggleResults = !isWorking && compactRows.length > 0;
+            const resultsOpen = canToggleResults && openResultsRunId === run.id;
+            const latestEvent = runEvents.at(-1);
+            const liveTimelineText = latestEvent
+              ? `${names[latestEvent.provider] || latestEvent.provider} · ${
+                  latestEvent.kind === "request" && latestEvent.provider === "mindcase"
+                    ? isResultCheckEvent(latestEvent, Math.max(0, runEvents.length - 1))
+                      ? "Result check"
+                      : "New search"
+                    : latestEvent.kind.replace(/_/g, " ")
+                }`
+              : statusLabel[run.status] || run.status;
 
+            const userTime = run.created_at
+              ? new Date(run.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "";
+            const agentTimestamp = run.updated_at || run.created_at;
+            const agentTime = agentTimestamp
+              ? new Date(agentTimestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              : "";
+
+            return (
+              <article key={run.id} className="discovery-turn">
+                <div className="discovery-user-message">
+                  <div className="discovery-msg-meta">
+                    <span>You</span>
+                    {userTime && <time dateTime={run.created_at}>{userTime}</time>}
+                  </div>
+                  <p>{run.message}</p>
                 </div>
-              </div>
-            </article>
-          ))}
+                <div
+                  className={"discovery-agent-message discovery-response-card" + (canToggleResults ? " is-expandable" : "")}
+                  role={canToggleResults ? "button" : undefined}
+                  tabIndex={canToggleResults ? 0 : undefined}
+                  aria-expanded={canToggleResults ? resultsOpen : undefined}
+                  onClick={
+                    canToggleResults
+                      ? (e) => {
+                          if ((e.target as HTMLElement).closest(".discovery-compact-results")) return;
+                          setOpenResultsRunId((prev) => (prev === run.id ? null : run.id));
+                        }
+                      : undefined
+                  }
+                  onKeyDown={
+                    canToggleResults
+                      ? (e) => {
+                          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                            e.preventDefault();
+                            setOpenResultsRunId((prev) => (prev === run.id ? null : run.id));
+                          }
+                        }
+                      : undefined
+                  }
+                >
+                  <div className="discovery-msg-meta">
+                    <span>Agent</span>
+                    {agentTime && <time dateTime={agentTimestamp}>{agentTime}</time>}
+                  </div>
+                  {isWorking && (
+                    <div className="discovery-live-status-bar" role="status" aria-live="polite">
+                      <span className="discovery-live-timeline-pill">
+                        <CircleNotch size={13} className="chat-spinner" aria-hidden="true" />
+                        <span>{liveTimelineText}</span>
+                      </span>
+                      <ol className="discovery-steps" aria-label="Search progress">
+                        {steps.map((step) => (
+                          <li key={step.label} className={`discovery-step is-${step.state}`}>
+                            <span className="discovery-step-label">
+                              {step.label}
+                              {step.state === "waiting" && <small> · Waiting</small>}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+
+                  {(run.reply || !isWorking) && (
+                    <div className="discovery-response-copy-row">
+                      <p className="discovery-response-copy">
+                        {run.reply || "No response was saved."}
+                      </p>
+                      {canToggleResults && (
+                        <CaretDown
+                          size={15}
+                          className={"discovery-response-caret" + (resultsOpen ? " is-open" : "")}
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {resultsOpen && (
+                    <div
+                      className="discovery-compact-results"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <ul className="discovery-compact-list" aria-label="Jobs saved for review">
+                        {compactRows.map((job) => (
+                          <li key={job.id} className="discovery-compact-row">
+                            <div className="discovery-compact-lead">
+                              <EmployerAvatar
+                                company={job.company}
+                                logoUrl={job.logoUrl}
+                                size={34}
+                              />
+                              <div className="discovery-compact-copy">
+                                <strong>{job.title}</strong>
+                                <small>
+                                  {[job.company, job.location, job.salary]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </small>
+                              </div>
+                            </div>
+                            <div className="discovery-compact-tags">
+                              {job.employmentType && (
+                                <span className="discovery-compact-pill">
+                                  {job.employmentType}
+                                </span>
+                              )}
+                              <span className="discovery-compact-source">
+                                {job.source.toLowerCase() === "linkedin" && (
+                                  <LinkedInIcon size={13} />
+                                )}
+                                {formatSourceLabel(job.source, job.provider)}
+                              </span>
+                              {devFeatures && job.runId && (
+                                <details>
+                                  <summary>Saved · source details</summary>
+                                  {job.savedAt && <time dateTime={job.savedAt}>{new Date(job.savedAt).toLocaleString()}</time>}
+                                  <div>Search run {job.runId}</div>
+                                  {job.requestId && <div>Provider request {job.requestId}</div>}
+                                </details>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="discovery-compact-footer">
+                        <button
+                          type="button"
+                          className="secondary discovery-view-results-btn"
+                          onClick={onResults}
+                        >
+                          Open Leads for review <ArrowRight size={14} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {isCurrentRun && activitySummary && (
+                  <div className="discovery-agent-status-row">
+                    <span className={`discovery-provider-status is-${activitySummary.tone}`}>
+                      <span className="discovery-provider-indicator" aria-hidden="true" />
+                      {activitySummary.statusText}
+                      {activitySummary.elapsed && ` in ${activitySummary.elapsed}`}
+                    </span>
+                  </div>
+                )}
+              </article>
+            );
+          })}
           <div ref={tail} />
         </div>}
         {(error || connectionError) && (
@@ -340,7 +856,6 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
           </p>
         )}
         {mode === "preloaded" && <section className="saved-search-prompts" aria-label="Saved search suggestions">
-          <div className="discovery-header-controls"><h3>Saved suggestions</h3>{!editingPrompts && <button type="button" className="secondary" onClick={() => { setPromptDrafts([...prompts]); setEditingPrompts(true); }}>Edit</button>}</div>
           {editingPrompts ? <div className="suggestion-editor">
             {promptDrafts.map((prompt, index) => <div key={index}><label>Suggestion {index + 1}<textarea rows={2} maxLength={1200} value={prompt} onChange={e => setPromptDrafts(rows => rows.map((row, i) => i === index ? e.target.value : row))} /></label><button type="button" className="secondary" onClick={() => setPromptDrafts(rows => rows.filter((_, i) => i !== index))}>Remove suggestion {index + 1}</button></div>)}
             <div className="discovery-header-controls"><button type="button" className="secondary" disabled={promptDrafts.length >= 30} onClick={() => setPromptDrafts(rows => [...rows, ""])}>Add suggestion</button><button type="button" className="secondary" onClick={() => { const next = promptDrafts.map(p => p.trim()).filter(Boolean); try { localStorage.setItem("talentor.discovery.prompts", JSON.stringify(next)); setPrompts(next); setEditingPrompts(false); } catch { setError("Suggestions could not be saved in this browser."); } }}>Save suggestions</button><button type="button" className="secondary" onClick={() => setEditingPrompts(false)}>Cancel</button></div>
@@ -360,7 +875,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
           </label>
           <textarea
             id="discovery-prompt"
-            rows={2}
+            rows={1}
             maxLength={1200}
             value={message}
             disabled={sending || !!active}
@@ -411,11 +926,8 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
             )}
           </div>
         </form>}
-        <p className="discovery-chat-note">
-          Source APIs may use prepaid credits. The assistant uses configured
-          providers, keeps source evidence and saves jobs for human review.
-        </p>
       </section>
+
       <section
         className="discovery-api-section"
         aria-labelledby="api-console-title"
@@ -423,10 +935,6 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
         <div className="discovery-api-heading">
           <div>
             <h2 id="api-console-title">API activity</h2>
-            <p>
-              Request JSON, response previews and progress for{" "}
-              {current ? "the selected search" : "your next search"}.
-            </p>
           </div>
           <span>
             {capabilities.filter((c) => c.ready).length} job source
@@ -437,6 +945,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
           {providers.map((provider) => {
             const entries = events.filter((e) => e.provider === provider);
             const last = entries.at(-1);
+            let reqSeen = 0;
             return (
               <section
                 key={provider}
@@ -445,7 +954,11 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
               >
                 <header>
                   <div>
-                    <TerminalWindow size={17} />
+                    <span className="discovery-terminal-dots" aria-hidden="true">
+                      <span className="discovery-terminal-dot is-red" />
+                      <span className="discovery-terminal-dot is-yellow" />
+                      <span className="discovery-terminal-dot is-green" />
+                    </span>
                     <h3>{names[provider] || provider}</h3>
                   </div>
                   <span>
@@ -464,21 +977,30 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
                         : "Requests will appear when you start a search."}
                     </p>
                   ) : (
-                    entries.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className={`terminal-entry ${entry.kind}`}
-                      >
-                        <div className="terminal-entry-line">
-                          <time dateTime={entry.created_at}>
-                            {new Date(entry.created_at).toLocaleTimeString()}
-                          </time>
-                          <strong>{entry.kind.toUpperCase()}</strong>
-                          {entry.kind === "response" && <span>Preview</span>}
+                    entries.map((entry) => {
+                      const isReq = entry.kind === "request" && provider !== "gemini" && provider !== "system";
+                      const reqKind = isReq
+                        ? isResultCheckEvent(entry, reqSeen++)
+                          ? "Result check"
+                          : "New search"
+                        : null;
+                      return (
+                        <div
+                          key={entry.id}
+                          className={`terminal-entry ${entry.kind}`}
+                        >
+                          <div className="terminal-entry-line">
+                            <time dateTime={entry.created_at}>
+                              {new Date(entry.created_at).toLocaleTimeString()}
+                            </time>
+                            <strong>{entry.kind.toUpperCase()}</strong>
+                            {reqKind && <span className="terminal-op-tag">{reqKind}</span>}
+                            {entry.kind === "response" && <span>Preview</span>}
+                          </div>
+                          <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
                         </div>
-                        <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </section>
@@ -491,6 +1013,3 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
     </div>
   );
 }
-
-
-

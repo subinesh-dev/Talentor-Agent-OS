@@ -4,8 +4,13 @@ import type { RunnableConfig } from "@langchain/core/runnables";
 import { planDiscoveryWithGemini, searchSchema, validateSearchMessage } from "./discovery-planner.js";
 import { fetchMindcaseJobsDirect, MindcaseError } from "./providers/mindcase.js";
 import { mindcaseRequest, mindcaseSources } from "./providers/mindcase-sources.js";
+import { agentDatabase } from "./agent-server-db.js";
+import { tickDiscoveryAuto } from "./discovery-auto.js";
+import { discoveryChatTick } from "./discovery-chat.js";
+import { discoveryTick } from "./discovery.js";
 
 const requestSchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("scheduled") }).strict(),
   z.object({
     operation: z.literal("plan"),
     message: z.string().max(1200),
@@ -61,13 +66,30 @@ async function search(state: typeof State.State, config: RunnableConfig) {
   }
 }
 
-export const graph = new StateGraph(State)
+export function buildJobDiscoveryGraph() {
+  return new StateGraph(State)
   .addNode("plan_with_gemini", plan)
   .addNode("search_mindcase", search)
+  .addNode("queue_due_searches", async () => {
+    await tickDiscoveryAuto(await agentDatabase());
+    return {};
+  })
+  .addNode("process_queued_searches", async () => {
+    const db = await agentDatabase();
+    await discoveryChatTick(db);
+    await discoveryTick(db);
+    return { result: { queueChecked: true } };
+  })
   .addConditionalEdges(START, (state) => requestSchema.parse(state.request).operation, {
     plan: "plan_with_gemini",
     search: "search_mindcase",
+    scheduled: "queue_due_searches",
   })
+  .addEdge("queue_due_searches", "process_queued_searches")
+  .addEdge("process_queued_searches", END)
   .addEdge("plan_with_gemini", END)
   .addEdge("search_mindcase", END)
-  .compile();
+    .compile();
+}
+
+export const graph = buildJobDiscoveryGraph();

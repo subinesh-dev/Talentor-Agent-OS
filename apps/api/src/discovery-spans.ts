@@ -14,6 +14,7 @@ type GeminiUsage = {
 type GeminiMetric = {
   status: "completed" | "timeout" | "network_error" | "rate_limited" | "http_error" | "invalid_response" | "rejected_plan";
   http_status?: number;
+  attempts: number;
   duration_ms: number;
   usage?: GeminiUsage;
 };
