@@ -1,3 +1,4 @@
+import { isActiveDiscoveryProvider } from "./discovery-providers.js";
 import { randomUUID } from "node:crypto";
 import { audit, type Database, type Sql } from "./db.js";
 import { fixtureJobs } from "./seed.js";
@@ -445,11 +446,12 @@ async function operationalTick(db: Database, t: any, ai?: AiProvider) {
   let liveContact: { contactEmail?: string; contactEvidenceUrl?: string } = {};
   let sourceCheck = "This source does not support automatic contact refresh.";
   let aiDraft: {result: {draft: string; missingInformation: string[]}; inputTokens?: number; outputTokens?: number} | undefined;
-  if (!t.parent_id && t.step === 1 && ai) {
+  const stored = !t.parent_id && t.step === 1 && ai
+    ? (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [t.result.context.jobId])).rows[0]?.data
+    : undefined;
+  const board = boardFromJobUrl(stored?.sourceUrl || "");
+  if (ai && board && isActiveDiscoveryProvider(board.provider)) {
     if (!ai.draftPublicJob) throw new ProviderError("configuration", "Configured provider does not support public job drafts");
-    const stored = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [t.result.context.jobId])).rows[0]?.data;
-    const board = boardFromJobUrl(stored?.sourceUrl || "");
-    if (!board) throw new ProviderError("configuration", "AI drafting requires a supported public job board; use local templates for other sources.");
     let published;
     try { published = (await fetchPublicBoard(board, () => recordSourceRequest(db, board.provider))).proposals.find((p: any) => p.sourceUrl === stored.sourceUrl); }
     catch { throw new ProviderError("temporary", "Public board unavailable; retry scheduled."); }
@@ -472,7 +474,7 @@ async function operationalTick(db: Database, t: any, ai?: AiProvider) {
     checkTool(agent, "review_records");
     const job = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [t.result.context.jobId])).rows[0]?.data;
     const board = boardFromJobUrl(job?.sourceUrl || "");
-    if (board) {
+    if (board && isActiveDiscoveryProvider(board.provider)) {
       try {
         const data = await fetchPublicBoard(board, () => recordSourceRequest(db, board.provider));
         const published = data.proposals.find((p: any) => p.sourceUrl === job.sourceUrl);

@@ -1,5 +1,6 @@
 import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
+import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
 import { randomUUID } from "node:crypto";
 import { mantiksLimit } from "./providers/mantiks/discovery.js";
 import { MindcaseError, type MindcaseRun } from "./providers/mindcase.js";
@@ -74,6 +75,7 @@ export async function addSource(
 ) {
   requireRole(user.role, ["admin", "recruiter"]);
   const v = sourceSchema.parse(input);
+  assertDiscoveryProvider(v.provider);
   if (v.provider === "mindcase" && v.searchMode !== "broad_jobs") throw fail("Mindcase currently supports keyword job searches. Choose Broad jobs.", 422);
   const domain = "";
   const searchMode = "broad_jobs";
@@ -138,12 +140,8 @@ export async function discoveryTick(
   );
   const token = randomUUID();
   const source = await db.transaction(async (tx) => {
-    const m = (
-      await tx.query(
-        "SELECT enabled FROM discovery_monitor WHERE id=1 FOR UPDATE",
-      )
-    ).rows[0];
-    if (!manual && !m?.enabled) return;
+    if (!manual) return;
+    await tx.query("SELECT id FROM discovery_monitor WHERE id=1 FOR UPDATE");
 
     let row: any;
     if (targetSourceId) {
@@ -156,12 +154,13 @@ export async function discoveryTick(
     } else {
       row = (
         await tx.query(
-          "SELECT * FROM discovery_sources WHERE enabled=true AND provider IN ('mindcase','greenhouse','lever','ashby') AND NOT (provider_config ? 'chatRunId') AND (provider<>'mindcase' OR $1) AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY CASE WHEN provider='mindcase' THEN 0 WHEN provider='mantiks' THEN 2 ELSE 3 END,next_run_at LIMIT 1 FOR UPDATE SKIP LOCKED",
-          [manual],
+          "SELECT * FROM discovery_sources WHERE enabled=true AND provider='mindcase' AND NOT (provider_config ? 'chatRunId') AND next_run_at<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_run_at,id LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
       ).rows[0];
     }
-    if (!row || (!manual && row.provider === "mindcase")) return;
+    if (!row) return;
+    assertDiscoveryProvider(row.provider);
+    if (!row.enabled) return;
 
     await tx.query(
       "UPDATE discovery_sources SET lease_token=$1,lease_until=now()+interval '120 seconds',scan_phase='fetching',scan_started_at=now() WHERE id=$2",
@@ -177,7 +176,6 @@ export async function discoveryTick(
     return row;
   });
   if (!source) return false;
-  assertDiscoveryProvider(source.provider);
 
   let mantiksStaged = 0, mantiksDuplicates = 0, contactFailures = 0;
   const scanKey = source.provider_config?.chatRunId || token;
@@ -746,14 +744,18 @@ export function discoveryRoutes(app: Express, db: Database) {
   app.get("/api/discovery/jobs", async(req,res)=>{ requireRole(res.locals.user.role,["admin","recruiter"]);res.json(await listDiscoveryJobs(db,req.query)); });
   app.post("/api/discovery/jobs/:id/confirm",async(req,res)=>{
     requireRole(res.locals.user.role,["admin","recruiter"]);
-    await db.transaction(async tx=>{
+    const confirmed = await db.transaction(async tx=>{
       const job=(await tx.query("SELECT * FROM records WHERE id=$1 AND kind='job' FOR UPDATE",[req.params.id])).rows[0];
       if(!job)throw Object.assign(Error("Job not found"),{status:404});
       if(job.data.vacancyConfirmed)return;
       if(job.data.workflowStage!=="verification")throw Object.assign(Error("Move this job to verification first"),{status:409});
-      await tx.query("UPDATE records SET data=$2 WHERE id=$1",[job.id,JSON.stringify({...job.data,vacancyConfirmed:true,workflowStage:"confirmed",confirmedBy:res.locals.user.id,confirmedAt:new Date().toISOString()})]);
+      const confirmedAt = new Date().toISOString();
+      await tx.query("UPDATE records SET data=$2 WHERE id=$1",[job.id,JSON.stringify({...job.data,vacancyConfirmed:true,workflowStage:"confirmed",confirmedBy:res.locals.user.id,confirmedAt})]);
       await audit(tx,res.locals.user.id,"vacancy.confirmed",job.id,"Recruiter confirmed vacancy from verification list");
-    });res.json({ok:true});
+      return { jobId: String(job.id), confirmedAt };
+    });
+    const matchRunId = confirmed && startConfirmedJobMatch(db, confirmed);
+    res.json({ ok: true, ...(matchRunId ? { matchRunId } : {}) });
   });
   app.post("/api/discovery/jobs/:id/verification",async(req,res)=>res.json(await moveJobToVerification(db,String(req.params.id),res.locals.user)));
 
@@ -1009,7 +1011,7 @@ export function discoveryRoutes(app: Express, db: Database) {
           search_keyword=COALESCE($6,search_keyword),
           publication_window_days=COALESCE($7,publication_window_days),
           search_mode=COALESCE($8,search_mode)
-        WHERE id=$3 RETURNING id`,
+        WHERE id=$3 AND provider='mindcase' RETURNING id`,
         [
           v.enabled ?? null,
           v.scanNow ?? false,
@@ -1087,30 +1089,9 @@ export function startDiscoveryWorker(db: Database) {
   };
 }
 
-// Real employer-board configurations, not synthetic recruitment records. Never re-enable a paused existing source.
+// Keep historical sources for provenance while disabling their execution.
 export async function ensureDiscoverySources(db: Database) {
-  await db.transaction(async (tx) => {
-    await tx.query("SELECT id FROM discovery_monitor WHERE id=1 FOR UPDATE");
-    if (
-      (await tx.query("SELECT id FROM discovery_sources LIMIT 1")).rows.length
-    )
-      return;
-    for (const [provider, board, company] of [
-      ["greenhouse", "adyen", "Adyen"],
-      ["greenhouse", "stripe", "Stripe"],
-      ["ashby", "airwallex", "Airwallex"],
-    ]) {
-      await tx.query(
-        "INSERT INTO discovery_sources(id,provider,board,company_name,enabled) VALUES($1,$2,$3,$4,true) ON CONFLICT(provider,board) DO NOTHING",
-        [randomUUID(), provider, board, company],
-      );
-    }
-    await audit(
-      tx,
-      "system",
-      "discovery.starter_sources_added",
-      "discovery-monitor",
-      "Configured verified public boards for Adyen, Stripe and Airwallex; no vacancy or contact is assumed verified",
-    );
-  });
+  await db.query(
+    "UPDATE discovery_sources SET enabled=false,lease_token=NULL,lease_until=NULL,scan_phase='idle' WHERE provider<>'mindcase' AND (enabled OR lease_token IS NOT NULL OR lease_until IS NOT NULL OR scan_phase<>'idle')",
+  );
 }

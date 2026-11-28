@@ -1,0 +1,297 @@
+import { useEffect, useState } from "react";
+import { CaretDown } from "@phosphor-icons/react";
+import { api } from "./api";
+import { JobDetails } from "./MatchRecords";
+import { LinkedInCandidatesList } from "./CandidateRecords";
+import "./discovery-chat.css";
+import "./talent-sourcing.css";
+
+type JobRecord = { id: string; kind: string; data: { title?: string; company?: string; vacancyConfirmed?: boolean; removedByRecruiter?: boolean; retiredDiscoveryProvider?: boolean } };
+type Run = { id: string; job_id: string; title: string; company: string; status: string; error?: string; created_at: string; params: { currentJobTitles: string[]; locations: string[]; maxProfiles: number }; diagnostics?: { method?: string; httpStatus?: number; durationMs?: number; returned?: number; validProfiles?: number; openProfiles?: number } };
+type Result = {
+  job_id: string; source_id: string; title: string; company: string;
+  scorecard_revision: number; current_revision: number;
+  profile: { name: string; headline: string; location: string; sourceUrl: string; skills: string[] };
+  assessment: {
+    recommended: boolean;
+    coverage: { required: number; supportedRequired: number; preferred: number; supportedPreferred: number };
+    checks: { criterion: string; priority?: "must" | "nice"; verdict: string; reason?: string; references: { section: string; text: string; url: string }[] }[];
+  };
+};
+
+const statuses: Record<string, string> = {
+  queued: "Queued", submitting: "Starting", waiting: "Awaiting results",
+  completed: "Completed", failed: "Failed", working: "Working", idle: "Idle",
+};
+const verdicts: Record<string, string> = {
+  supported: "Supported", partial: "Partial", not_found: "Evidence missing", unassessable: "Needs review",
+};
+
+export function TalentSourcing({ records }: { records: JobRecord[] }) {
+  const jobs = records.filter(({ kind, data }) =>
+    kind === "job" && data.vacancyConfirmed && !data.removedByRecruiter && !data.retiredDiscoveryProvider
+  );
+  const [selectedJobId, setSelectedJobId] = useState("");
+  const [showDetails, setShowDetails] = useState(false);
+  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean }>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+
+  useEffect(() => {
+    if (!selectedJobId && jobs.length > 0) {
+      setSelectedJobId(jobs[0].id);
+    }
+  }, [jobs, selectedJobId]);
+
+  async function load() {
+    try { setData(await api("/talent-sourcing")); setError(""); }
+    catch (cause) { setError((cause as Error).message); }
+  }
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  async function retry(run: Run) {
+    setBusy(run.id);
+    try { await api("/talent-sourcing/" + encodeURIComponent(run.id) + "/retry", "POST", {}); await load(); }
+    catch (cause) { setError((cause as Error).message); }
+    finally { setBusy(""); }
+  }
+
+  const activeJobId = selectedJobId || jobs[0]?.id || "";
+  const selectedJob = jobs.find(job => job.id === activeJobId);
+  const candidates = data?.candidates.filter(candidate => candidate.job_id === activeJobId) ?? [];
+  const selectedRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
+  const latestRun = selectedRuns[0];
+  const isWorking = latestRun ? ["queued", "submitting", "waiting", "working"].includes(latestRun.status) : false;
+  const isCompleted = latestRun?.status === "completed";
+  const isFailed = latestRun?.status === "failed";
+
+  const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : isWorking ? "Working" : "Request activity";
+  const recommendedCount = candidates.filter(c => c.assessment.recommended).length;
+
+  return (
+    <div className="discovery-chat-shell">
+      {error && <p className="error" role="alert">{error}</p>}
+
+      <div className="agent-match-job-controls">
+        <div className="agent-match-job-selector-wrap">
+          <select
+            aria-label="Confirmed job"
+            value={activeJobId}
+            onChange={event => {
+              setSelectedJobId(event.target.value);
+              setShowDetails(false);
+            }}
+          >
+            {jobs.length ? jobs.map(job => (
+              <option key={job.id} value={job.id}>
+                {[job.data.title || "Untitled job", job.data.company].filter(Boolean).join(" · ")}
+              </option>
+            )) : <option value="">No confirmed jobs yet</option>}
+          </select>
+          <CaretDown size={14} weight="bold" className="agent-match-job-selector-caret" aria-hidden="true" />
+        </div>
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={showDetails}
+          disabled={!selectedJob}
+          onClick={() => setShowDetails(v => !v)}
+        >
+          Job details
+        </button>
+      </div>
+
+      {showDetails && selectedJob && <JobDetails job={selectedJob} />}
+
+      {candidates.length > 0 && (
+        <section className="intake-candidates-section" aria-labelledby="intake-candidates-title">
+          <div className="discovery-api-heading">
+            <div>
+              <h2 id="intake-candidates-title">Sourced candidates</h2>
+            </div>
+            <span>{candidates.length} {candidates.length === 1 ? "candidate" : "candidates"}</span>
+          </div>
+          <div className={"intake-candidates-wrap" + (candidates.length > 4 ? " has-overflow" : "")}>
+            <div className="intake-candidates-scroll">
+              <LinkedInCandidatesList candidates={candidates} loaded={Boolean(data)} hasFilters={false} />
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className="discovery-api-section" aria-labelledby="intake-api-console-title">
+        <div className="discovery-api-heading">
+          <div>
+            <h2 id="intake-api-console-title">API activity</h2>
+          </div>
+        </div>
+
+        <div className="discovery-console-grid">
+          <section className="discovery-terminal discovery-worker-terminal" aria-label="Intake worker API console">
+            <header>
+              <div>
+                <span className="discovery-terminal-dots" aria-hidden="true">
+                  <span className="discovery-terminal-dot is-red" />
+                  <span className="discovery-terminal-dot is-yellow" />
+                  <span className="discovery-terminal-dot is-green" />
+                </span>
+                <h3>Intake worker</h3>
+              </div>
+              <span>{workerStatus}</span>
+            </header>
+            <div className="discovery-terminal-body">
+              {!latestRun ? (
+                <p className="terminal-empty">
+                  {selectedJob ? "No intake run recorded for this job yet." : "Select a confirmed job to inspect intake activity."}
+                </p>
+              ) : (
+                <div className="discovery-log-entry">
+                  <div className="discovery-log-meta">
+                    <time dateTime={latestRun.created_at}>{new Date(latestRun.created_at).toLocaleTimeString()}</time>{" "}
+                    <span className={`discovery-log-kind is-${isFailed ? "error" : isCompleted ? "complete" : "request"}`}>
+                      {(statuses[latestRun.status] ?? latestRun.status).toUpperCase()}
+                    </span>
+                  </div>
+                  <pre>{JSON.stringify({
+                    job: latestRun.title,
+                    company: latestRun.company,
+                    status: latestRun.status,
+                    ...(latestRun.error ? { error: latestRun.error } : {}),
+                    ...(latestRun.diagnostics?.returned != null ? {
+                      returned: latestRun.diagnostics.returned,
+                      validProfiles: latestRun.diagnostics.validProfiles ?? null,
+                      openProfiles: latestRun.diagnostics.openProfiles ?? null,
+                    } : {}),
+                  }, null, 2)}</pre>
+                  {latestRun.error && data?.linkedinSearchEnabled !== false && latestRun.error.startsWith("Mindcase balance is insufficient") && (
+                    <button type="button" className="secondary" disabled={busy === latestRun.id} onClick={() => void retry(latestRun)}>
+                      Retry search
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="discovery-terminal" aria-label="LinkedIn API console">
+            <header>
+              <div>
+                <span className="discovery-terminal-dots" aria-hidden="true">
+                  <span className="discovery-terminal-dot is-red" />
+                  <span className="discovery-terminal-dot is-yellow" />
+                  <span className="discovery-terminal-dot is-green" />
+                </span>
+                <h3>LinkedIn</h3>
+              </div>
+              <span>{latestRun ? "Request activity" : "Waiting"}</span>
+            </header>
+            <div className="discovery-terminal-body">
+              {!latestRun ? (
+                <p className="terminal-empty">LinkedIn profile search requests will appear here.</p>
+              ) : (
+                <div className="discovery-log-entry">
+                  <div className="discovery-log-meta">
+                    <time dateTime={latestRun.created_at}>{new Date(latestRun.created_at).toLocaleTimeString()}</time>{" "}
+                    <span className="discovery-log-kind is-request">REQUEST</span>
+                  </div>
+                  <pre>{JSON.stringify({
+                    currentJobTitles: latestRun.params.currentJobTitles,
+                    locations: latestRun.params.locations,
+                    maxProfiles: latestRun.params.maxProfiles,
+                    ...(latestRun.diagnostics?.httpStatus ? {
+                      response: {
+                        httpStatus: latestRun.diagnostics.httpStatus,
+                        method: latestRun.diagnostics.method,
+                        durationMs: latestRun.diagnostics.durationMs,
+                      },
+                    } : {}),
+                  }, null, 2)}</pre>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="discovery-terminal" aria-label="Assessment API console">
+            <header>
+              <div>
+                <span className="discovery-terminal-dots" aria-hidden="true">
+                  <span className="discovery-terminal-dot is-red" />
+                  <span className="discovery-terminal-dot is-yellow" />
+                  <span className="discovery-terminal-dot is-green" />
+                </span>
+                <h3>Assessment</h3>
+              </div>
+              <span>{candidates.length ? "Request activity" : "Waiting"}</span>
+            </header>
+            <div className="discovery-terminal-body">
+              {!candidates.length ? (
+                <p className="terminal-empty">Candidate scorecard assessments will appear here.</p>
+              ) : (
+                <div className="discovery-log-entry">
+                  <div className="discovery-log-meta">
+                    <span className="discovery-log-kind is-complete">COMPLETE</span>
+                  </div>
+                  <pre>{JSON.stringify({
+                    jobId: activeJobId,
+                    savedCandidates: candidates.length,
+                    recommended: recommendedCount,
+                    needsAssessment: candidates.length - recommendedCount,
+                  }, null, 2)}</pre>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function LinkedInEvidence({ checks }: { checks: Result["assessment"]["checks"] }) {
+  const withEvidence = checks.filter(check => check.verdict === "supported" || check.verdict === "partial");
+  const missing = checks.filter(check => check.verdict !== "supported" && check.verdict !== "partial");
+  const priorityLabel = { must: "Required", nice: "Preferred" };
+  return <div className="agent-match-evidence sourcing-evidence">
+    {withEvidence.length > 0 && <ul className="agent-evidence-grid match-evidence-list">
+      {withEvidence.map(check => <li className="agent-evidence-card" key={check.criterion}>
+        <details>
+          <summary className="agent-evidence-heading" data-verdict={check.verdict}>
+            <span className="agent-evidence-title-group">
+              {check.priority && <span className="agent-req-priority-pill">{priorityLabel[check.priority]}</span>}
+              <strong>{check.criterion}</strong>
+            </span>
+            <span className="sr-only">{verdicts[check.verdict]}</span>
+          </summary>
+          {check.references.length > 0 ? <div className="agent-citations-list">
+            {check.references.map(reference => <div className="agent-citation" key={reference.section + ":" + reference.text}>
+              <blockquote>“{reference.text}”</blockquote>
+              <div className="agent-citation-meta">
+                <a href={reference.url} target="_blank" rel="noreferrer">{reference.section}</a>
+              </div>
+            </div>)}
+          </div> : <p className="agent-evidence-missing muted">{check.reason || "No LinkedIn excerpt available."}</p>}
+        </details>
+      </li>)}
+    </ul>}
+    {missing.length > 0 && <details className="match-missing-evidence">
+      <summary className="agent-evidence-heading" data-verdict="not_found">
+        <strong>No matching evidence</strong>
+        <span>{missing.length}</span>
+      </summary>
+      <ul aria-label="Criteria without matching evidence">
+        {missing.map(check => <li key={check.criterion}>
+          {check.priority && <span className="agent-req-priority-pill">{priorityLabel[check.priority]}</span>}
+          <div>
+            <strong>{check.criterion}</strong>
+            {check.verdict === "unassessable" && check.reason && <small>{check.reason}</small>}
+          </div>
+        </li>)}
+      </ul>
+    </details>}
+    {checks.length === 0 && <p className="muted">No criteria have been assessed.</p>}
+  </div>;
+}

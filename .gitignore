@@ -55,3 +55,7 @@ Thumbs.db
 synthetic-resumes/
 .synthetic-resumes/
 .synthetic-resumes
+
+sample resume/
+.langgraph_api/
+*.tsbuildinfo

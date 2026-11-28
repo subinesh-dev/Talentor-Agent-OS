@@ -97,6 +97,7 @@ Managed corporate accounts and led audits.`;
         filename: "alex.txt",
         phone: "5551234567",
         email: "alex@example.com",
+        excerpt: mlResume.replace(/\s+/g, " ").trim(),
       },
     ]);
     const filtered = await listIndexedCandidates(db, "BOB.TXT", 0, 25);

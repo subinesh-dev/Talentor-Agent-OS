@@ -7,13 +7,13 @@ const user={id:'stage-reviewer',role:'recruiter'};
 test('all imports start in discovery, filters cover all pages, approval moves to verification and permissions hold',async()=>{
  const db=await openDb(true);await migrate(db);
  try {
- const source=await addSource(db,{provider:'lever',board:'stage-test'},user);
+ const source=await addSource(db,{provider:'mindcase',board:'stage-test'},user);
  for(let i=0;i<30;i++)await db.query('INSERT INTO discovery_proposals(id,source_id,fingerprint,data) VALUES($1,$2,$3,$4)',['stage-'+i,source.id,'fp-'+i,JSON.stringify({title:'Synthetic Accountant '+i,company:i===29?'Target Company':'Other Company',category:'Accounting',location:'Singapore',description:'Synthetic listing',sourceUrl:'https://example.com/job/'+i,requirements:[],contactEmail:i===29?'hr@example.com':'',contactEvidenceUrl:i===29?'https://example.com/team':'',employmentType:'Full time',salary:'Not published'})]);
  assert.equal((await listDiscoveryJobs(db,{})).total,30);
  assert.equal((await listDiscoveryJobs(db,{})).jobs.length,25);
  assert.equal((await listDiscoveryJobs(db,{page:2})).jobs.length,5);
  assert.equal((await listDiscoveryJobs(db,{stage:'verification'})).total,0);
- const filtered=await listDiscoveryJobs(db,{company:'Target Company',contact:'email',provider:'lever'});assert.equal(filtered.total,1);
+ const filtered=await listDiscoveryJobs(db,{company:'Target Company',contact:'email',provider:'mindcase'});assert.equal(filtered.total,1);
  assert.equal((await listDiscoveryJobs(db,{contact:'missing'})).total,29);
  assert.equal((await listDiscoveryJobs(db,{search:"' OR 1=1 --"})).total,0);
  const reviewed=await reviewProposal(db,'stage-29',{decision:'approved'},user);

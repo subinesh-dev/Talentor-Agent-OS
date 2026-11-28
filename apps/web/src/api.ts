@@ -14,6 +14,10 @@ export function apiUrl(path: string) {
     (path.startsWith("/") ? path : "/" + path)
   );
 }
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) { super(message); }
+}
+
 export async function api(path: string, method = "GET", body?: unknown) {
   let response: Response;
   try {
@@ -48,6 +52,6 @@ export async function api(path: string, method = "GET", body?: unknown) {
     );
   }
   if (!response.ok)
-    throw new Error(data.error || "Request failed (" + response.status + ")");
+    throw new ApiError(data.error || "Request failed (" + response.status + ")", response.status);
   return data;
 }

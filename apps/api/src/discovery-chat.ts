@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Express } from "express";
 import { audit, type Database } from "./db.js";
 import { requireRole } from "./auth.js";
-import { config } from "./config.js";
+import { agentServerEnabled, config } from "./config.js";
 import { discoveryTick } from "./discovery.js";
 import { fetchPublicBoard, type Input } from "./sources.js";
 import { redactDiscovery, type DiscoveryTrace } from "./discovery-transport.js";
@@ -62,6 +62,10 @@ export async function enqueueDiscoveryChat(
       )
     ).rows[0];
     if (prior) return prior;
+    if (agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" &&
+        !discoveryCapabilities().some(source => source.ready)) {
+      throw fail("Job Discovery has no ready source. Check the provider settings before starting a search.", 503);
+    }
     if (
       (
         await tx.query(
@@ -392,7 +396,7 @@ export async function discoveryChatTick(
           0,
         ),
         errors = requests.filter((x) => x.status === "failed").length;
-      const reply = `${count} new job${count === 1 ? "" : "s"} saved to Discovered jobs for review.${errors ? ` ${errors} provider request${errors === 1 ? "" : "s"} failed; see the API consoles.` : ""} Requested counts are a maximum; available unique matches may be fewer.`;
+      const reply = `${count} new job${count === 1 ? "" : "s"} saved to Leads for review.${errors ? ` ${errors} provider request${errors === 1 ? "" : "s"} failed; see the API consoles.` : ""} Requested counts are a maximum; available unique matches may be fewer.`;
       await db.query(
         "UPDATE discovery_chat_runs SET status=$3,reply=$4 WHERE id=$1 AND lease_token=$2 AND status<>'cancelled'",
         [
@@ -449,7 +453,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
   app.put("/api/discovery/auto", async (req,res) => {
     access(res.locals.user.role);
     const {enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body);
-    if(enabled && !cloudQueueEnabled()) throw fail("Automatic search requires the Vercel queue",503);
+    if (enabled && !cloudQueueEnabled() && !agentServerEnabled()) throw fail("Automatic search requires a hosted worker", 503);
     await db.query("INSERT INTO discovery_auto(actor,enabled,next_run_at) VALUES($1,$2,now()) ON CONFLICT(actor) DO UPDATE SET enabled=$2,next_run_at=now(),last_error=NULL",[res.locals.user.id,enabled]);
     res.json({enabled});
   });
@@ -470,7 +474,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
         model: process.env.DISCOVERY_GEMINI_MODEL || config.model,
       },
       workerRequired: process.env.VERCEL === "1" && !cloudQueueEnabled(),
-      execution: cloudQueueEnabled() ? "vercel_queue" : "local_worker",
+      execution: agentServerEnabled() ? "langsmith" : cloudQueueEnabled() ? "vercel_queue" : "local_worker",
       workerEnabled: cloudQueueEnabled() || process.env.WORKER_ENABLED !== "false",
     });
   });
@@ -496,7 +500,19 @@ export function discoveryChatRoutes(app: Express, db: Database) {
         [req.params.id],
       )
     ).rows;
-    res.json({ events: events.reverse() });
+    const requests = (
+      await db.query(
+        "SELECT r.id,r.position,r.provider,r.status,r.attempts,r.summary,s.provider_config->>'source' AS source FROM discovery_chat_requests r LEFT JOIN discovery_sources s ON s.id=r.source_id WHERE r.run_id=$1 ORDER BY r.position",
+        [req.params.id],
+      )
+    ).rows;
+    const jobs = (
+      await db.query(
+        "SELECT p.id,p.data,p.retrieved_at,r.run_id,r.id AS request_id,s.provider,s.provider_config->>'source' AS source FROM discovery_chat_requests r JOIN discovery_sources s ON s.id=r.source_id JOIN discovery_proposals p ON p.source_id=s.id WHERE r.run_id=$1 AND p.status<>'rejected' ORDER BY p.retrieved_at DESC,p.id LIMIT 50",
+        [req.params.id],
+      )
+    ).rows;
+    res.json({ events: events.reverse(), requests, jobs });
   });
   app.post("/api/discovery/chat/:id/cancel", async (req, res) => {
     access(res.locals.user.role);

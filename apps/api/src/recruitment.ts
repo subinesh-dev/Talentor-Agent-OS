@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, type Database, type Sql } from "./db.js";
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
+import { recordPostDraft } from "./mindcase-telemetry.js";
+import { agentServerEnabled } from "./config.js";
 export const jobSchema = z.object({
   title: z.string().min(2).max(200),
   company: z.string().min(2).max(200),
@@ -236,7 +239,7 @@ function assertConfirmedPost(job: Record<string, unknown> | undefined) {
     throw Object.assign(new Error("Confirm the vacancy before preparing a recruitment post."), { status: 409 });
 }
 
-function recruitmentPost(job: Record<string, unknown>, jobId: string) {
+export function buildRecruitmentPost(job: Record<string, unknown>, jobId: string) {
   const text = (value: unknown, length = 250) => typeof value === "string"
     ? value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, length) : "";
   const title = text(job.title) || "Open role";
@@ -262,8 +265,40 @@ function recruitmentPost(job: Record<string, unknown>, jobId: string) {
 
 export async function previewRecruitmentPost(db: Database, jobId: string) {
   const job = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [jobId])).rows[0]?.data;
-  assertConfirmedPost(job);
-  return recruitmentPost(job, jobId);
+  if (agentServerEnabled()) {
+    assertConfirmedPost(job);
+    const saved = (await db.query("SELECT draft FROM hosted_job_outputs WHERE job_id=$1", [jobId])).rows[0]?.draft;
+    if (saved) return { ...saved, serviceAgreed: job.serviceAgreed === true, preparedByAgent: true };
+  }
+  if (!agentServerEnabled() && (!process.argv.includes("--local-dev") || process.env.VERCEL || process.env.NODE_ENV === "production")) {
+    assertConfirmedPost(job);
+    return { ...buildRecruitmentPost(job, jobId), preparedByAgent: false };
+  }
+  const started = Date.now();
+  let draft: ReturnType<typeof buildRecruitmentPost> | undefined;
+  try {
+    const state = Annotation.Root({ prepared: Annotation<boolean>() });
+    const graph = new StateGraph(state)
+      .addNode("check_confirmed_vacancy", () => {
+        assertConfirmedPost(job);
+        return { prepared: false };
+      })
+      .addNode("prepare_recruitment_post", () => {
+        draft = buildRecruitmentPost(job, jobId);
+        return { prepared: true };
+      })
+      .addEdge(START, "check_confirmed_vacancy")
+      .addEdge("check_confirmed_vacancy", "prepare_recruitment_post")
+      .addEdge("prepare_recruitment_post", END)
+      .compile();
+    await graph.invoke({});
+    if (!draft) throw new Error("Recruitment draft was not prepared.");
+    recordPostDraft(started, true);
+    return { ...draft, preparedByAgent: false };
+  } catch (error) {
+    recordPostDraft(started, false);
+    throw error;
+  }
 }
 
 export async function createRecruitmentDraft(
@@ -292,7 +327,7 @@ export async function createRecruitmentDraft(
         ),
         { status: 409 },
       );
-    const post = kind === "recruitment_post" ? recruitmentPost(job, jobId) : undefined;
+    const post = kind === "recruitment_post" ? buildRecruitmentPost(job, jobId) : undefined;
     const draft =
       post
         ? `${editedBody || post.body}\n\nApply: ${post.applicationUrl}`

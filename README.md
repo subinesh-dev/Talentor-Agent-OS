@@ -104,4 +104,19 @@ database are stored under the ignored .data/talent directory. The model
 downloads once, then runs locally. No resume is sent to Gemini or to an
 embedding service. The pipeline supports PDFs with a text layer up to 3 MB
 and 15 pages. It reports unreadable files and does not run OCR. The dev
-library is isolated from recruitment records and candidate matching.
+library is stored separately from recruitment records. Talent shows the
+indexed documents, and Suggested matches searches them for confirmed jobs.
+
+For dev Drive intake, also set `TALENTOR_DEV_DRIVE_RESUMES=true`. The local
+LangGraph intake agent reads `.data/talent/drive/manifest.ndjson`, one
+`{id,name,mimeType,bytes}` object per shared Drive file, and downloads a
+bounded batch each cycle. Refresh the manifest from the same folder to pick up
+new files. For a separate folder, set TALENTOR_DEV_DRIVE_FOLDER_ID and place the manifest in
+.data/talent/drive-sources/<folder-id>/files/manifest.ndjson. Each configured
+folder has its own vector index. The legacy Drive index remains in
+.data/talent/drive-vectors-v1.
+LangSmith receives aggregate counts and timing for intake and confirmed-job
+matching. Résumé files, extracted text, embeddings, candidate details and match
+evidence stay in Talentor. In dev, opening a confirmed vacancy in Job posts
+runs the local template-drafting graph and sends a status and timing trace.
+Drafts remain in the review workflow.

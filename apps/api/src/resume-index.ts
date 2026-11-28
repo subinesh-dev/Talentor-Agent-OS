@@ -3,7 +3,12 @@ import { mkdir, readdir, readFile, lstat } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite/vector";
-import { root } from "./config.js";
+import { agentServerEnabled, root } from "./config.js";
+import type { Database } from "./db.js";
+type VectorStore = Pick<Database, "query" | "transaction">;
+import { createDriveResumeIntake, localResumeName } from "./drive-resume-intake.js";
+import { recordDriveIntake, recordMatchEvidence } from "./mindcase-telemetry.js";
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 
 export const talentRoot = path.join(root, ".data", "talent");
 export const inbox = path.join(talentRoot, "inbox");
@@ -14,7 +19,7 @@ const limit = 3 * 1024 * 1024;
 export function resumeChunks(pages: { num: number; text: string }[]) {
   const chunks: { page: number; text: string }[] = [];
   for (const page of pages) {
-    const text = page.text.replace(/\s+/gu, " ").trim();
+    const text = page.text.replace(/\r\n?/g, "\n").replace(/[^\S\n]+/gu, " ").trim();
     const characters = Array.from(text);
     for (let start = 0; start < characters.length; start += 280) {
       chunks.push({
@@ -87,7 +92,12 @@ let embedder: Promise<Embed> | undefined;
 export function loadEmbedder(): Promise<Embed> {
   return (embedder ??= (async () => {
     const { pipeline, env } = await import("@huggingface/transformers");
-    env.cacheDir = path.join(talentRoot, "models");
+    if (agentServerEnabled()) {
+      env.localModelPath = root + path.sep;
+      env.allowRemoteModels = false;
+    } else {
+      env.cacheDir = path.join(talentRoot, "models");
+    }
     const extractor = await pipeline("feature-extraction", model, {
       dtype: "q8",
       device: "cpu",
@@ -106,7 +116,8 @@ export async function openResumeIndex(
   location = path.join(talentRoot, "vectors"),
 ) {
   const db = new PGlite(location, { extensions: { vector } });
-  await db.exec(
+  try {
+    await db.exec(
     [
       "CREATE EXTENSION IF NOT EXISTS vector;",
       "CREATE TABLE IF NOT EXISTS indexed_resume (",
@@ -125,12 +136,16 @@ export async function openResumeIndex(
       "CREATE TABLE IF NOT EXISTS resume_failure (",
       " file_name text PRIMARY KEY, version text NOT NULL, failed_at timestamptz NOT NULL DEFAULT now() );",
     ].join("\n"),
-  );
-  return db;
+    );
+    return db;
+  } catch (error) {
+    await db.close().catch(() => {});
+    throw error;
+  }
 }
 
 export async function saveResumeVectors(
-  db: PGlite,
+  db: VectorStore,
   hash: string,
   fileName: string,
   chunks: ReturnType<typeof resumeChunks>,
@@ -190,7 +205,7 @@ export async function saveResumeVectors(
   });
 }
 
-async function extractPdf(bytes: Buffer) {
+export async function extractPdf(bytes: Buffer) {
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({
     data: new Uint8Array(bytes),
@@ -236,14 +251,17 @@ export type MatchJob = {
 
 /** Merge lexical and semantic retrieval, then rank by evidence for the hiring criteria. */
 export async function matchJobToResumes(
-  db: PGlite,
+  db: VectorStore,
   job: MatchJob,
   topK = 10,
   customEmbed?: Embed,
+  includeUnverified = false,
+  eligibleHashes?: string[],
 ): Promise<CandidateMatchResult[]> {
   const hasResumes = (
     await db.query<{ present: boolean }>(
-      "SELECT EXISTS (SELECT 1 FROM resume_chunk) AS present",
+      "SELECT EXISTS (SELECT 1 FROM resume_chunk WHERE $1::text[] IS NULL OR resume_hash=ANY($1::text[])) AS present",
+      [eligibleHashes ?? null],
     )
   ).rows[0].present;
   if (!hasResumes) return [];
@@ -268,6 +286,13 @@ export async function matchJobToResumes(
     allCriteria.push({ criterion, priority: "focus" });
   }
   const requirements = allCriteria.map(({ criterion }) => criterion);
+  const lexicalRequirements = requirements.map((criterion) => {
+    if (!/^Experience relevant to\s/i.test(criterion)) return criterion;
+    return criterion.replace(/^Experience relevant to\s+/i, "")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\b(?:VP|SVP|AVP|senior|junior)\b/gi, " ")
+      .replace(/\s+/g, " ").trim();
+  });
   const description = (job.description ?? "")
     .replace(/<[^>]*>/g, " ")
     .replace(/\s+/g, " ")
@@ -279,7 +304,7 @@ export async function matchJobToResumes(
   const [query, ...requirementVectors] = (
     await embed([summary, ...requirements])
   ).map((embedding) => JSON.stringify(embedding));
-  const poolSize = Math.max(30, topK * 5);
+  const poolSize = Number.isFinite(topK) ? Math.max(30, topK * 5) : null;
   const candidates = (
     await db.query<{
       resume_hash: string;
@@ -292,13 +317,15 @@ export async function matchJobToResumes(
       `
     WITH semantic AS (
       SELECT resume_hash, row_number() OVER (ORDER BY min(embedding <=> $1::vector), resume_hash) AS rank
-      FROM resume_chunk GROUP BY resume_hash ORDER BY rank LIMIT $2
+      FROM resume_chunk WHERE $5::text[] IS NULL OR resume_hash=ANY($5::text[])
+      GROUP BY resume_hash ORDER BY rank LIMIT $2
     ), terms AS (
-      SELECT plainto_tsquery('english', term) AS query FROM unnest($3::text[]) AS term
+      SELECT CASE WHEN $4 THEN websearch_to_tsquery('english', term) ELSE plainto_tsquery('english', term) END AS query FROM unnest($3::text[]) AS term
     ), lexical AS (
       SELECT c.resume_hash,
         row_number() OVER (ORDER BY max(ts_rank_cd(to_tsvector('english', c.body), t.query)) DESC, c.resume_hash) AS rank
       FROM terms t JOIN resume_chunk c ON to_tsvector('english', c.body) @@ t.query
+      WHERE $5::text[] IS NULL OR c.resume_hash=ANY($5::text[])
       GROUP BY c.resume_hash ORDER BY rank LIMIT $2
     ), pool AS (
       SELECT COALESCE(s.resume_hash, l.resume_hash) AS resume_hash,
@@ -317,7 +344,10 @@ export async function matchJobToResumes(
     SELECT c.*, p.retrieval::float8, r.file_name, r.candidate_name
     FROM closest c JOIN indexed_resume r ON c.resume_hash = r.hash JOIN pool p ON c.resume_hash = p.resume_hash
   `,
-      [query, poolSize, [job.title, ...requirements]],
+      [query, poolSize, includeUnverified ? [job.title, ...lexicalRequirements.map((criterion) =>
+        (criterion.match(/[\p{L}][\p{L}\d]*/gu) ?? []).filter((word) => word.length >= 3 &&
+          !/^(?:experience|with|such|related|hands|modern|years|work|using|skills|programming|development)$/i.test(word)).join(" OR "),
+      )] : [job.title, ...lexicalRequirements], includeUnverified, eligibleHashes ?? null],
     )
   ).rows;
   if (!candidates.length) return [];
@@ -345,7 +375,7 @@ export async function matchJobToResumes(
         WHERE c.resume_hash = ANY($1::text[])
         ORDER BY c.resume_hash, r.ordinal, lexical DESC, distance, c.ordinal
       `,
-          [candidates.map((item) => item.resume_hash), requirementVectors, requirements],
+          [candidates.map((item) => item.resume_hash), requirementVectors, lexicalRequirements],
         )
       ).rows
     : [];
@@ -370,7 +400,7 @@ export async function matchJobToResumes(
       retrieval: candidate.retrieval,
       result: {
     resumeHash: candidate.resume_hash,
-    fileName: candidate.file_name,
+    fileName: localResumeName(candidate.file_name),
     candidateName: candidate.candidate_name || candidate.file_name,
     score: evaluated.length && job.niceToHaves !== undefined ? Math.round(100 * earned / evaluated.reduce((total, item) => total + weight(item), 0)) : Math.max(
       0,
@@ -386,12 +416,12 @@ export async function matchJobToResumes(
     b.result.score - a.result.score || b.retrieval - a.retrieval ||
     a.result.resumeHash.localeCompare(b.result.resumeHash));
   return ranked
-    .filter(({ result }) => job.niceToHaves === undefined || result.score > 0)
+    .filter(({ result }) => includeUnverified || job.niceToHaves === undefined || result.score > 0)
     .slice(0, topK)
     .map(({ result }) => result);
 }
 
-function resumePhone(text: string) {
+export function resumePhone(text: string) {
   const labeled = text.match(/\b(?:mobile(?: number)?|phone(?: number)?|tel)\s*[:.]?\s*([+(]?\d[\d ().-]{5,25}\d)(?!\d)/i)?.[1];
   const nextToEmail = text.match(/(?:^|\s)([+(]?\d[\d ().-]{5,25}\d)\s*[|•·]\s*[\w.%+-]+@[\w.-]+\.[a-z]{2,}/i)?.[1];
   for (const value of [labeled, nextToEmail]) {
@@ -429,27 +459,91 @@ export async function listIndexedCandidates(db: PGlite, query: string, offset: n
     );
     return {
       total: count.rows[0].total,
-      items: page.rows.map(({ header, ...item }) => ({ ...item, phone: resumePhone(header ?? "") })),
+      items: page.rows.map(({ header, ...item }) => ({
+        ...item,
+        filename: localResumeName(item.filename),
+        phone: resumePhone(header ?? ""),
+        excerpt: (header ?? "").replace(/\s+/g, " ").trim().slice(0, 1400),
+      })),
     };
   });
+}
+
+const MatchAgentState = Annotation.Root({ matchesReturned: Annotation<number>() });
+
+export async function runMatchEvidenceAgent(db: VectorStore, job: MatchJob, topK: number, eligibleHashes?: string[]) {
+  const started = Date.now();
+  let candidates: CandidateMatchResult[] = [];
+  const titleOnly = job.requirements.length === 1 &&
+    /^Experience relevant to\s/i.test(job.requirements[0]) &&
+    !job.niceToHaves?.length && !job.instruction?.trim();
+  try {
+    const graph = new StateGraph(MatchAgentState)
+      .addNode("search_resume_index", async () => {
+        candidates = await matchJobToResumes(db, job, topK, undefined, false, eligibleHashes);
+        return { matchesReturned: candidates.length };
+      })
+      .addNode("check_role_evidence", () => {
+        if (titleOnly) {
+          candidates = candidates.filter(({ criteria }) =>
+            criteria.some(({ status }) => status === "supported"));
+        }
+        return { matchesReturned: candidates.length };
+      })
+      .addEdge(START, "search_resume_index")
+      .addEdge("search_resume_index", "check_role_evidence")
+      .addEdge("check_role_evidence", END)
+      .compile();
+    // Only aggregate counts are in graph state. Résumé text stays in the local search.
+    const outcome = await graph.invoke({});
+    recordMatchEvidence(started, outcome.matchesReturned);
+    return candidates;
+  } catch (error) {
+    recordMatchEvidence(started);
+    throw error;
+  }
 }
 
 export function startResumeIndex() {
   let active = true;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let db: PGlite | undefined;
+  let scanning: Promise<void> | undefined;
+  let opening: Promise<PGlite> | undefined;
+  const useDrive = process.env.TALENTOR_DEV_DRIVE_RESUMES === "true";
+  const folderId = process.env.TALENTOR_DEV_DRIVE_FOLDER_ID?.trim();
+  if (useDrive && folderId && !/^[A-Za-z0-9_-]{10,128}$/.test(folderId)) {
+    throw new Error("Invalid TALENTOR_DEV_DRIVE_FOLDER_ID.");
+  }
+  const driveSource = useDrive && folderId ? path.join(talentRoot, "drive-sources", folderId) : undefined;
+  const driveResumes = driveSource ? path.join(driveSource, "files") : path.join(talentRoot, "drive");
+  const indexPath = driveSource ? path.join(driveSource, "vectors")
+    : useDrive ? path.join(talentRoot, "drive-vectors-v1") : undefined;
+  const getDb = () => (opening ??= openResumeIndex(indexPath).then((index) => (db = index)).catch((error) => {
+    opening = undefined;
+    throw error;
+  }));
   const status = {
     indexed: 0,
     chunks: 0,
     failed: 0,
     pending: 0,
     state: "Starting",
+    source: useDrive ? "drive" : "local",
+    sourceFiles: undefined as number | undefined,
   };
 
   async function getSourceFiles(): Promise<
     Array<{ dir: string; name: string; isPdf: boolean }>
   > {
     const list: Array<{ dir: string; name: string; isPdf: boolean }> = [];
+
+    if (useDrive) {
+      const files = await readdir(driveResumes, { withFileTypes: true }).catch(() => []);
+      return files
+        .filter((file) => file.isFile() && /^drive-[a-f0-9]{16}--.*\.(txt|pdf)$/i.test(file.name))
+        .map((file) => ({ dir: driveResumes, name: file.name, isPdf: /\.pdf$/i.test(file.name) }));
+    }
 
     // 1. Check inbox for PDFs
     try {
@@ -478,8 +572,10 @@ export function startResumeIndex() {
   }
 
   async function scan(batchLimit = 30) {
+    let step = "opening the vector database";
     try {
-      db ??= await openResumeIndex();
+      db = await getDb();
+      step = "reading the resume inventory";
       const files = await getSourceFiles();
       const failures = new Map(
         (
@@ -541,7 +637,7 @@ export function startResumeIndex() {
                 const extracted = await extractPdf(bytes);
                 chunks = extracted.chunks;
                 if (!chunks.length) throw new Error("No text layer.");
-                meta = extractMetadata(item.name, extracted.header);
+                meta = extractMetadata(localResumeName(item.name), extracted.header);
               }
             } else {
               // .txt resume
@@ -550,7 +646,7 @@ export function startResumeIndex() {
               hash = createHash("sha256").update(bytes).digest("hex");
               if (!indexed.has(hash)) {
                 chunks = resumeChunks([{ num: 1, text: textContent }]);
-                meta = extractMetadata(item.name, textContent);
+                meta = extractMetadata(localResumeName(item.name), textContent);
               }
             }
           } catch {
@@ -563,6 +659,7 @@ export function startResumeIndex() {
           }
 
           if (hash && !indexed.has(hash)) {
+            step = "generating local embeddings";
             embed ??= await loadEmbedder();
             await saveResumeVectors(db, hash, item.name, chunks, embed, meta);
             indexed.add(hash);
@@ -581,13 +678,33 @@ export function startResumeIndex() {
       }
 
       status.state = status.pending === 0 ? "Ready" : "Indexing";
-    } catch {
+    } catch (error) {
+      if (!status.state.startsWith("Index temporarily unavailable")) {
+        const reason = step === "opening the vector database" && error instanceof Error
+          ? " " + error.message.split("\n")[0].slice(0, 150) : "";
+        console.warn(`Resume index could not finish ${step}.${reason}`);
+      }
       status.state = "Index temporarily unavailable. Retrying.";
     }
   }
 
+  const scanOnce = (batchLimit: number) => (scanning ??= scan(batchLimit).finally(() => { scanning = undefined; }));
+  const runIntake = useDrive ? createDriveResumeIntake(driveResumes, () => scanOnce(30)) : undefined;
   async function tick() {
-    await scan(30);
+    if (runIntake) {
+      const started = Date.now();
+      const previous = status.indexed;
+      const result = await runIntake().catch(() => null);
+      if (!result) await scanOnce(30);
+      else {
+        status.sourceFiles = result.total;
+        if (result.total === undefined && status.state === "Ready") status.state = "Drive file list unavailable";
+        if (result.pending > 0 && status.state === "Ready") status.state = "Importing from Drive";
+        if (result.downloaded || result.unavailable || status.indexed > previous) {
+          recordDriveIntake(started, { ...result, indexed: Math.max(0, status.indexed - previous) });
+        }
+      }
+    } else await scanOnce(30);
     if (active)
       timer = setTimeout(() => {
         running = tick();
@@ -606,21 +723,25 @@ export function startResumeIndex() {
       return {
         total: files.length,
         items: files.slice(offset, offset + limit).map(({ dir, name, isPdf }) => ({
-          id: `${dir === inbox ? "inbox" : "sample"}:${name}`,
-          filename: name,
+          id: `${dir === driveResumes ? "drive" : dir === inbox ? "inbox" : "sample"}:${name}`,
+          filename: localResumeName(name),
           type: isPdf ? "PDF" : "Text",
         })),
       };
     },
-    listCandidates: (query: string, offset: number, limit: number) =>
-      db ? listIndexedCandidates(db, query, offset, limit) : null,
+    listCandidates: async (query: string, offset: number, limit: number) => {
+      const index = await getDb().catch(() => {
+        throw Object.assign(new Error("The local resume index could not open. Retry shortly."), { status: 503 });
+      });
+      return listIndexedCandidates(index, query, offset, limit);
+    },
     openResume: async (id: string) => {
       const row = (await db?.query<{ file_name: string }>(
         "SELECT file_name FROM indexed_resume WHERE hash = $1", [id],
       ))?.rows[0];
       const filename = row?.file_name;
       if (!filename || /[\\/:]/.test(filename) || !/\.(pdf|txt)$/i.test(filename)) return null;
-      for (const dir of [inbox, syntheticResumesDir]) {
+      for (const dir of [driveResumes, inbox, syntheticResumesDir]) {
         const location = path.join(dir, filename);
         const stat = await lstat(location).catch(() => null);
         if (!stat?.isFile() || stat.size > limit) continue;
@@ -635,11 +756,10 @@ export function startResumeIndex() {
       job: MatchJob,
       topK = 10,
     ) => {
-      db ??= await openResumeIndex();
-      return matchJobToResumes(db, job, topK);
+      return runMatchEvidenceAgent(await getDb(), job, topK);
     },
     triggerScan: async (batchLimit = 50) => {
-      await scan(batchLimit);
+      await scanOnce(batchLimit);
       return { ...status };
     },
     stop: async () => {

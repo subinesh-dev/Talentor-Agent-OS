@@ -1,4 +1,7 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import type { RunnableConfig } from "@langchain/core/runnables";
+import { startGeminiDiscoverySpan } from "./discovery-spans.js";
 
 import { config } from "./config.js";
 import { hostedDiscoveryConfigured, hostedDiscoveryEnabled, runHostedDiscovery } from "./hosted-discovery.js";
@@ -68,6 +71,17 @@ export function validateSearchMessage(input: string) {
     );
   return text;
 }
+// Recognize explicit per-title counts in requests such as "Find 1 X and 1 Y in Singapore".
+function requestedRoleCounts(message: string) {
+  if (process.env.TALENTOR_DISCOVERY_GEMINI_RETRY_DEV !== "true") return [];
+  const list = message.match(/^find\s+(.+?)\s+(?:in|around)\s+Singapore[.!]?$/i)?.[1];
+  if (!list) return [];
+  const roles = list.split(/\s+and\s+(?=\d+\s)/i);
+  if (roles.length < 2) return [];
+  const counts = roles.map((role) => role.match(/^(\d+)\s+[a-z][a-z.()&/+ -]*$/i)?.[1]);
+  return counts.every(Boolean) ? counts.map(Number) : [];
+}
+
 export function validateSearchPlan(
   raw: unknown,
   message: string,
@@ -83,13 +97,17 @@ export function validateSearchPlan(
   const explicit = message.match(
     /\b(?:find|search|fetch|get|show|collect)(?:\s+for)?(?:\s+me)?\s+(?:(?:up\s+to|at\s+most|a\s+maximum\s+of)\s+)?(\d+)\b/i,
   );
-  const limit = explicit ? Number(explicit[1]) : 10;
+  const roleCounts = requestedRoleCounts(message);
+  const limit = roleCounts.length ? roleCounts.reduce((total, count) => total + count, 0)
+    : explicit ? Number(explicit[1]) : 10;
   if (limit > 50)
     throw Error(
       "Searches are limited to 50 requested jobs per message. Ask for 50 or fewer.",
     );
   if (plan.searches.reduce((n, s) => n + s.maxJobs, 0) > limit)
     throw Error("The search plan exceeds the requested job count");
+  if (roleCounts.length && (plan.searches.length !== roleCounts.length || plan.searches.some((search, index) => search.maxJobs > roleCounts[index])))
+    throw Error("The search plan must keep each requested role and its job count separate");
   const specified = message.match(
     /\b(?:using|via|only|use)\s+(mindcase|greenhouse|lever|ashby|jsearch|serpapi|jooble|mantiks)\b/i,
   );
@@ -131,19 +149,22 @@ export type Planner = (
   previous: unknown,
   trace: DiscoveryTrace,
 ) => Promise<{ plan: SearchPlan; inputTokens?: number; outputTokens?: number }>;
-export const planDiscoveryWithGemini: Planner = async (message, previous, trace) => {
+export async function planDiscoveryWithGemini(
+  message: string, previous: unknown, trace: DiscoveryTrace, traceConfig?: RunnableConfig,
+): ReturnType<Planner> {
   const key = process.env.GEMINI_API_KEY;
   if (!key)
     throw Error(
       "Gemini is not configured. Add GEMINI_API_KEY to the backend environment.",
     );
+  const retryUnavailable = process.env.TALENTOR_DISCOVERY_GEMINI_RETRY_DEV === "true";
   const capabilities = discoveryCapabilities();
   const { $schema: _schemaDialect, ...jsonSchema } = z.toJSONSchema(planSchema);
   const body = {
     systemInstruction: {
       parts: [
         {
-          text: `Interpret public job searches as bounded structured JSON. Only provider mindcase is available. Choose source from linkedin, indeed, glassdoor, naukri, greenhouse, wellfound, internshala, upwork. Preserve explicitly requested sources; defaults to linkedin if unspecified. For all sources allocate the requested TOTAL count across feasible sources, never exceed it. Naukri minimum50, Upwork minimum5; exclude them when count insufficient and explain. Greenhouse requires employer board supplied by user; never invent it. Other sources board empty. maxJobs total <=50. location must include Singapore. companyDomain and searchId empty. windowDays 7 or30. Recruiter/contact fields are optional provider facts, never guaranteed. If impossible or missing required board, clarification true and no searches. No contacts or confidential data accepted. Capabilities: ${JSON.stringify(capabilities)}`,
+          text: `Interpret public job searches as bounded structured JSON. Only provider mindcase is available. The current message overrides previous search instructions, including titles, sources, and counts. Choose source from linkedin, indeed, glassdoor, naukri, greenhouse, wellfound, internshala, upwork. Preserve explicitly requested sources; defaults to linkedin if unspecified.${retryUnavailable ? " When the user gives a separate count for each of several job titles, make one distinct search per title with its own count in the requested order." : ""} For all sources allocate the requested TOTAL count across feasible sources, never exceed it. Naukri minimum50, Upwork minimum5; exclude them when count insufficient and explain. Greenhouse requires employer board supplied by user; never invent it. Other sources board empty. maxJobs total <=50. location must include Singapore. companyDomain and searchId empty. windowDays 7 or30. Recruiter/contact fields are optional provider facts, never guaranteed. If impossible or missing required board, clarification true and no searches. No contacts or confidential data accepted. Capabilities: ${JSON.stringify(capabilities)}`,
         },
       ],
     },
@@ -166,57 +187,84 @@ export const planDiscoveryWithGemini: Planner = async (message, previous, trace)
       responseJsonSchema: jsonSchema,
     },
   };
-  let response: Response;
+  const model = process.env.DISCOVERY_GEMINI_MODEL || config.model;
+  const finish = await startGeminiDiscoverySpan(traceConfig, model);
+  const started = Date.now();
+  const metric: Parameters<NonNullable<typeof finish>>[0] = { status: "invalid_response", duration_ms: 0, attempts: 0 };
+  const signal = AbortSignal.timeout(30000);
   try {
-    response = await tracedDiscoveryFetch(trace)(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(process.env.DISCOVERY_GEMINI_MODEL || config.model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        signal: AbortSignal.timeout(30000),
-        redirect: "error",
-        body: JSON.stringify(body),
-      },
-    );
-  } catch {
-    throw Error(
-      "Gemini connection timed out. No job-source request was sent. Try again.",
-    );
+    let response: Response;
+    try {
+      const fetchWithTrace = tracedDiscoveryFetch(trace);
+      const send = () => {
+        metric.attempts += 1;
+        return fetchWithTrace(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+            signal,
+            redirect: "error",
+            body: JSON.stringify(body),
+          },
+        );
+      };
+      response = await send();
+      if (response.status === 503 && retryUnavailable) {
+        await response.body?.cancel().catch(() => {});
+        await delay(1000, undefined, { signal });
+        response = await send();
+      }
+    } catch {
+      metric.status = signal.aborted ? "timeout" : "network_error";
+      throw Error(
+        "Gemini connection timed out. No job-source request was sent. Try again.",
+      );
+    }
+    metric.http_status = response.status;
+    if (!response.ok) metric.status = response.status === 429 ? "rate_limited" : "http_error";
+    if (response.status === 429)
+      throw Error(
+        "Gemini quota is exhausted or rate limited. No job-source request was sent. Try later; there is no paid fallback.",
+      );
+    if (response.status === 503 && retryUnavailable)
+      throw Error("Gemini is temporarily unavailable. No job-source request was sent. Try again shortly.");
+    if (!response.ok)
+      throw Error(
+        `Gemini rejected the request (HTTP ${response.status}). Check the model and backend connection.`,
+      );
+    let data: any, raw: unknown;
+    try {
+      data = await response.json();
+      metric.usage = data?.usageMetadata;
+      const text = data.candidates?.[0]?.content?.parts
+        ?.map((p: any) => p.text || "")
+        .join("");
+      raw = JSON.parse(text);
+    } catch {
+      throw Error("Gemini returned invalid search-plan JSON. No job-source request was sent. Try again.");
+    }
+    const parsed = planSchema.safeParse(raw);
+    if (!parsed.success)
+      throw Error("Gemini returned an invalid search-plan structure. No job-source request was sent. Try again.");
+    let plan: SearchPlan;
+    try {
+      plan = validateSearchPlan(parsed.data, message, capabilities);
+    } catch (error) {
+      metric.status = "rejected_plan";
+      // Only our fixed validation messages reach the client, never raw provider payloads.
+      throw Error(`Search plan rejected: ${(error as Error).message}. No job-source request was sent.`);
+    }
+    metric.status = "completed";
+    return {
+      plan,
+      inputTokens: data.usageMetadata?.promptTokenCount,
+      outputTokens: data.usageMetadata?.candidatesTokenCount,
+    };
+  } finally {
+    await finish?.({ ...metric, duration_ms: Date.now() - started });
   }
-  if (response.status === 429)
-    throw Error(
-      "Gemini quota is exhausted or rate limited. No job-source request was sent. Try later; there is no paid fallback.",
-    );
-  if (!response.ok)
-    throw Error(
-      `Gemini rejected the request (HTTP ${response.status}). Check the model and backend connection.`,
-    );
-  let data: any, raw: unknown;
-  try {
-    data = await response.json();
-    const text = data.candidates?.[0]?.content?.parts
-      ?.map((p: any) => p.text || "")
-      .join("");
-    raw = JSON.parse(text);
-  } catch {
-    throw Error("Gemini returned invalid search-plan JSON. No job-source request was sent. Try again.");
-  }
-  const parsed = planSchema.safeParse(raw);
-  if (!parsed.success)
-    throw Error("Gemini returned an invalid search-plan structure. No job-source request was sent. Try again.");
-  let plan: SearchPlan;
-  try {
-    plan = validateSearchPlan(parsed.data, message, capabilities);
-  } catch (error) {
-    // Only our fixed validation messages reach the client, never raw provider payloads.
-    throw Error(`Search plan rejected: ${(error as Error).message}. No job-source request was sent.`);
-  }
-  return {
-    plan,
-    inputTokens: data.usageMetadata?.promptTokenCount,
-    outputTokens: data.usageMetadata?.candidatesTokenCount,
-  };
-};
+}
 
 export const planDiscovery: Planner = async (message, previous, trace) => {
   if (!hostedDiscoveryEnabled()) return planDiscoveryWithGemini(message, previous, trace);

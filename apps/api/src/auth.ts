@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import type { Database } from "./db.js";
+import { agentServerEnabled } from "./config.js";
 export function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
   return salt + ":" + scryptSync(password, salt, 64).toString("hex");
@@ -33,8 +34,8 @@ export function auth(db: Database) {
       ?.slice(17);
     if (!token) return res.status(401).json({ error: "Please sign in" });
     const { rows } = await db.query(
-      "SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",
-      [tokenHash(token)],
+      "SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND (NOT $2::boolean OR (u.password_hash <> 'disabled' AND u.id NOT LIKE 'guest-%'))",
+      [tokenHash(token), agentServerEnabled()],
     );
     if (!rows.length) return res.status(401).json({ error: "Session expired" });
     res.locals.user = rows[0];

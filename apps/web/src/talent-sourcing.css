@@ -1,0 +1,120 @@
+.talent-sourcing > ul {
+  list-style: none;
+  padding: 0;
+  margin: 16px 0 0;
+  display: grid;
+  gap: 12px;
+}
+.intake-candidates-section { display: grid; gap: 14px; margin-top: 10px; }
+.intake-candidates-section .discovery-api-heading { margin: 0; align-items: center; }
+.intake-candidates-scroll .workspace-record-list { margin: 0; }
+.intake-candidates-wrap { position: relative; overflow: hidden; }
+.intake-candidates-scroll { max-height: 365px; overflow-y: auto; padding-bottom: 4px; }
+.intake-candidates-wrap.has-overflow::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  background: linear-gradient(to bottom, transparent, rgba(13, 22, 38, 0.94));
+  pointer-events: none;
+}
+.talent-sourcing-run, .talent-sourcing-card {
+  border: 1px solid var(--line);
+  border-radius: var(--ui-corner-radius);
+  background: color-mix(in srgb, var(--glass-soft) 45%, transparent);
+  padding: clamp(14px, 2vw, 22px);
+}
+.sourcing-card-header, .sourcing-identity, .sourcing-intake {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sourcing-card-header { justify-content: space-between; flex-wrap: wrap; }
+.sourcing-identity { flex: 1 1 240px; min-width: 0; }
+.sourcing-identity > div { min-width: 0; overflow-wrap: anywhere; }
+.talent-sourcing .sourcing-identity h3 { margin: 0; font-size: 1rem; line-height: 1.4; }
+.sourcing-icon {
+  flex: 0 0 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  background: var(--glass-soft);
+  border-radius: var(--ui-corner-radius);
+}
+.sourcing-initials { font-size: .8rem; font-weight: 700; }
+.sourcing-identity small, .sourcing-role small, .sourcing-intake small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.45;
+}
+.sourcing-identity .sourcing-location, .sourcing-profile-link, .sourcing-intake a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sourcing-intake {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-corner-radius);
+  padding: 10px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sourcing-intake > div { flex: 1 1 180px; }
+.sourcing-status {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  border: 1px solid currentColor;
+  padding: 3px 9px;
+  border-radius: var(--ui-corner-radius);
+  font-size: .75rem;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.sourcing-status:is([data-tone="failed"], [data-tone="not_found"]) { color: var(--bad); background: var(--bad-bg); }
+.sourcing-status:is([data-tone="completed"], [data-tone="supported"]) { color: var(--good); background: var(--good-bg); }
+.sourcing-status:is([data-tone="waiting"], [data-tone="partial"], [data-tone="working"]) { color: var(--warn); background: var(--warn-bg); }
+.sourcing-run-message, .sourcing-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-corner-radius);
+}
+.sourcing-run-message p { margin: 0; flex: 1 1 220px; }
+.sourcing-role { flex: 1 1 180px; overflow-wrap: anywhere; }
+.sourcing-role strong { display: block; margin-top: 2px; }
+.sourcing-metrics { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
+.talent-sourcing-run > .sourcing-metrics { margin-top: 14px; }
+.sourcing-metrics dt { color: var(--muted); font-size: .78rem; }
+.sourcing-metrics dd { margin: 2px 0 0; font-size: 1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.talent-sourcing-log { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+.talent-sourcing-log > summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-size: .875rem; font-weight: 600; }
+.talent-sourcing-log > summary::-webkit-details-marker { display: none; }
+.talent-sourcing-log[open] > summary svg { transform: rotate(180deg); }
+.talent-sourcing-log > dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; font-size: .8125rem; }
+.talent-sourcing-log > dl dt { color: var(--muted); }
+.talent-sourcing-log > dl dd { margin: 0; overflow-wrap: anywhere; }
+.sourcing-evidence { gap: 0; margin-top: 8px; overflow-wrap: anywhere; }
+.talent-sourcing-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 12px; }
+.sourcing-profile-link { margin-inline-end: auto; font-size: .875rem; }
+
+.sourcing-job-select { display: flex; width: 100%; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border: 0; background: none; color: inherit; text-align: start; padding: 0; cursor: pointer; }
+.sourcing-job-select:hover .sourcing-job-name strong { text-decoration: underline; }
+.sourcing-job-name { min-width: 0; overflow-wrap: anywhere; }
+.sourcing-identity .sourcing-job-name small { display: block; }
+.sourcing-job-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.sourcing-match-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.sourcing-match-toolbar button { display: inline-flex; gap: 6px; align-items: center; }
+.sourcing-match-toolbar select { flex: 1 1 220px; min-width: 0; }
+.sourcing-results-heading { margin-top: 22px; }

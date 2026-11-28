@@ -97,7 +97,7 @@
   padding: 14px;
   border: 1px solid var(--line);
   background: var(--glass-soft);
-  border-radius: 12px;
+  border-radius: var(--ui-corner-radius);
 }
 .search-stage-summary strong {
   display: block;
@@ -109,7 +109,7 @@
 }
 .search-score-field {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--ui-corner-radius);
   margin: 18px 0;
   padding: 18px;
   min-width: 0;
@@ -163,7 +163,7 @@
   cursor: pointer;
 }
 .search-dialog {
-  width: min(760px, calc(100vw - 32px));
+  width: min(60vw, 100vw);
 }
 .search-workspace .table-wrap {
   max-width: 100%;
@@ -197,7 +197,7 @@
     padding: 24px 18px;
   }
   .search-dialog {
-    width: calc(100vw - 24px);
+    width: 100vw;
   }
   .search-row {
     align-items: flex-start;

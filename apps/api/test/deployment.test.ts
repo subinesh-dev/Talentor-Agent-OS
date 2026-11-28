@@ -111,82 +111,23 @@ test("proxy preserves login cookies, JSON body, query, origin and private CSV do
     delete process.env.TALENTOR_BACKEND_ORIGIN;
   }
 });
-test("Lever and Ashby imports filter Singapore, unlisted posts, preserve source and deduplicate", async () => {
+test("direct imports from retired boards return 410 before a fetch or database write", async () => {
   const db = await openDb(true);
   await migrate(db);
-  await seed(db);
+  let fetches = 0;
+  globalThis.fetch = async () => {
+    fetches++;
+    throw Error("Retired board fetch");
+  };
   try {
-    for (const provider of ["lever", "ashby"] as const) {
-      const src =
-        provider === "lever"
-          ? "https://jobs.lever.co/example/123"
-          : "https://jobs.ashbyhq.com/example/123";
-      const j =
-        provider === "lever"
-          ? {
-              text: "Accountant",
-              categories: { location: "Singapore", team: "Finance" },
-              hostedUrl: src,
-              descriptionPlain: "Prepare accounts.",
-            }
-          : {
-              title: "Accountant",
-              location: "Singapore",
-              department: "Finance",
-              isListed: true,
-              jobUrl: src,
-              descriptionPlain: "Prepare accounts.",
-            };
-      globalThis.fetch = (async () =>
-        new Response(
-          JSON.stringify(
-            provider === "lever"
-              ? [j, { ...j, categories: { location: "London" } }]
-              : { jobs: [j, { ...j, isListed: false }] },
-          ),
-        )) as any;
-      const r = await importPublicBoard(
-        db,
-        { provider, board: "example", companyName: "Example synthetic" },
-        "admin",
+    for (const provider of ["greenhouse", "lever", "ashby"] as const) {
+      await assert.rejects(
+        () => importPublicBoard(db, { provider, board: "example", companyName: "Example" }, "admin"),
+        { status: 410 },
       );
-      assert.equal(r.imported, 1);
-      assert.equal(r.skipped, 1);
-      assert.equal(
-        (
-          await importPublicBoard(
-            db,
-            { provider, board: "example", companyName: "Example synthetic" },
-            "admin",
-          )
-        ).duplicates,
-        1,
-      );
-      const row = (
-        await db.query("SELECT data FROM records WHERE data->>'sourceUrl'=$1", [
-          src,
-        ])
-      ).rows[0].data;
-      assert.equal(row.sourceUrl, src);
-      assert.equal(row.contactVerification, "Missing evidence");
-      assert.equal(row.contactEmail, undefined);
     }
-    globalThis.fetch = (async () => new Response("{}", { status: 429 })) as any;
-    await assert.rejects(
-      importPublicBoard(
-        db,
-        { provider: "lever", board: "example", companyName: "Example" },
-        "admin",
-      ),
-      /429/,
-    );
-    await assert.rejects(
-      importPublicBoard(
-        db,
-        { provider: "lever", board: "../secret", companyName: "Example" },
-        "admin",
-      ),
-    );
+    assert.equal(fetches, 0);
+    assert.equal((await db.query("SELECT id FROM records WHERE kind='job'")).rows.length, 0);
   } finally {
     globalThis.fetch = originalFetch;
     await db.close();

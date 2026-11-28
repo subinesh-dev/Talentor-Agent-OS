@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
 import { planDiscovery } from "../src/discovery-planner.js";
 import { hostedDiscoveryEnabled } from "../src/hosted-discovery.js";
 import { graph } from "../src/job-discovery-graph.js";
@@ -29,6 +30,14 @@ test("Talentor delegates planning and search to LangGraph, then resumes a pendin
     }
   });
   const calls: string[] = [];
+  const spans: { type: string; value: unknown }[] = [];
+  const recorder = BaseCallbackHandler.fromMethods({
+    async handleChatModelStart(_model, messages) { spans.push({ type: "llm-start", value: messages }); },
+    async handleLLMEnd(output) { spans.push({ type: "llm-end", value: output }); },
+    async handleToolStart(_tool, input) { spans.push({ type: "tool-start", value: input }); },
+    async handleToolEnd(output) { spans.push({ type: "tool-end", value: output }); },
+  });
+  recorder.awaitHandlers = true;
   let hosted = false;
   t.mock.method(globalThis, "fetch", async (url: URL | string, init: RequestInit) => {
     const target = new URL(url);
@@ -45,7 +54,7 @@ test("Talentor delegates planning and search to LangGraph, then resumes a pendin
       process.argv = argv.filter((arg) => arg !== "--local-dev");
       hosted = true;
       try {
-        const { result } = await graph.invoke(body.input);
+        const { result } = await graph.invoke(body.input, { ...body.config, callbacks: [recorder] });
         return Response.json({ result });
       } finally {
         hosted = false;
@@ -61,7 +70,7 @@ test("Talentor delegates planning and search to LangGraph, then resumes a pendin
           provider: "mindcase", source: "linkedin", board: "", keyword: "engineer",
           location: "Singapore", maxJobs: 1, companyDomain: "", searchId: "", windowDays: 7,
         }],
-      }) }] } }] });
+      }) }] } }], usageMetadata: { promptTokenCount: 11, candidatesTokenCount: 8, thoughtsTokenCount: 3, totalTokenCount: 22 } });
     }
     assert.equal(target.hostname, "api.mindcase.co");
     assert.equal(new Headers(init.headers).get("Authorization"), "Bearer mock-mindcase-key");
@@ -88,6 +97,18 @@ test("Talentor delegates planning and search to LangGraph, then resumes a pendin
   const result = await fetchMindcaseJobs(run);
   assert.equal(result.proposals[0].title, "Engineer");
   assert.deepEqual(calls, ["plan", "gemini", "search", "POST", "search", "GET"]);
+  assert.deepEqual(spans.map(({ type }) => type), ["llm-start", "llm-end", "tool-start", "tool-end", "tool-start", "tool-end"]);
+  const spanText = JSON.stringify(spans);
+  assert.doesNotMatch(spanText, /engineer|Example Company|mock-job-id|mock-.*-key/i);
+  assert.match(spanText, /"input_tokens":11/);
+  assert.match(spanText, /"output_tokens":11/);
+  for (const [index, status, returned] of [[3, "queued", undefined], [5, "completed", 1]] as const) {
+    const outcome = spans[index].value as Record<string, unknown>;
+    assert.equal(outcome.status, status);
+    assert.equal(outcome.jobs_requested, 1);
+    assert.equal(outcome.jobs_returned, returned);
+    assert.equal(typeof outcome.duration_ms, "number");
+  }
   await assert.rejects(planDiscovery("candidate profile and resume", null, async () => {}), /public job-search instructions/);
   assert.equal(calls.length, 6);
   process.env.NODE_ENV = "production";

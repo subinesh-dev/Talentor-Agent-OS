@@ -1,10 +1,16 @@
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { z } from "zod";
+import type { RunnableConfig } from "@langchain/core/runnables";
 import { planDiscoveryWithGemini, searchSchema, validateSearchMessage } from "./discovery-planner.js";
 import { fetchMindcaseJobsDirect, MindcaseError } from "./providers/mindcase.js";
 import { mindcaseRequest, mindcaseSources } from "./providers/mindcase-sources.js";
+import { agentDatabase } from "./agent-server-db.js";
+import { tickDiscoveryAuto } from "./discovery-auto.js";
+import { discoveryChatTick } from "./discovery-chat.js";
+import { discoveryTick } from "./discovery.js";
 
 const requestSchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("scheduled") }).strict(),
   z.object({
     operation: z.literal("plan"),
     message: z.string().max(1200),
@@ -33,14 +39,14 @@ const State = Annotation.Root({
   result: Annotation<unknown>(),
 });
 
-async function plan(state: typeof State.State) {
+async function plan(state: typeof State.State, config: RunnableConfig) {
   const request = requestSchema.parse(state.request);
   if (request.operation !== "plan") throw Error("Expected a planning request.");
   const message = validateSearchMessage(request.message);
-  return { result: await planDiscoveryWithGemini(message, request.previous, async () => {}) };
+  return { result: await planDiscoveryWithGemini(message, request.previous, async () => {}, config) };
 }
 
-async function search(state: typeof State.State) {
+async function search(state: typeof State.State, config: RunnableConfig) {
   const request = requestSchema.parse(state.request);
   if (request.operation !== "search") throw Error("Expected a Mindcase search request.");
   const { run } = request;
@@ -51,7 +57,7 @@ async function search(state: typeof State.State) {
     const result = await fetchMindcaseJobsDirect({
       ...run,
       checkpoint: async (id) => { jobId = id; },
-    });
+    }, undefined, undefined, config);
     return { result: { jobId, result } };
   } catch (error) {
     const status = error instanceof MindcaseError && error.pending ? "pending"
@@ -60,13 +66,30 @@ async function search(state: typeof State.State) {
   }
 }
 
-export const graph = new StateGraph(State)
+export function buildJobDiscoveryGraph() {
+  return new StateGraph(State)
   .addNode("plan_with_gemini", plan)
   .addNode("search_mindcase", search)
+  .addNode("queue_due_searches", async () => {
+    await tickDiscoveryAuto(await agentDatabase());
+    return {};
+  })
+  .addNode("process_queued_searches", async () => {
+    const db = await agentDatabase();
+    await discoveryChatTick(db);
+    await discoveryTick(db);
+    return { result: { queueChecked: true } };
+  })
   .addConditionalEdges(START, (state) => requestSchema.parse(state.request).operation, {
     plan: "plan_with_gemini",
     search: "search_mindcase",
+    scheduled: "queue_due_searches",
   })
+  .addEdge("queue_due_searches", "process_queued_searches")
+  .addEdge("process_queued_searches", END)
   .addEdge("plan_with_gemini", END)
   .addEdge("search_mindcase", END)
-  .compile();
+    .compile();
+}
+
+export const graph = buildJobDiscoveryGraph();

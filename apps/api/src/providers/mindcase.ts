@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { RunnableConfig } from "@langchain/core/runnables";
+import { startMindcaseDiscoverySpan } from "../discovery-spans.js";
 import { tracedDiscoveryFetch, type DiscoveryTrace } from "../discovery-transport.js";
 import { cleanHtmlText, jobSchema } from "../recruitment.js";
 import { extractPublishedContacts } from "../contact-intelligence.js";
@@ -74,7 +76,7 @@ export function normalizeMindcaseJobs(rows: unknown[], limit: number) {
     coverage: "Mindcase job sources; recruiter fields when supplied, emails only when published in the description." };
 }
 
-export async function fetchMindcaseJobsDirect(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
+export async function fetchMindcaseJobsDirect(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace, traceConfig?: RunnableConfig) {
   const fetch = tracedDiscoveryFetch(trace);
   const key = process.env.MINDCASE_API_KEY?.trim();
   if (!key) throw new MindcaseError("Mindcase API key is not configured. Set MINDCASE_API_KEY in the backend environment.");
@@ -86,6 +88,7 @@ export async function fetchMindcaseJobsDirect(run: MindcaseRun, beforeRequest?: 
   const started = Date.now();
   const request = async (url: string, method: "GET" | "POST") => {
     await beforeRequest?.();
+    const finish = await startMindcaseDiscoverySpan(traceConfig, method === "POST" ? "submit" : "poll", run.params.maxResults);
     const metric: Parameters<typeof recordMindcaseCall>[0] = {
       method, started: Date.now(), requested: run.params.maxResults, status: "invalid_response",
     };
@@ -126,6 +129,13 @@ export async function fetchMindcaseJobsDirect(run: MindcaseRun, beforeRequest?: 
       return body;
     } finally {
       recordMindcaseCall(metric);
+      await finish?.({
+        status: metric.status,
+        http_status: metric.httpStatus,
+        duration_ms: Date.now() - metric.started,
+        jobs_requested: metric.requested,
+        jobs_returned: metric.returned,
+      });
     }
   };
   const body = await request(run.jobId ? `https://api.mindcase.co/v1/jobs/${encodeURIComponent(run.jobId)}/results` : endpoint + "?wait=true&wait_timeout=15", run.jobId ? "GET" : "POST");

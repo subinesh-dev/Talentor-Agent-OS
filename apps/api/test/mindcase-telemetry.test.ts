@@ -5,6 +5,7 @@ import { fetchMindcaseJobs, type MindcaseRun } from "../src/providers/mindcase.j
 
 test("dev Mindcase traces include metrics only and stay off in production", async (t) => {
   const env = {
+    DISCOVERY_EXECUTION: "local",
     NODE_ENV: "development",
     VERCEL: "",
     LANGSMITH_API_KEY: "test-langsmith-key",
