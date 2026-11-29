@@ -1,5 +1,5 @@
 import { useEffect as useSourceEffect, useState as useSourceState } from "react";
-import { devFeatures } from "./dev-features";
+
 import { CandidateHistory } from "./CandidateHistory";
 import {
   CaretDown,
@@ -188,7 +188,7 @@ function CandidateProfileDetails({
   const hasResume = Boolean(resumeUrl);
   const [details, setDetails] = useState<{ id: string; text: string }>();
   useEffect(() => {
-    if (!candidateId || !hasResume || !devFeatures) return;
+    if (!candidateId || !hasResume) return;
     let active = true;
     void api(`/records/${encodeURIComponent(candidateId)}`).then((result) => {
       if (active && typeof result.data?.experience === "string") {
@@ -242,7 +242,7 @@ function CandidateProfileDetails({
         </header>
         <p className="agent-ai-summary-copy">{summary}</p>
       </section>
-      {devFeatures && candidateId && <CandidateHistory candidateId={candidateId} />}
+      {candidateId && <CandidateHistory candidateId={candidateId} />}
       {resumeUrl && (
         <ResumePreviewCard candidateName={name} fileName={filename} url={resumeUrl} />
       )}
@@ -453,10 +453,9 @@ function CandidateList({
   const [roleQuery, setRoleQuery] = useState("");
   const [minimumYears, setMinimumYears] = useState("");
   const [linkedInCandidates, setLinkedInCandidates] = useSourceState<LinkedInCandidate[]>([]);
-  const [linkedInLoaded, setLinkedInLoaded] = useSourceState(!devFeatures);
+  const [linkedInLoaded, setLinkedInLoaded] = useSourceState(false);
 
   useSourceEffect(() => {
-    if (!devFeatures) return;
     let active = true;
     void api("/talent-sourcing")
       .then((result) => {
@@ -524,7 +523,7 @@ function CandidateList({
           filename,
           phone,
           email: record.data.email,
-          skills: devFeatures ? parseCandidateProfile(undefined, record).skills : [],
+          skills: parseCandidateProfile(undefined, record).skills,
           years: documentedYears(record.data),
         };
       })
@@ -552,8 +551,7 @@ function CandidateList({
   return (
     <section className="panel candidate-records">
       <div className="candidate-header-bar">
-        {devFeatures && (
-          <div className="candidate-source-tabs" role="tablist" aria-label="Candidate source">
+        <div className="candidate-source-tabs" role="tablist" aria-label="Candidate source">
             <button
               type="button"
               role="tab"
@@ -573,7 +571,6 @@ function CandidateList({
               API
             </button>
           </div>
-        )}
         <div className="candidate-filter-bar">
           <div className="search">
             <MagnifyingGlass size={18} aria-hidden="true" />
@@ -588,8 +585,7 @@ function CandidateList({
               }}
             />
           </div>
-          {devFeatures && (
-            <div className="candidate-filters" role="group" aria-label="Candidate filters">
+          <div className="candidate-filters" role="group" aria-label="Candidate filters">
               <label className="candidate-filter-field">
                 <span className="sr-only">Skill</span>
                 <input
@@ -643,11 +639,10 @@ function CandidateList({
                 </button>
               )}
             </div>
-          )}
         </div>
       </div>
       {indexStatus}
-      {devFeatures && sourceTab === "api" ? (
+      {sourceTab === "api" ? (
         <LinkedInCandidatesList
           candidates={filteredLinkedIn}
           loaded={linkedInLoaded}
@@ -681,7 +676,7 @@ function CandidateList({
                   <div className="workspace-record-copy">
                     <strong>{name}</strong>
                     {role && <small>{role}</small>}
-                    {devFeatures && <small className="candidate-skills-line">{[...skills.slice(0, 2), skills.length > 2 ? `+${skills.length - 2} more` : "", years === undefined ? "" : years + "+ years"].filter(Boolean).join(" · ")}</small>}
+                    <small className="candidate-skills-line">{[...skills.slice(0, 2), skills.length > 2 ? `+${skills.length - 2} more` : "", years === undefined ? "" : years + "+ years"].filter(Boolean).join(" · ")}</small>
                   </div>
                 </div>
                 {resumeHref ? (

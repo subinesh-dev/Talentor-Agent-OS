@@ -1,4 +1,4 @@
-import { devFeatures } from "./dev-features";
+
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowCounterClockwise, ArrowLeft, ArrowUpRight, CaretDown, Minus, Play, Plus, SlidersHorizontal, X } from "@phosphor-icons/react";
 import { api } from "./api";
@@ -56,7 +56,7 @@ class SceneBoundary extends Component<{ children: ReactNode; onFailure: () => vo
   }
 }
 
-const liveEnabled = devFeatures;
+const liveEnabled = true;
 const motionPreference = "(prefers-reduced-motion: reduce)";
 const cameraControls = [
   { type: "zoom-out", label: "Zoom out", Icon: Minus },

@@ -1,4 +1,4 @@
-import { devFeatures } from "./dev-features";
+
 import candidateSheet from "./assets/avatars/sample-candidates.png";
 import companySheet from "./assets/avatars/sample-companies.png";
 import { useState } from "react";
@@ -178,7 +178,7 @@ export function PersonInitialsAvatar({
   const tiles = [3,0,5,6,16,4,7,12,1,8,9,14,11,18,15,10,19,17,13,2];
   const sampleIndex = samples.indexOf((name ?? "").trim().toLowerCase());
   const expectedFile = sampleIndex >= 0 ? String(sampleIndex + 1).padStart(2, "0") + "-" + samples[sampleIndex].replace(/ /g, "-") + "-resume.pdf" : "";
-  const tile = devFeatures && sampleFile?.toLowerCase() === expectedFile ? tiles[sampleIndex] : undefined;
+  const tile = sampleFile?.toLowerCase() === expectedFile ? tiles[sampleIndex] : undefined;
   if (tile !== undefined) return <span className="list-card-avatar is-person" title="Fictional sample portrait" aria-hidden="true" style={{ backgroundImage: `url(${candidateSheet})`, backgroundSize: "500% 400%", backgroundPosition: `${tile % 5 * 25}% ${Math.floor(tile / 5) * 100 / 3}%` }} />;
   return (
     <span
@@ -254,6 +254,6 @@ export function formatSourceLabel(source?: string | null, provider?: string | nu
 export function SampleCompanyAvatar({ company }: { company?: string }) {
   const companies = ["nexadept", "augmentus robotics", "the lego group", "netflix", "red hat", "singapore airlines"];
   const index = companies.indexOf((company ?? "").trim().toLowerCase());
-  if (!devFeatures || index < 0) return <EmployerAvatar company={company} />;
+  if (index < 0) return <EmployerAvatar company={company} />;
   return <span className="list-card-avatar" title="Illustrative company icon" aria-hidden="true" style={{ backgroundImage: `url(${companySheet})`, backgroundSize: "300% 200%", backgroundPosition: `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%` }} />;
 }

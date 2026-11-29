@@ -1,4 +1,4 @@
-import { devFeatures } from "./dev-features";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -806,7 +806,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
                                 )}
                                 {formatSourceLabel(job.source, job.provider)}
                               </span>
-                              {devFeatures && job.runId && (
+                              {job.runId && (
                                 <details>
                                   <summary>Saved · source details</summary>
                                   {job.savedAt && <time dateTime={job.savedAt}>{new Date(job.savedAt).toLocaleString()}</time>}

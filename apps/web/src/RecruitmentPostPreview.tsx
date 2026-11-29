@@ -1,4 +1,3 @@
-import { devFeatures } from "./dev-features";
 import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -194,9 +193,7 @@ function RecruitmentPostPreview({
       setStatus(
         draft.publicLinkConfigured
           ? "Draft and application link copied."
-                    : devFeatures
-            ? "Draft text copied. Choose an application method in Jobstreet."
-            : "Draft text copied. Add a public application link before posting.",
+          : "Draft text copied. Choose an application method in Jobstreet.",
       );
     } catch {
       setError(
@@ -259,7 +256,7 @@ function RecruitmentPostPreview({
         />
       </div>
       <section className="post-composer-preview" aria-label="Job post preview">
-        <h2 className="post-preview-label">{devFeatures ? "Jobstreet draft preview" : "LinkedIn preview"}</h2>
+        <h2 className="post-preview-label">Jobstreet draft preview</h2>
         <article className="post-preview-card">
           <header className="post-preview-header">
             <div className="post-preview-brand">
@@ -286,16 +283,7 @@ function RecruitmentPostPreview({
             </p>
           </div>
         </article>
-        {devFeatures ? (
-          <JobstreetChannel />
-        ) : (
-          <p className="post-channel-status">
-            LinkedIn publishing requires an approved partner connection.{" "}
-            <a href={linkedInPostingDocs} target="_blank" rel="noreferrer">
-              Integration requirements
-            </a>
-          </p>
-        )}
+        <JobstreetChannel />
       </section>
       <div className="post-composer-actions">
         {error && (

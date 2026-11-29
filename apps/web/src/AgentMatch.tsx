@@ -1,4 +1,4 @@
-import { devFeatures } from "./dev-features";
+
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -883,11 +883,9 @@ function JobRequirementsPanel({
         <span className="agent-search-section-label">Candidate search summary</span>
         <p>{buildSearchSummary(job, scorecard, searchFocus)}</p>
       </div>
-      {devFeatures && (
-        <p className="muted">
-          {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
-        </p>
-      )}
+      <p className="muted">
+        {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
+      </p>
       <div className="agent-req-input-row">
         <input
           type="text"
@@ -971,17 +969,15 @@ function JobRequirementsPanel({
                       }
                     }}
                   />
-                  {devFeatures && (
-                    <select
-                      aria-label="Updated requirement priority"
-                      value={editBucket}
-                      disabled={saving}
-                      onChange={(event) => setEditBucket(event.target.value as "mustHaves" | "niceToHaves")}
-                    >
-                      <option value="mustHaves">Required</option>
-                      <option value="niceToHaves">Preferred</option>
-                    </select>
-                  )}
+                  <select
+                    aria-label="Updated requirement priority"
+                    value={editBucket}
+                    disabled={saving}
+                    onChange={(event) => setEditBucket(event.target.value as "mustHaves" | "niceToHaves")}
+                  >
+                    <option value="mustHaves">Required</option>
+                    <option value="niceToHaves">Preferred</option>
+                  </select>
                   <button
                     type="button"
                     className="primary"

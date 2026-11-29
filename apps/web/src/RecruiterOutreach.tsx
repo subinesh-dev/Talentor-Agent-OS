@@ -1,18 +1,16 @@
-import { devFeatures } from "./dev-features";
 import {useEffect,useState} from "react";
 type DraftRevision = { revision: number; created_at: string; data: { subject: string; text: string; status: "Draft" | "Ready for review" | "Approved" | "Sent" } };
 type Props={job:any;medium:"email"|"chat";api:(path:string,method?:string,body?:unknown)=>Promise<any>;onConfirm:()=>Promise<void>};
 export function RecruiterOutreach({job,medium,api,onConfirm}:Props){
  const d=job.data;
  const [subject,setSubject]=useState(`Recruitment support for ${d.title}`);
- const [text,setText]=useState(devFeatures ? "" : `Hello,\n\nI’m contacting you from Talentor regarding the ${d.title} vacancy advertised by ${d.company}. Could you confirm whether the position is still open and whether you would be open to recruitment support?\n\nWe would welcome a conversation about the requirements, your hiring process and the terms for working together before presenting candidates.\n\nThank you,\nTalentor`);
+ const [text,setText]=useState("");
  const [instruction,setInstruction]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
- const [loading,setLoading]=useState(devFeatures);
+ const [loading,setLoading]=useState(true);
  const [attempt,setAttempt]=useState(0);
  const jobPath = "/discovery/jobs/" + encodeURIComponent(job.id);
  const draftsPath = jobPath + "/outreach-drafts/" + medium;
  useEffect(()=>{
-  if(!devFeatures)return;
   let active=true;
   void (async () => {
    const saved = await api(draftsPath).catch(() => null);

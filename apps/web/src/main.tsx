@@ -1,4 +1,4 @@
-import { devFeatures } from "./dev-features";
+
 import { TalentSourcing } from "./TalentSourcing";
 import { AgentAvatar, SampleCompanyAvatar } from "./AgentAvatar";
 import {
@@ -537,8 +537,8 @@ function App() {
   const workflowNav: Array<[string, typeof SquaresFour]> = workflow === "jobs"
     ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["Clients",UsersThree]]
     : workflow === "match"
-    ? [["Dashboard",SquaresFour],...(devFeatures ? [["Agent’s Match",Robot] as [string, typeof SquaresFour]] : []),["Placements",Briefcase]]
-    : [["Dashboard",SquaresFour],...(devFeatures ? [["Talent Intake",MagnifyingGlass]] as [string, typeof SquaresFour][] : []),["Candidates",UsersThree],["Job posts",FileText]];
+    ? [["Dashboard",SquaresFour],["Agent’s Match",Robot],["Placements",Briefcase]]
+    : [["Dashboard",SquaresFour],["Talent Intake",MagnifyingGlass],["Candidates",UsersThree],["Job posts",FileText]];
   const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && (tab === name || (workflow === "jobs" && name === "Discovered jobs" && isJobStageTab(tab)))) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
   if (!loading && signInRequired) return <WorkspaceSignIn onSignedIn={connectWorkspace} />;
   if (!loading && error && (!user || (user.role !== "client" && !data))) return <LoadingLanding error message={error} onRetry={connectWorkspace} />;
@@ -964,7 +964,7 @@ function App() {
           {page === "Job Discovery" && (
             <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} />
           )}
-          {devFeatures && workflow === "candidates" && page === "Talent Intake" && <TalentSourcing records={data.records} />}
+          {workflow === "candidates" && page === "Talent Intake" && <TalentSourcing records={data.records} />}
           {page === "Job posts" && (
             <section className="panel separate-app-notice">
               <p>We are going to build this as a separate application, so please wait.</p>
@@ -1099,7 +1099,7 @@ function App() {
             ) : null;
             return (
             <>
-              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} /> : devFeatures && workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
+              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
                 <section className="panel separate-app-notice">
                   <p>We are going to build this as a separate application, so please wait.</p>
                   <button type="button" className="primary" onClick={() => go("Dashboard")}>
