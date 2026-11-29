@@ -12,7 +12,7 @@ import { PILOT_HOLD, PILOT_PART, pilotAction, pilotPlan } from './pilot.js';
 import { RING_SECONDS } from '../scene/props/printer.js';
 import { BIRD_SHARE } from '../scene/birds.js';
 import { DOOR } from '../config.js';
-import { CHANNELS, STATION_KINDS, enabledArrivals, insideCouch, postBoxFor, stationForRole, stationsForRole } from '../layout.js';
+import { CHANNELS, STATIONS, STATION_KINDS, enabledArrivals, insideCouch, postBoxFor, stationForRole, stationsForRole } from '../layout.js';
 import { SEAT_HEIGHT } from '../scene/props/desk.js';
 import { COUCH_SEAT_HEIGHT } from '../scene/props/couch.js';
 import { BeamUps } from '../scene/beam.js';
@@ -614,6 +614,26 @@ export class AgentManager {
       case 'avatar': {
         rec.agent.setAvatar(ev.avatar ?? null);
         return this._emitChange();
+      }
+      case 'desk-office-work': {
+        const first = !rec.officeWorkObserved;
+        rec.officeWorkObserved = true;
+        if (ev.work) {
+          rec.deskWork = ev.work;
+          if (first && ev.work.state !== 'working') rec.deskWorkPlayed = ev.work.id;
+        }
+        this._runDeskOfficeWork(rec);
+        return;
+      }
+      case 'discovery-office-work': {
+        const first = !rec.discoveryObserved;
+        rec.discoveryObserved = true;
+        if (ev.work) {
+          rec.discoveryWork = ev.work;
+          if (first && ev.work.state === 'done') rec.discoveryPlayed = ev.work.id;
+        }
+        this._runDiscoveryOfficeWork(rec);
+        return;
       }
       case 'office-motion': {
         rec.officeMotion = ev.motion;
@@ -2198,13 +2218,213 @@ export class AgentManager {
     this._emitChange();
   }
 
+  _runDeskOfficeWork(rec) {
+    const work = rec.deskWork;
+    if (!work || rec.deskWorkSequence || rec.deskWorkPlayed === work.id || work.state === 'empty') return false;
+    rec.deskWorkPlayed = work.id;
+    rec.deskWorkSequence = work.id;
+    rec.residentStandby = false;
+    const desk = rec.desk;
+    const current = () => rec.deskWork?.id === work.id ? rec.deskWork : null;
+    const deskEntry = desk ? takeUpPostAtDesk(rec, desk, this.nav) : [];
+    const finishWith = (amber = false) => [
+      act(() => {
+        desk?.setWorking(false);
+        desk?.setFolderState?.(null);
+        desk?.setAmberLight?.(amber);
+        rec.deskWorkSequence = null;
+      }),
+      status(amber ? 'review' : 'idle'),
+    ];
+    const actions = [...this._release(rec)];
+
+    if (work.state !== 'failed') {
+      actions.push(act(() => {
+        desk?.setAmberLight?.(false);
+        desk?.setTaskCard?.(false);
+      }));
+    }
+
+    if (work.state === 'handoff') {
+      const targetDesk = this.agents.get(work.target)?.desk;
+      if (targetDesk) {
+        actions.push(
+          carry('letter'),
+          status('walking'),
+          walk(() => targetDesk.approach),
+          face(targetDesk.sitRotation),
+          act(() => targetDesk.setTaskCard?.(true)),
+          carry(null),
+          wait(0.5),
+        );
+      }
+      actions.push(...deskEntry, ...finishWith(false));
+    } else if (work.state === 'failed') {
+      actions.push(...deskEntry, ...finishWith(true));
+    } else {
+      const intake = rec.agent.id === 'intake';
+      const matching = rec.agent.id === 'match';
+      const coordinator = rec.agent.id === 'coordinator';
+      const intakePickup = intake && !work.routine && work.pickup !== false;
+      const printer = intakePickup && Object.values(STATIONS).find(station => station.kind === 'printer');
+      if (printer) {
+        actions.push(status('walking'), walk(vec(printer.approach)), face(printer.lookRotation), wait(0.55));
+      }
+      if (intakePickup || matching) actions.push(carry('folder'));
+      const animation = () => {
+        const motion = current()?.motion ?? work.motion;
+        if (matching || coordinator) return { comparing: motion === 'compare' || matching || coordinator, reading: motion === 'reading' };
+        return { typing: motion === 'typing', reading: motion !== 'typing', comparing: motion === 'compare' };
+      };
+      actions.push(
+        ...deskEntry,
+        carry(null),
+        act(() => {
+          if (intakePickup) desk?.setFolderState?.('open');
+          desk?.setWorking(true);
+        }),
+        status('working'),
+        wait(1.1, animation),
+        waitUntil(() => current()?.state !== 'working', 125, animation),
+        act(() => {
+          desk?.setWorking(false);
+          const nextState = current()?.state;
+          const tray = this.props.reviewTray;
+          const shelf = Object.values(STATIONS).find(station => station.kind === 'bookshelf');
+
+          if (nextState === 'failed') {
+            rec.controller.push(finishWith(true));
+          } else if (coordinator && nextState === 'handoff') {
+            const targetDesk = this.agents.get(current()?.target)?.desk;
+            if (targetDesk) {
+              rec.controller.push([
+                ...this._release(rec),
+                carry('letter'),
+                status('walking'),
+                walk(() => targetDesk.approach),
+                face(targetDesk.sitRotation),
+                act(() => targetDesk.setTaskCard?.(true)),
+                carry(null),
+                wait(0.5),
+                ...deskEntry,
+                ...finishWith(false),
+              ]);
+            } else {
+              rec.controller.push(finishWith(false));
+            }
+          } else if (intakePickup && nextState === 'saved') {
+            rec.controller.push([
+              act(() => desk?.setFolderState?.('closed')),
+              wait(0.45),
+              ...finishWith(false),
+            ]);
+          } else if (rec.agent.id === 'drafting' && nextState === 'saved' && tray) {
+            rec.controller.push([
+              ...this._release(rec),
+              carry('folder'),
+              status('walking'),
+              walk(vec(tray.approach)),
+              face(tray.facing),
+              carry(null),
+              act(() => tray.receive()),
+              wait(0.45),
+              ...deskEntry,
+              ...finishWith(false),
+            ]);
+          } else if (matching && ['saved', 'review'].includes(nextState)) {
+            const needsReview = nextState === 'review';
+            const postActions = [...this._release(rec), carry('folder'), status('walking')];
+            if (shelf) {
+              postActions.push(walk(vec(shelf.approach)), face(shelf.lookRotation), wait(0.45));
+            } else {
+              postActions.push(wait(0.45, { reading: true }));
+            }
+            postActions.push(carry(null), ...deskEntry, ...finishWith(needsReview));
+            rec.controller.push(postActions);
+          } else {
+            rec.controller.push(finishWith(nextState === 'review'));
+          }
+        }),
+      );
+    }
+    this._begin(rec, actions);
+    return true;
+  }
+
+  // Only a provider or save span starts this loop. Queue heartbeats never send
+  // the agent outside. Each observed search gets at most one trip.
+  _runDiscoveryOfficeWork(rec) {
+    const work = rec.discoveryWork;
+    if (!work || rec.discoverySequence || rec.discoveryPlayed === work.id ||
+        !['searching', 'saving', 'done', 'failed'].includes(work.state)) return false;
+
+    rec.discoveryPlayed = work.id;
+    rec.discoverySequence = work.id;
+    rec.residentStandby = false;
+    const current = () => rec.discoveryWork?.id === work.id ? rec.discoveryWork.state : 'empty';
+    if (work.state === 'failed') {
+      const actions = [...this._release(rec)];
+      if (rec.desk) {
+        const desk = rec.desk;
+        actions.push(...takeUpPostAtDesk(rec, desk, this.nav),
+          act(() => { desk.setWorking(false); desk.setAmberLight?.(true); }));
+      }
+      actions.push(status('review'), act(() => { rec.discoverySequence = null; }));
+      this._begin(rec, actions);
+      return true;
+    }
+    this._begin(rec, [
+      ...this._release(rec),
+      act(() => {
+        rec.desk?.setAmberLight?.(false);
+        rec.desk?.setTaskCard?.(false);
+        rec.discoveryDoor = true;
+      }),
+      status('walking'),
+      walk(vec(DOOR.inside)),
+      walk(vec(DOOR.outside)),
+      act(() => { rec.discoveryDoor = false; }),
+      waitUntil(() => current() !== 'searching', 125),
+      act(() => {
+        const nextState = current();
+        const hasFiles = ['saving', 'done'].includes(nextState);
+        const failed = nextState === 'failed';
+        const bench = this.props.discoveryStation;
+        const actions = [
+          act(() => { rec.discoveryDoor = true; }),
+          carry(hasFiles ? 'folder' : null),
+          walk(vec(DOOR.inside)),
+          act(() => { rec.discoveryDoor = false; }),
+        ];
+        if (hasFiles && bench) {
+          actions.push(walk(vec(bench.approach)), face(bench.facing), carry(null),
+            act(() => bench.setWorking(true)), status('working'),
+            wait(1, { typing: true }),
+            waitUntil(() => current() !== 'saving', 25, { typing: true }),
+            act(() => bench.setWorking(false)));
+        }
+        actions.push(status('walking'));
+        if (rec.desk) {
+          const desk = rec.desk;
+          actions.push(...takeUpPostAtDesk(rec, desk, this.nav),
+            ...(failed
+              ? [act(() => { desk.setWorking(false); desk.setAmberLight?.(true); })]
+              : [act(() => desk.setWorking(true)), wait(1.3, { typing: true }), act(() => desk.setWorking(false))]));
+        }
+        actions.push(status(failed ? 'review' : 'idle'), act(() => { rec.discoverySequence = null; }));
+        rec.controller.push(actions);
+      }),
+    ]);
+    return true;
+  }
+
   // Called when an agent's queue empties: keep them believably occupied.
   _idle(rec) {
     // Being driven by hand, and the errand has run out of actions: stand still. This
     // is the hold, and pushing anything here would be the room deciding it had waited
     // long enough — which is the thing the buttons exist to stop. `_pilotTick` counts
     // the ten seconds and calls this again once they are let go.
-    if (rec.pilot) return;
+    if (rec.pilot || this._runDiscoveryOfficeWork(rec) || this._runDeskOfficeWork(rec)) return;
 
     const roll = Math.random();
     if (roll < 0.45) {
@@ -2685,7 +2905,7 @@ export class AgentManager {
       // (the bin used to stand there). `arriving` and `leaving` are the
       // errand itself, set for the length of the walk in and the walk out, so the
       // door is open before they reach it and eases shut behind them.
-      if (rec.arriving || rec.leaving) {
+      if (rec.arriving || rec.leaving || rec.discoveryDoor) {
         const p = rec.agent.position;
         if (Math.abs(p.x - DOOR.x) < 2.6 && p.z > -3.4 && p.z < 3.4) nearDoor = true;
       }

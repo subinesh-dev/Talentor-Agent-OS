@@ -1,3 +1,4 @@
+import { discoveryOfficePhase } from "./discovery-spans.js";
 import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
@@ -134,6 +135,7 @@ export async function discoveryTick(
   autoContact = false,
   actor = "system",
   targetSourceId?: string,
+  officeTrace?: import("@langchain/core/runnables").RunnableConfig,
 ) {
   await db.query(
     "UPDATE discovery_monitor SET worker_seen_at=now() WHERE id=1",
@@ -298,7 +300,7 @@ export async function discoveryTick(
       mindcaseRun = { source: source.provider_config?.source || "linkedin", board: source.provider_config?.board || "", idempotencyKey: saved.idempotency_key, jobId: saved.remote_job_id, params: saved.params, createdAt: new Date(saved.created_at).toISOString(),
         checkpoint: async (id) => { await db.query("UPDATE mindcase_runs SET remote_job_id=$2,updated_at=now() WHERE source_id=$1", [source.id,id]); } };
     }
-    const result = await fetcher(
+    const fetchJobs = () => fetcher(
       {
         provider: source.provider,
         board: source.board,
@@ -320,13 +322,15 @@ export async function discoveryTick(
       mantiksGuard,
       maxJobs,
     );
+    const result = await discoveryOfficePhase("office_discovery_search", fetchJobs,
+      source.provider === "mindcase" ? officeTrace : undefined);
 
     await db.query(
       "UPDATE discovery_sources SET scan_phase='validating' WHERE id=$1 AND lease_token=$2",
       [source.id, token],
     );
 
-    const committed = await db.transaction(async (tx) => {
+    const saveJobs = () => db.transaction(async (tx) => {
       const m = (
         await tx.query("SELECT * FROM discovery_monitor WHERE id=1 FOR UPDATE")
       ).rows[0];
@@ -432,6 +436,8 @@ export async function discoveryTick(
       );
       return summary;
     });
+    const committed = await discoveryOfficePhase("office_discovery_save", saveJobs,
+      source.provider === "mindcase" && result.proposals.length ? officeTrace : undefined);
     if (source.provider === "mindcase" && committed && !hostedDiscoveryEnabled())
       recordMindcaseSave(scanStarted, committed);
   } catch (error) {

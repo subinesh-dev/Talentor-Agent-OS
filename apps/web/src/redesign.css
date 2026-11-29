@@ -106,7 +106,7 @@ body::-webkit-scrollbar,
 .collapsed .sidebar { padding: 32px 12px 20px; }
 .collapsed .sidebar-brand-row { flex-direction: column; align-items: center; gap: 8px; }
 .collapsed .brand { padding: 0; justify-content: center; }
-.collapsed nav { margin-top: 32px; }
+.collapsed .sidebar nav { margin-top: 32px; }
 .shell.collapsed .sidebar nav button,
 .shell.collapsed .sidebar nav button.nav-sub-btn,
 .shell.collapsed .sidebar nav button.nav-dropdown-toggle {
@@ -182,7 +182,7 @@ body::-webkit-scrollbar,
 .topbar-settings-item.is-danger { color: var(--bad); }
 .topbar-settings-item.is-danger:hover { background: var(--bad-bg); }
 .collapsed .sidebar-bottom { display: flex; justify-content: center; }
-.topbar .workflow-switcher { flex-shrink: 0; }
+.topbar .workflow-switcher { flex-shrink: 0; margin: 0; }
 .workflow-switcher { display: inline-flex; align-items: center; gap: 4px; height: 40px; margin: 0; padding: 3px; border-radius: var(--ui-corner-radius); background: var(--wash); border: 1px solid var(--line); box-shadow: none; color: var(--muted); }
 .workflow-switcher button { height: 32px; padding: 0 16px; border: 0; background: transparent; color: var(--muted); border-radius: var(--ui-corner-radius); font-size: 12.5px; font-weight: 600; }
 .workflow-switcher button:hover:not(.selected) { background: transparent; color: var(--ink); }

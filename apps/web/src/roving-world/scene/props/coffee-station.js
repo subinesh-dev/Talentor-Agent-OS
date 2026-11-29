@@ -23,8 +23,10 @@ export function buildCoffeeStation() {
     knob.position.set(sx + 0.455, 0.78, 1.06); g.add(knob);
   }
 
-  // --- The machine itself, built on its own (below) and stood on the worktop ---
-  put(g, buildEspressoMachine(), -0.36, 1.62, -0.05);
+  // --- The machine itself, built on its own (below) and stood on the worktop facing left ---
+  const machine = buildEspressoMachine();
+  machine.rotation.y = -Math.PI / 2;
+  put(g, machine, -0.42, 1.62, 0.14);
 
   // A grinder beside it — simplified after a Mahlkönig K30 Vario Air, in the
   // same silver as the machine: a cylindrical body under a tapered single-dose

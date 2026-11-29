@@ -17,12 +17,12 @@ export function buildCandidateIntakeGraph() {
   .addNode("scan_private_drive", async () => ({
     driveScan: await scanHostedDrive(await agentDatabase()),
   }))
-  .addNode("index_resumes", async () => {
+  .addNode("index_resumes", async (_state, config) => {
     const db = await agentDatabase();
     let resumesIndexed = 0;
     let resumesUnreadable = 0;
     for (let attempted = 0; attempted < 4; attempted++) {
-      const result = await indexHostedResume(db);
+      const result = await indexHostedResume(db, config);
       if (result === "idle") break;
       if (result === "indexed") resumesIndexed++;
       else resumesUnreadable++;

@@ -32,7 +32,7 @@ type Run = {
   end_time: string | null;
   app_path?: string;
   extra?: { metadata?: { graph_id?: string; purpose?: string } };
-  outputs?: { driveScan?: { status?: string }; outcome?: string };
+  outputs?: { driveScan?: { status?: string }; outcome?: string; officeOutcome?: string };
 };
 type LogStep = {
   id: string;
@@ -42,7 +42,19 @@ type LogStep = {
   endedAt: string | null;
 };
 
+type DiscoveryWork = { id: string; state: "searching" | "saving" | "done" | "empty" | "failed" };
+
+type DeskAgent = "intake" | "match" | "drafting";
+type OfficeWork = {
+  id: string;
+  state: "working" | "saved" | "review" | "failed" | "empty" | "handoff";
+  motion?: "reading" | "typing" | "compare";
+  target?: DeskAgent | "discovery";
+};
+
 type Activity = {
+  officeWork?: OfficeWork;
+  discoveryWork?: DiscoveryWork;
   status: "working" | "idle" | "failed";
   task: string;
   startedAt: string;
@@ -53,6 +65,8 @@ type Activity = {
   logs: LogStep[];
 };
 const phases = {
+  office_intake_resume: { agent: "intake", task: "Indexing a claimed résumé", motion: "typing" },
+  office_draft_save: { agent: "drafting", task: "Preparing and saving drafts for review", motion: "typing" },
   scan_private_drive: { agent: "intake", task: "Scanning the private Drive folder", motion: "reading" },
   index_resumes: { agent: "intake", task: "Indexing résumé text", motion: "typing" },
   prepare_candidate_profiles: { agent: "intake", task: "Preparing candidate profiles", motion: "reading" },
@@ -73,6 +87,8 @@ const logSteps = {
   report_cycle: { agent: "coordinator", task: "Record workflow outcomes" },
   plan_with_gemini: { agent: "discovery", task: "Plan job search" },
   search_mindcase: { agent: "discovery", task: "Search Mindcase" },
+  office_discovery_search: { agent: "discovery", task: "Fetching jobs from the provider" },
+  office_discovery_save: { agent: "discovery", task: "Validating and saving job leads" },
   queue_due_searches: { agent: "discovery", task: "Queue due searches" },
   process_queued_searches: { agent: "discovery", task: "Process queued searches" },
   prepare_confirmed_job_drafts: { agent: "drafting", task: "Prepare confirmed job drafts" },
@@ -124,6 +140,23 @@ type AgentHistory = { runs: RunLog[]; steps: StepLog[] };
 
 const emptyCounts = (): RunStatusCounts => ({ running: 0, completed: 0, failed: 0, stopped: 0 });
 
+type Timing = { timed: number; totalMs: number; maxDurationMs: number | null };
+const emptyTiming = (): Timing => ({ timed: 0, totalMs: 0, maxDurationMs: null });
+
+function recordDuration(timing: Timing, durationMs: number | null) {
+  if (durationMs === null) return;
+  timing.timed++;
+  timing.totalMs += durationMs;
+  timing.maxDurationMs = Math.max(timing.maxDurationMs ?? 0, durationMs);
+}
+
+function timingSummary({ timed, totalMs, maxDurationMs }: Timing) {
+  return { timed, meanDurationMs: timed ? Math.round(totalMs / timed) : null, maxDurationMs };
+}
+
+const newestEvent = (a: LogStep, b: LogStep) =>
+  Date.parse(b.endedAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.startedAt);
+
 function elapsed(step: LogStep) {
   if (!step.endedAt) return null;
   const durationMs = Date.parse(step.endedAt) - Date.parse(step.startedAt);
@@ -132,46 +165,72 @@ function elapsed(step: LogStep) {
 
 function summarizeHistory(history: AgentHistory, windowStart: number, now: number) {
   const counts = emptyCounts();
-  const buckets = new Map<number, RunStatusCounts>();
+  const buckets = new Map<number, { counts: RunStatusCounts; duration: Timing }>();
   for (let start = Math.floor(windowStart / bucketMs) * bucketMs; start <= now; start += bucketMs) {
-    buckets.set(start, emptyCounts());
+    buckets.set(start, { counts: emptyCounts(), duration: emptyTiming() });
   }
 
   for (const run of history.runs) {
     counts[run.status]++;
     const start = Math.floor(Date.parse(run.startedAt) / bucketMs) * bucketMs;
     const bucket = buckets.get(start);
-    if (bucket) bucket[run.status]++;
+    if (bucket) {
+      bucket.counts[run.status]++;
+      recordDuration(bucket.duration, run.durationMs);
+    }
   }
 
-  const timings = new Map<string, {
-    label: string; counts: RunStatusCounts; timed: number; totalMs: number; maxDurationMs: number | null;
-  }>();
+  const timings = new Map<string, { label: string; counts: RunStatusCounts; duration: Timing }>();
   for (const step of history.steps) {
     let entry = timings.get(step.step);
     if (!entry) {
-      entry = { label: step.label, counts: emptyCounts(), timed: 0, totalMs: 0, maxDurationMs: null };
+      entry = { label: step.label, counts: emptyCounts(), duration: emptyTiming() };
       timings.set(step.step, entry);
     }
     entry.counts[step.status]++;
-    if (step.durationMs !== null) {
-      entry.timed++;
-      entry.totalMs += step.durationMs;
-      entry.maxDurationMs = Math.max(entry.maxDurationMs ?? 0, step.durationMs);
-    }
+    recordDuration(entry.duration, step.durationMs);
   }
 
   return {
     counts,
     recentRuns: history.runs.slice(0, 12),
-    activityBuckets: [...buckets].map(([start, counts]) => ({ startedAt: new Date(start).toISOString(), counts })),
-    recentSteps: [...history.steps].sort((a, b) =>
-      Date.parse(b.endedAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.startedAt)
-    ).slice(0, 40),
-    stepTimings: [...timings].map(([step, { label, counts, timed, totalMs, maxDurationMs }]) => ({
-      step, label, counts, timed, meanDurationMs: timed ? Math.round(totalMs / timed) : null, maxDurationMs,
+    activityBuckets: [...buckets].map(([start, { counts, duration }]) => ({
+      startedAt: new Date(start).toISOString(), counts, runTiming: timingSummary(duration),
+    })),
+    recentSteps: [...history.steps].sort(newestEvent).slice(0, 40),
+    recentIssues: [
+      ...history.runs.filter(run => run.status === "failed" || run.status === "stopped")
+        .map(run => ({ kind: "run" as const, ...run })),
+      ...history.steps.filter(step => step.status === "failed" || step.status === "stopped")
+        .map(step => ({ kind: "step" as const, ...step })),
+    ].sort(newestEvent).slice(0, 20),
+    stepTimings: [...timings].map(([step, { label, counts, duration }]) => ({
+      step, label, counts, ...timingSummary(duration),
     })),
   };
+}
+
+function deskOfficeWork(agent: DeskAgent, run: Run, spans: Run[], now: number): OfficeWork | undefined {
+  const candidates = spans.filter(span => agent === "intake" ? span.name === "office_intake_resume"
+    : agent === "drafting" ? span.name === "office_draft_save"
+    : span.name.startsWith("office_match_"));
+  const step = candidates[0];
+  if (!step) return;
+  const stepStatus = logStep(step, "", now).status;
+  const terminal = ["success", "completed", "error", "failed"].includes(run.status);
+  const failed = stepStatus === "failed" || stepStatus === "stopped" || ["failed", "error"].includes(run.status);
+  let state: OfficeWork["state"] = "working";
+  if (failed) state = "failed";
+  else if (agent === "drafting" && stepStatus === "completed")
+    state = step.outputs?.officeOutcome === "saved" ? "saved" : "empty";
+  else if (agent === "match" && step.name === "office_match_save" && stepStatus === "completed")
+    state = step.outputs?.officeOutcome === "review" ? "review" : "saved";
+  else if (terminal) state = agent === "intake"
+    ? candidates.some(span => span.outputs?.officeOutcome === "indexed") ? "saved" : "failed"
+    : "empty";
+  const motion = agent === "match" && step.name === "office_match_verify" ? "compare"
+    : agent === "match" && step.name === "office_match_scorecard" ? "reading" : "typing";
+  return { id: run.id, state, motion };
 }
 
 export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, stepLimitReached = false) {
@@ -189,6 +248,15 @@ export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, s
 
   const windowStart = now - activityWindowMs;
   const seenRuns = new Set<string>();
+  let discoveryWork: { work: DiscoveryWork; time: number } | undefined;
+  const officeWork = new Map<DeskAgent, OfficeWork>();
+  let handoff: { work: OfficeWork; time: number } | undefined;
+  function rememberHandoff(run: Run, work: OfficeWork, target: OfficeWork["target"], time: number) {
+    if (run.extra?.metadata?.purpose !== "talentor-coordinator-schedule" ||
+        work.state === "failed" || work.state === "empty" ||
+        (handoff && handoff.time >= time)) return;
+    handoff = { work: { id: work.id, state: "handoff", target }, time };
+  }
   for (const run of runs.filter(run => run.start_time).sort(chronologicalNewest)) {
     const station = classify(run);
     if (!station || seenRuns.has(run.id)) continue;
@@ -215,6 +283,31 @@ export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, s
       now,
       step.name === "scan_private_drive" && step.outputs?.driveScan?.status === "failed",
     ));
+    if (station.id === "intake" || station.id === "match" || station.id === "drafting") {
+      const work = deskOfficeWork(station.id, run, ownSteps, now);
+      if (work && !officeWork.has(station.id)) {
+        officeWork.set(station.id, work);
+        rememberHandoff(run, work, station.id, start);
+      }
+    }
+    if (station.id === "discovery") {
+      const search = childLogs.find(step => step.label === logSteps.office_discovery_search.task);
+      const save = childLogs.find(step => step.label === logSteps.office_discovery_save.task &&
+        (!search || step.startedAt >= search.startedAt));
+      const active = save ?? search;
+      if (active) {
+        const time = Date.parse(active.startedAt);
+        if (!discoveryWork || time > discoveryWork.time) {
+          const state = active.status === "failed" || active.status === "stopped" ? "failed"
+            : save ? save.status === "running" ? "saving" : "done"
+            : running || active.status === "running" ? "searching" : "empty";
+          discoveryWork = { work: { id: (search ?? active).id, state }, time };
+          if (state !== "failed" && state !== "empty") {
+            rememberHandoff(run, { id: discoveryWork.work.id, state: "working" }, "discovery", time);
+          }
+        }
+      }
+    }
     const history = histories.get(station.id)!;
     history.runs.push({ ...rootLog, traceUrl, durationMs: elapsed(rootLog) });
     history.steps.push(...childLogs.map((step, index) => ({
@@ -249,6 +342,11 @@ export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, s
       traceUrl,
     };
   }
+  if (result.discovery && discoveryWork) result.discovery.discoveryWork = discoveryWork.work;
+  for (const [id, task] of officeWork) {
+    if (result[id]) result[id].officeWork = task;
+  }
+  if (result.coordinator && handoff) result.coordinator.officeWork = handoff.work;
   const checkedAt = new Date(now).toISOString();
   return {
     agents: result,
@@ -287,7 +385,7 @@ async function readActivity() {
     "or(" + names.map(name => "eq(name, " + JSON.stringify(name) + ")").join(", ") + ")";
   const [runs, steps, otherSteps] = await Promise.all([
     query({ session: Object.values(projects), is_root: true, select: [...common, "app_path", "extra"] }),
-    query({ session: [projects.intake, projects.match, projects.coordinator], is_root: false, filter: filter(Object.keys(phases)), select: [...common, "outputs"] }),
+    query({ session: [projects.intake, projects.match, projects.drafting, projects.coordinator], is_root: false, filter: filter(Object.keys(phases)), select: [...common, "outputs"] }),
     query({ session: [projects.coordinator, projects.discovery, projects.drafting], is_root: false, filter: filter(Object.keys(logSteps)), select: common }),
   ]);
   return officeActivitySnapshot(runs, [...steps, ...otherSteps], now, steps.length >= queryLimit || otherSteps.length >= queryLimit);

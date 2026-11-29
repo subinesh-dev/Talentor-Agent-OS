@@ -1611,12 +1611,25 @@
 }
 
 .job-filter-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:16px;margin:20px 0;padding:18px;border:1px solid var(--line);border-radius:var(--ui-corner-radius)}
-.job-filter-controls label{display:grid;gap:8px;min-width:0}.job-filter-controls input,.job-filter-controls select{width:100%;min-width:0}.job-filter-controls p{grid-column:1/-1;margin:0}.discovery-row-actions{flex-wrap:wrap}.discovery-row-main{min-width:0}
+.job-filter-controls label{display:grid;gap:8px;min-width:0;margin:0}.job-filter-controls input,.job-filter-controls select{width:100%;min-width:0}
+.job-filter-controls select {
+  height: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding-right: 36px;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%2352525b' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+}
+.job-filter-controls p{grid-column:1/-1;margin:0}.discovery-row-actions{flex-wrap:wrap}.discovery-row-main{min-width:0}
 @media(max-width:960px){.discovery-job-card .discovery-row-lead,.discovery-job-card .discovery-row-main{flex:0 1 auto;width:100%}.discovery-job-card .discovery-row-actions{min-width:0}.discovery-job-card .discovery-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere}}
 
 .discovery-row-title { display: block; max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .job-filter-controls {grid-template-columns:repeat(3,minmax(0,1fr)) auto;align-items:end;}
-.job-filter-controls .clear-job-filters {justify-self:end;background:#fff0f0;color:#a62e35;border:1px solid #f1c8cc;min-height:48px;white-space:nowrap;}
+.job-filter-controls .clear-job-filters {justify-self:end;background:#fff0f0;color:#a62e35;border:1px solid #f1c8cc;height:44px;min-height:44px;margin:0;padding:0 16px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;}
 .job-filter-controls .clear-job-filters:hover {background:#ffe2e4;}
 @media(max-width:760px){.job-filter-controls {grid-template-columns:repeat(2,minmax(0,1fr));}.job-filter-controls .clear-job-filters {width:100%;}}
 @media(max-width:420px){.job-filter-controls {grid-template-columns:minmax(0,1fr);}}

@@ -1,9 +1,9 @@
 import { devFeatures } from "./dev-features";
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowCounterClockwise, ArrowLeft, ArrowUpRight, CaretDown, Minus, Plus, SlidersHorizontal, X } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, ArrowLeft, ArrowUpRight, CaretDown, Minus, Play, Plus, SlidersHorizontal, X } from "@phosphor-icons/react";
 import { api } from "./api";
-import type { CameraAction, EnvironmentSettings, Station } from "./AgentOfficeScene";
-import type { RoomSceneSnapshot, WorldController } from "./roving-world/talentor-world.js";
+import type { CameraAction, Station } from "./AgentOfficeScene";
+import type { DeskOfficeWork, DiscoveryOfficeWork, RoomSceneSnapshot, WorldCameraMode, WorldController } from "./roving-world/talentor-world.js";
 import "./agent-office.css";
 
 const Scene = lazy(() => import("./AgentOfficeScene"));
@@ -24,6 +24,8 @@ type TraceLog = {
   endedAt: string | null;
 };
 type Run = {
+  discoveryWork?: DiscoveryOfficeWork;
+  officeWork?: DeskOfficeWork;
   status: "working" | "idle" | "failed";
   task: string;
   startedAt: string;
@@ -38,16 +40,6 @@ type Snapshot = { agents: Partial<Record<AgentId, Run>>; checkedAt: string };
 export type Agent = { id: string; name: string; role?: string; paused?: boolean };
 export type Task = { id: string; agent_id: string; title: string; status: string; updated_at?: string };
 export type Activity = { id: string | number; actor: string; entity_id?: string; action: string; detail?: string };
-
-function loadSavedEnvironment(): EnvironmentSettings {
-  const defaults = { building: "simple", season: "summer", timePreset: "live" };
-  try {
-    const saved = JSON.parse(window.localStorage.getItem("talentor.office.env.v1") ?? "null");
-    return { ...defaults, ...(saved ?? {}) };
-  } catch {
-    return defaults;
-  }
-}
 
 const fallback = <p className="agent-office-fallback">3D view unavailable. Select an agent to see its activity.</p>;
 
@@ -80,43 +72,133 @@ function AgentTrace({ run }: { run?: Run }) {
     startedAt: run.startedAt,
     endedAt: run.endedAt,
   }] : [];
-  const steps = (logs.length > 1 ? logs.slice(1) : logs).flatMap(step => {
-    if (!step.endedAt) return [];
-    const duration = Date.parse(step.endedAt) - Date.parse(step.startedAt);
-    return Number.isFinite(duration) && duration >= 0 ? [{ ...step, duration }] : [];
-  }).slice(-6);
-  const max = Math.max(...steps.map(step => step.duration), 1);
   const completedCount = logs.filter(s => s.status === "completed").length;
   const runningCount = logs.filter(s => s.status === "running").length;
   const failedCount = logs.filter(s => s.status === "failed").length;
   const stoppedCount = logs.filter(s => s.status === "stopped").length;
   const totalCount = Math.max(logs.length, 1);
-  const runDurationMs = run?.startedAt && run?.endedAt
-    ? Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt))
-    : null;
-  const formatDuration = (ms: number | null) =>
-    ms == null || !Number.isFinite(ms) ? "—" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+
+  const buckets = 6;
+  const parsed = logs.map((step) => {
+    const startMs = Date.parse(step.startedAt);
+    const endMs = step.endedAt ? Date.parse(step.endedAt) : startMs;
+    const durationSec = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+      ? (endMs - startMs) / 1000
+      : 0;
+    return {
+      ts: Number.isFinite(endMs) ? endMs : Date.now(),
+      status: step.status,
+      durationSec,
+    };
+  });
+  const minTs = parsed.length ? Math.min(...parsed.map((p) => p.ts)) : Date.now() - 5 * 60_000;
+  const maxTs = parsed.length ? Math.max(...parsed.map((p) => p.ts), minTs + 1000) : Date.now();
+  const span = Math.max(maxTs - minTs, 1000);
+
+  const countSeries = Array.from({ length: buckets }, (_, idx) => {
+    const lo = minTs + (span * idx) / buckets;
+    const hi = minTs + (span * (idx + 1)) / buckets;
+    const items = parsed.filter((p) => (idx === buckets - 1 ? p.ts >= lo && p.ts <= hi : p.ts >= lo && p.ts < hi));
+    const success = items.filter((p) => p.status === "completed" || p.status === "running").length;
+    const error = items.filter((p) => p.status === "failed").length;
+    const durs = items.map((p) => p.durationSec).sort((a, b) => a - b);
+    const p50 = durs.length ? durs[Math.floor((durs.length - 1) * 0.5)] : 0;
+    const p99 = durs.length ? durs[Math.floor((durs.length - 1) * 0.99)] : 0;
+    return { ts: hi, success, error, p50, p99 };
+  });
+
+  const maxRuns = Math.max(4, ...countSeries.map((b) => Math.max(b.success, b.error)));
+  const maxLat = Math.max(4, ...countSeries.map((b) => Math.ceil(Math.max(b.p50, b.p99))));
+  const plotL = 28;
+  const plotR = 266;
+  const plotT = 10;
+  const plotB = 92;
+  const plotW = plotR - plotL;
+  const plotH = plotB - plotT;
+
+  const toPoints = (vals: number[], yMax: number) =>
+    vals.map((v, i) => {
+      const x = plotL + (plotW * i) / Math.max(vals.length - 1, 1);
+      const y = plotB - (Math.min(v, yMax) / yMax) * plotH;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+
+  const formatTick = (ts: number) => {
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
 
   return <>
-    <section className="agent-trace-section" aria-label="Run overview">
-      <h3>Run overview</h3>
-      <div className="agent-trace-metrics">
-        <div>
-          <span>Started</span>
-          <strong>{run?.startedAt ? new Date(run.startedAt).toLocaleTimeString() : "—"}</strong>
+    <section className="agent-trace-section agent-trace-graphs-grid" aria-label="Trace graphs">
+      <div className="agent-trace-graph-card">
+        <div className="agent-trace-graph-head">
+          <h3>Trace Count</h3>
+          <p>Total number of traces over time</p>
         </div>
-        <div>
-          <span>Ended</span>
-          <strong>{run?.endedAt ? new Date(run.endedAt).toLocaleTimeString() : "—"}</strong>
+        <div className="agent-trace-graph-legend">
+          <span><i style={{ background: "#4ade80" }} aria-hidden="true" />Success</span>
+          <span><i style={{ background: "#f87171" }} aria-hidden="true" />Error</span>
         </div>
-        <div>
-          <span>Duration</span>
-          <strong>{formatDuration(runDurationMs)}</strong>
+        <svg className="agent-trace-svg" viewBox="0 0 280 112" role="img" aria-label="Trace count over time">
+          {[0, 0.25, 0.5, 0.75, 1].map((f) => {
+            const y = plotB - f * plotH;
+            const val = Math.round(f * maxRuns);
+            return (
+              <g key={f}>
+                <line x1={plotL} y1={y} x2={plotR} y2={y} className="agent-trace-gridline" />
+                <text x={plotL - 5} y={y + 3} textAnchor="end" className="agent-trace-axis-text">{val}</text>
+              </g>
+            );
+          })}
+          {[0, 2, 4, 5].map((idx) => {
+            const x = plotL + (plotW * idx) / (buckets - 1);
+            return (
+              <g key={idx}>
+                <line x1={x} y1={plotT} x2={x} y2={plotB} className="agent-trace-gridline" />
+                <text x={x} y={plotB + 13} textAnchor="middle" className="agent-trace-axis-text">
+                  {formatTick(countSeries[idx].ts)}
+                </text>
+              </g>
+            );
+          })}
+          <polyline fill="none" stroke="#4ade80" strokeWidth="1.75" points={toPoints(countSeries.map((b) => b.success), maxRuns)} />
+          <polyline fill="none" stroke="#f87171" strokeWidth="1.75" points={toPoints(countSeries.map((b) => b.error), maxRuns)} />
+        </svg>
+      </div>
+      <div className="agent-trace-graph-card">
+        <div className="agent-trace-graph-head">
+          <h3>Trace Latency</h3>
+          <p>Trace latency percentiles over time</p>
         </div>
-        <div>
-          <span>Log events</span>
-          <strong>{logs.length}</strong>
+        <div className="agent-trace-graph-legend">
+          <span><i style={{ background: "#60a5fa" }} aria-hidden="true" />P50</span>
+          <span><i style={{ background: "#f59e0b" }} aria-hidden="true" />P99</span>
         </div>
+        <svg className="agent-trace-svg" viewBox="0 0 280 112" role="img" aria-label="Trace latency percentiles over time">
+          {[0, 0.25, 0.5, 0.75, 1].map((f) => {
+            const y = plotB - f * plotH;
+            const val = +(f * maxLat).toFixed(1);
+            return (
+              <g key={f}>
+                <line x1={plotL} y1={y} x2={plotR} y2={y} className="agent-trace-gridline" />
+                <text x={plotL - 5} y={y + 3} textAnchor="end" className="agent-trace-axis-text">{val}</text>
+              </g>
+            );
+          })}
+          {[0, 2, 4, 5].map((idx) => {
+            const x = plotL + (plotW * idx) / (buckets - 1);
+            return (
+              <g key={idx}>
+                <line x1={x} y1={plotT} x2={x} y2={plotB} className="agent-trace-gridline" />
+                <text x={x} y={plotB + 13} textAnchor="middle" className="agent-trace-axis-text">
+                  {formatTick(countSeries[idx].ts)}
+                </text>
+              </g>
+            );
+          })}
+          <polyline fill="none" stroke="#60a5fa" strokeWidth="1.75" points={toPoints(countSeries.map((b) => b.p50), maxLat)} />
+          <polyline fill="none" stroke="#f59e0b" strokeWidth="1.75" points={toPoints(countSeries.map((b) => b.p99), maxLat)} />
+        </svg>
       </div>
     </section>
     <section className="agent-trace-section" aria-label="Step status breakdown">
@@ -132,16 +214,6 @@ function AgentTrace({ run }: { run?: Run }) {
         <span><i className="is-running" aria-hidden="true" />Running {runningCount}</span>
         <span><i className="is-failed" aria-hidden="true" />Failed {failedCount}</span>
       </div>
-    </section>
-    <section className="agent-trace-section" aria-labelledby="agent-chart-title">
-      <h3 id="agent-chart-title">Recent step durations</h3>
-      {steps.length > 0 ? <ul className="agent-trace-chart">
-        {steps.map(step => <li key={step.id}>
-          <span>{step.label}</span>
-          <strong>{step.duration < 1000 ? Math.round(step.duration) + " ms" : (step.duration / 1000).toFixed(1) + " s"}</strong>
-          <span className="agent-trace-bar" aria-hidden="true"><span style={{ width: Math.max(2, step.duration / max * 100) + "%" }} /></span>
-        </li>)}
-      </ul> : <p>Durations appear when a step finishes.</p>}
     </section>
     <section className="agent-trace-section" aria-labelledby="agent-terminal-title">
       <div className="agent-mac-terminal">
@@ -176,19 +248,344 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
     lastAgent.current = id;
     setSelected(id);
   }
-  const [action, setAction] = useState<CameraAction>({ type: "reset" });
+  const [action, setAction] = useState<CameraAction | null>(null);
+  const [touchMode, setTouchMode] = useState<WorldCameraMode>("orbit");
+  const logsPanel = useRef<HTMLElement>(null);
   const [sceneState, setSceneState] = useState<"loading" | "ready" | "failed">("loading");
   const [reduced, setReduced] = useState(() => window.matchMedia(motionPreference).matches);
-  const [environment] = useState(loadSavedEnvironment);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [world, setWorld] = useState<WorldController | null>(null);
   const [room, setRoom] = useState<RoomSceneSnapshot | null>(null);
   const [customizing, setCustomizing] = useState(false);
+  const [mockMenuOpen, setMockMenuOpen] = useState(false);
+  const [mockAgents, setMockAgents] = useState<Partial<Record<AgentId, Run>>>({});
+  const mockTimers = useRef<number[]>([]);
+  const mockSeq = useRef(0);
   const [objectKey, setObjectKey] = useState<string | null>(null);
   const [objectKind, setObjectKind] = useState("");
   const customizeButton = useRef<HTMLButtonElement>(null);
+  const mockButton = useRef<HTMLButtonElement>(null);
   const selectedObject = room?.objects.find(({ key }) => key === objectKey);
+
+  useEffect(() => () => {
+    mockTimers.current.forEach((id) => window.clearTimeout(id));
+  }, []);
+
+  function scheduleMock(delayMs: number, fn: () => void) {
+    const id = window.setTimeout(fn, delayMs);
+    mockTimers.current.push(id);
+  }
+
+  function clearMockActions() {
+    mockTimers.current.forEach((id) => window.clearTimeout(id));
+    mockTimers.current = [];
+    setMockAgents({});
+  }
+
+  function setMockRun(id: AgentId, run: Run) {
+    setMockAgents((prev) => ({ ...prev, [id]: run }));
+  }
+
+  function triggerMockScenario(kind:
+    | "all"
+    | "coordinator-check"
+    | "coordinator-handoff"
+    | "discovery"
+    | "intake-routine"
+    | "intake-pickup"
+    | "match-save"
+    | "match-review"
+    | "drafting"
+    | "fail"
+  ) {
+    const seq = ++mockSeq.current;
+    const now = () => new Date().toISOString();
+    const runId = (prefix: string) => `${prefix}-${seq}`;
+
+    const runCoordinatorCheck = (delay = 0) => {
+      const id = runId("coord-check");
+      const started = now();
+      scheduleMock(delay, () => setMockRun("coordinator", {
+        status: "working",
+        task: "Routine room & queue check",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "working", motion: "compare", routine: true },
+        logs: [{ id: `${id}-1`, label: "Scanning agent queues from desk", status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 3200, () => {
+        const ended = now();
+        setMockRun("coordinator", {
+          status: "idle",
+          task: "Routine check complete",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: "saved", motion: "compare", routine: true },
+          logs: [{ id: `${id}-1`, label: "Scanning agent queues from desk", status: "completed", startedAt: started, endedAt: ended }],
+        });
+      });
+    };
+
+    const runCoordinatorHandoff = (target: "intake" | "match" | "drafting", delay = 0) => {
+      const id = runId(`coord-handoff-${target}`);
+      const started = now();
+      scheduleMock(delay, () => setMockRun("coordinator", {
+        status: "working",
+        task: `Dispatching task card to ${target}`,
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "handoff", target },
+        logs: [{ id: `${id}-1`, label: `Walking task card to ${target} desk`, status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 3800, () => {
+        const ended = now();
+        setMockRun("coordinator", {
+          status: "idle",
+          task: `Handed off task to ${target}`,
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: "saved", target },
+          logs: [{ id: `${id}-1`, label: `Delivered task card to ${target}`, status: "completed", startedAt: started, endedAt: ended }],
+        });
+      });
+    };
+
+    const runDiscovery = (delay = 0) => {
+      const id = runId("disc");
+      const started = now();
+      scheduleMock(delay, () => setMockRun("discovery", {
+        status: "working",
+        task: "Searching external job sources",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        discoveryWork: { id, state: "searching" },
+        logs: [{ id: `${id}-1`, label: "Stepping outside to fetch new vacancies", status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 3800, () => {
+        const t2 = now();
+        setMockRun("discovery", {
+          status: "working",
+          task: "Saving discovered jobs",
+          startedAt: started,
+          endedAt: null,
+          traceUrl: null,
+          discoveryWork: { id, state: "saving" },
+          logs: [
+            { id: `${id}-1`, label: "Stepping outside to fetch new vacancies", status: "completed", startedAt: started, endedAt: t2 },
+            { id: `${id}-2`, label: "Filing results at discovery station", status: "running", startedAt: t2, endedAt: null },
+          ],
+        });
+      });
+      scheduleMock(delay + 6800, () => {
+        const ended = now();
+        setMockRun("discovery", {
+          status: "idle",
+          task: "Discovered jobs saved",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          discoveryWork: { id, state: "done" },
+          logs: [
+            { id: `${id}-1`, label: "Stepping outside to fetch new vacancies", status: "completed", startedAt: started, endedAt: ended },
+            { id: `${id}-2`, label: "Filing results at discovery station", status: "completed", startedAt: started, endedAt: ended },
+          ],
+        });
+      });
+    };
+
+    const runIntakeRoutine = (delay = 0) => {
+      const id = runId("intake-routine");
+      const started = now();
+      scheduleMock(delay, () => setMockRun("intake", {
+        status: "working",
+        task: "Routine Drive folder check",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "working", motion: "reading", routine: true, pickup: false },
+        logs: [{ id: `${id}-1`, label: "Checking Drive for updated résumés", status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 2800, () => {
+        const ended = now();
+        setMockRun("intake", {
+          status: "idle",
+          task: "No new résumés found",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: "saved", motion: "reading", routine: true, pickup: false },
+          logs: [{ id: `${id}-1`, label: "Checking Drive for updated résumés", status: "completed", startedAt: started, endedAt: ended }],
+        });
+      });
+    };
+
+    const runIntakePickup = (delay = 0) => {
+      const id = runId("intake-pickup");
+      const started = now();
+      scheduleMock(delay, () => setMockRun("intake", {
+        status: "working",
+        task: "Indexing new résumés from printer",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "working", motion: "reading", pickup: true },
+        logs: [{ id: `${id}-1`, label: "Picking up résumé folder at printer & indexing at desk", status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 4800, () => {
+        const ended = now();
+        setMockRun("intake", {
+          status: "idle",
+          task: "Profiles saved & folder closed",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: "saved", motion: "reading", pickup: true },
+          logs: [{ id: `${id}-1`, label: "Picking up résumé folder at printer & indexing at desk", status: "completed", startedAt: started, endedAt: ended }],
+        });
+      });
+    };
+
+    const runMatch = (needsReview: boolean, delay = 0) => {
+      const id = runId(needsReview ? "match-review" : "match-save");
+      const started = now();
+      scheduleMock(delay, () => setMockRun("match", {
+        status: "working",
+        task: "Comparing scorecard & résumé",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "working", motion: "compare" },
+        logs: [{ id: `${id}-1`, label: "Comparing requirements across dual screens", status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 4500, () => {
+        const ended = now();
+        setMockRun("match", {
+          status: "idle",
+          task: needsReview ? "Evidence filed — needs recruiter review" : "Assessment filed",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: needsReview ? "review" : "saved", motion: "compare" },
+          logs: [{
+            id: `${id}-1`,
+            label: needsReview ? "Filed report & lit amber review indicator" : "Filed match assessment report",
+            status: "completed",
+            startedAt: started,
+            endedAt: ended,
+          }],
+        });
+      });
+    };
+
+    const runDrafting = (delay = 0) => {
+      const id = runId("draft");
+      const started = now();
+      scheduleMock(delay, () => setMockRun("drafting", {
+        status: "working",
+        task: "Drafting job post",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "working", motion: "typing" },
+        logs: [{ id: `${id}-1`, label: "Typing job post draft at desk", status: "running", startedAt: started, endedAt: null }],
+      }));
+      scheduleMock(delay + 4200, () => {
+        const ended = now();
+        setMockRun("drafting", {
+          status: "idle",
+          task: "Draft placed in review tray",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: "saved", motion: "typing" },
+          logs: [{ id: `${id}-1`, label: "Closed laptop & delivered draft to review tray", status: "completed", startedAt: started, endedAt: ended }],
+        });
+      });
+    };
+
+    const runFailure = (targetId: AgentId) => {
+      const id = runId(`fail-${targetId}`);
+      const started = now();
+      if (targetId === "discovery") {
+        setMockRun("discovery", {
+          status: "working",
+          task: "Searching external job sources",
+          startedAt: started,
+          endedAt: null,
+          traceUrl: null,
+          discoveryWork: { id, state: "searching" },
+          logs: [{ id: `${id}-1`, label: "Stepping outside to fetch vacancies", status: "running", startedAt: started, endedAt: null }],
+        });
+        scheduleMock(2600, () => {
+          const ended = now();
+          setMockRun("discovery", {
+            status: "failed",
+            task: "Source request timed out (429)",
+            startedAt: started,
+            endedAt: ended,
+            traceUrl: null,
+            discoveryWork: { id, state: "failed" },
+            logs: [{ id: `${id}-1`, label: "External source timed out — returned to desk", status: "failed", startedAt: started, endedAt: ended }],
+          });
+        });
+        return;
+      }
+      setMockRun(targetId, {
+        status: "working",
+        task: "Running task…",
+        startedAt: started,
+        endedAt: null,
+        traceUrl: null,
+        officeWork: { id, state: "working", motion: targetId === "match" ? "compare" : targetId === "drafting" ? "typing" : "reading" },
+        logs: [{ id: `${id}-1`, label: "Executing current step", status: "running", startedAt: started, endedAt: null }],
+      });
+      scheduleMock(2600, () => {
+        const ended = now();
+        setMockRun(targetId, {
+          status: "failed",
+          task: "Mock failure: upstream validation error",
+          startedAt: started,
+          endedAt: ended,
+          traceUrl: null,
+          officeWork: { id, state: "failed" },
+          logs: [{ id: `${id}-1`, label: "Validation error — finished movement & returned to desk", status: "failed", startedAt: started, endedAt: ended }],
+        });
+      });
+    };
+
+    if (kind === "all") {
+      runCoordinatorHandoff("intake", 0);
+      runDiscovery(200);
+      runIntakePickup(1200);
+      runMatch(true, 1800);
+      runDrafting(2400);
+    } else if (kind === "coordinator-check") {
+      runCoordinatorCheck(0);
+    } else if (kind === "coordinator-handoff") {
+      runCoordinatorHandoff("match", 0);
+    } else if (kind === "discovery") {
+      runDiscovery(0);
+    } else if (kind === "intake-routine") {
+      runIntakeRoutine(0);
+    } else if (kind === "intake-pickup") {
+      runIntakePickup(0);
+    } else if (kind === "match-save") {
+      runMatch(false, 0);
+    } else if (kind === "match-review") {
+      runMatch(true, 0);
+    } else if (kind === "drafting") {
+      runDrafting(0);
+    } else if (kind === "fail") {
+      const targetId = (roster.find(({ id }) => id === selected)?.id ?? "intake") as AgentId;
+      runFailure(targetId);
+    }
+  }
 
   useEffect(() => {
     world?.setObjectEditMode(customizing);
@@ -236,30 +633,36 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
     };
   }, []);
 
+  const hasMock = Object.keys(mockAgents).length > 0;
   const stations: Station[] = roster.map((agent) => {
-    const run = snapshot?.agents[agent.id];
-    const working = !unavailable && run?.status === "working";
-    const followsTrace = liveEnabled && (agent.id === "intake" || agent.id === "match");
+    const run = mockAgents[agent.id] ?? snapshot?.agents[agent.id];
+    const hasMockRun = Boolean(mockAgents[agent.id]);
+    const working = (!unavailable || hasMockRun) && run?.status === "working";
+    const ready = hasMockRun || (liveEnabled && !!snapshot);
     return {
       ...agent, working, taskTitle: working ? run.task : undefined,
-      ...(followsTrace ? { officeMotion: working ? run.motion ?? "resting" : "resting" } : {}),
+      ...((liveEnabled || hasMockRun) && agent.id === "discovery" ? { discoveryReady: ready, discoveryWork: run?.discoveryWork } : {}),
+      ...((liveEnabled || hasMockRun) && agent.id !== "discovery" ? { deskWorkReady: ready, deskWork: run?.officeWork } : {}),
     };
   });
   const agent = roster.find(({ id }) => id === selected);
-  const run = agent && snapshot?.agents[agent.id];
+  const run = agent && (mockAgents[agent.id] ?? snapshot?.agents[agent.id]);
   const workingCount = stations.filter((station) => station.working).length;
   const followsTrace = agent?.id === "intake" || agent?.id === "match";
-  const justFinished = followsTrace && run?.status === "idle" && run.endedAt && snapshot &&
-    Date.parse(snapshot.checkedAt) - Date.parse(run.endedAt) < 15000;
-  const status = unavailable ? "Activity unavailable" : !liveEnabled ? "Dev activity only"
-    : !snapshot ? "Checking activity…" : run?.status === "working" ? "Working"
+  const justFinished = followsTrace && run?.status === "idle" && run.endedAt && (hasMock || snapshot) &&
+    Date.now() - Date.parse(run.endedAt) < 15000;
+  const status = (unavailable && !hasMock) ? "Activity unavailable" : (!liveEnabled && !hasMock) ? "Dev activity only"
+    : (!snapshot && !hasMock) ? "Checking activity…" : run?.status === "working" ? "Working"
     : run?.status === "failed" ? "Last run failed" : justFinished ? "Just finished" : "IDLE";
   const time = run?.endedAt ?? run?.startedAt;
 
   return (
     <section className="agent-office" aria-label="Agents Office" onKeyDown={(event) => {
       if (event.key !== "Escape") return;
-      if (customizing) {
+      if (mockMenuOpen) {
+        setMockMenuOpen(false);
+        mockButton.current?.focus();
+      } else if (customizing) {
         setCustomizing(false);
         customizeButton.current?.focus();
       } else if (selected) {
@@ -270,8 +673,8 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
       <div className="agent-office-stage">
         <SceneBoundary onFailure={() => setSceneState("failed")}>
           <Suspense fallback={<p className="agent-office-fallback">Loading the office…</p>}>
-            <Scene stations={stations} selected={selected} action={action} reduced={reduced}
-              environment={environment} onSelect={openAgentLogs} onSelectObject={setObjectKey}
+            <Scene stations={stations} selected={selected} action={action} touchMode={touchMode} logsPanel={logsPanel} reduced={reduced}
+              onSelect={openAgentLogs} onSelectObject={setObjectKey}
               onSceneChange={setRoom} onReady={(controller) => { setWorld(controller); setSceneState("ready"); }} />
           </Suspense>
         </SceneBoundary>
@@ -293,9 +696,69 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
         </div>
         <div className="agent-office-tools">
           <div className="agent-office-customize">
+            <button type="button" ref={mockButton} className="agent-office-action-btn" disabled={sceneState !== "ready"}
+              aria-label="Mock actions" aria-expanded={mockMenuOpen} aria-controls="office-mock-controls"
+              onClick={() => { setMockMenuOpen((open) => !open); setCustomizing(false); }}>
+              <Play size={16} aria-hidden="true" />
+              <span>Mock action</span>
+              <CaretDown size={14} aria-hidden="true" />
+            </button>
+            {mockMenuOpen && (
+              <div id="office-mock-controls" className="agent-office-object-controls agent-office-mock-controls">
+                <p>Simulate agent movements in 3D without backend calls.</p>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("all"); setMockMenuOpen(false); }}>
+                  Run all 5 agents
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("coordinator-check"); setMockMenuOpen(false); }}>
+                  Coordinator · Routine check
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("coordinator-handoff"); setMockMenuOpen(false); }}>
+                  Coordinator · Dispatch handoff
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("discovery"); setMockMenuOpen(false); }}>
+                  Job Discovery · Outside search
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("intake-routine"); setMockMenuOpen(false); }}>
+                  Candidate Intake · Routine check
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("intake-pickup"); setMockMenuOpen(false); }}>
+                  Candidate Intake · Printer pickup
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("match-save"); setMockMenuOpen(false); }}>
+                  Match Evidence · Compare &amp; file
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("match-review"); setMockMenuOpen(false); }}>
+                  Match Evidence · Needs review (amber)
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("drafting"); setMockMenuOpen(false); }}>
+                  Job Post Drafting · Review tray
+                </button>
+                <button type="button" className="agent-office-action-btn"
+                  onClick={() => { triggerMockScenario("fail"); setMockMenuOpen(false); }}>
+                  Simulate failure ({agent?.name ?? "Intake"})
+                </button>
+                {hasMock && (
+                  <button type="button" className="agent-office-action-btn"
+                    onClick={() => { clearMockActions(); setMockMenuOpen(false); }}>
+                    Clear mock state
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="agent-office-customize">
             <button type="button" ref={customizeButton} className="agent-office-action-btn" disabled={sceneState !== "ready"}
               aria-label="Customize objects" aria-expanded={customizing} aria-controls="office-object-controls"
-              onClick={() => setCustomizing((open) => !open)}>
+              onClick={() => { setCustomizing((open) => !open); setMockMenuOpen(false); }}>
               <SlidersHorizontal size={18} aria-hidden="true" />
               <span>Customize objects</span>
               <CaretDown size={14} aria-hidden="true" />
@@ -355,7 +818,7 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
         ))}
       </div>
       {agent && (
-        <aside id="office-agent-logs" className="agent-office-detail" aria-label="Agent logs">
+        <aside ref={logsPanel} id="office-agent-logs" className="agent-office-detail" aria-label="Agent logs">
           <header>
             <div className="agent-office-selector-wrap">
               <select className="agent-office-log-selector" aria-label="Agent" value={agent.id}

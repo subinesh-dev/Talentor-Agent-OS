@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "./db.js";
+import type { RunnableConfig } from "@langchain/core/runnables";
+import { discoveryOfficePhase } from "./discovery-spans.js";
 import { activeHostedDriveFolder, activeHostedResumeHashes, hostedResumeInScope } from "./hosted-drive-scope.js";
 import type { ResumeIndexController } from "./app.js";
 import { extractPdf, loadEmbedder, resumeChunks, runMatchEvidenceAgent, saveResumeVectors } from "./resume-index.js";
@@ -20,7 +22,7 @@ export async function initializeHostedResumeIndex(db: Database) {
   });
 }
 
-export async function indexHostedResume(db: Database) {
+export async function indexHostedResume(db: Database, config?: RunnableConfig) {
   const lease = randomUUID();
   const resume = await db.transaction(async (tx) => {
     const { rows } = await tx.query<{
@@ -44,32 +46,34 @@ export async function indexHostedResume(db: Database) {
     return row;
   });
   if (!resume) return "idle";
-  let chunks: ReturnType<typeof resumeChunks>;
-  try {
-    chunks = resume.type === "pdf"
-      ? (await extractPdf(Buffer.from(resume.bytes))).chunks
-      : resumeChunks([{ num: 1, text: Buffer.from(resume.bytes).toString("utf8") }]);
-    if (!chunks.some(({ text }) => text.trim())) throw new Error("Missing text");
-  } catch {
-    await db.query("UPDATE hosted_resume_ingest SET state='unreadable',lease_token=NULL,lease_until=NULL WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease]);
-    return "unreadable";
-  }
-  const hash = createHash("sha256").update(resume.id).digest("hex");
-  let stage = "model loading";
-  try {
-    const embed = await loadEmbedder();
-    stage = "vector generation or storage";
-    await saveResumeVectors(db, hash, resume.filename || "Resume", chunks, embed, {
-      candidateName: resume.name || undefined,
-    });
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    const hint = typeof code === "string" && /^[A-Z0-9_]{3,36}$/.test(code) ? " (" + code + ")" : "";
-    await db.query("UPDATE hosted_resume_ingest SET lease_token=NULL,lease_until=now()+interval '1 minute' WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease]);
-    throw new Error("The hosted embedding step failed during " + stage + hint + ".");
-  }
-  await db.query("UPDATE hosted_resume_ingest SET state='indexed',resume_hash=$3,lease_token=NULL,lease_until=NULL WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease, hash]);
-  return "indexed";
+  return discoveryOfficePhase("office_intake_resume", async (): Promise<"indexed" | "unreadable"> => {
+    let chunks: ReturnType<typeof resumeChunks>;
+    try {
+      chunks = resume.type === "pdf"
+        ? (await extractPdf(Buffer.from(resume.bytes))).chunks
+        : resumeChunks([{ num: 1, text: Buffer.from(resume.bytes).toString("utf8") }]);
+      if (!chunks.some(({ text }) => text.trim())) throw new Error("Missing text");
+    } catch {
+      await db.query("UPDATE hosted_resume_ingest SET state='unreadable',lease_token=NULL,lease_until=NULL WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease]);
+      return "unreadable";
+    }
+    const hash = createHash("sha256").update(resume.id).digest("hex");
+    let stage = "model loading";
+    try {
+      const embed = await loadEmbedder();
+      stage = "vector generation or storage";
+      await saveResumeVectors(db, hash, resume.filename || "Resume", chunks, embed, {
+        candidateName: resume.name || undefined,
+      });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const hint = typeof code === "string" && /^[A-Z0-9_]{3,36}$/.test(code) ? " (" + code + ")" : "";
+      await db.query("UPDATE hosted_resume_ingest SET lease_token=NULL,lease_until=now()+interval '1 minute' WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease]);
+      throw new Error("The hosted embedding step failed during " + stage + hint + ".");
+    }
+    await db.query("UPDATE hosted_resume_ingest SET state='indexed',resume_hash=$3,lease_token=NULL,lease_until=NULL WHERE resume_id=$1 AND lease_token=$2", [resume.id, lease, hash]);
+    return "indexed";
+  }, config, result => result);
 }
 
 export async function readHostedResumeStatus(db: Database) {

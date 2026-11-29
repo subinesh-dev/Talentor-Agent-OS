@@ -1,8 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import {
   mountTalentorWorld,
-  type EnvironmentSettings,
   type WorldCameraAction,
+  type WorldCameraMode,
   type WorldController,
   type RoomSceneSnapshot,
   type WorldStation,
@@ -10,14 +10,14 @@ import {
 
 export type Station = WorldStation;
 export type CameraAction = WorldCameraAction;
-export type { EnvironmentSettings };
 
 export default function AgentOfficeScene({
   stations,
   selected,
   action,
+  touchMode,
+  logsPanel,
   reduced,
-  environment,
   onSelect,
   onSelectObject,
   onSceneChange,
@@ -25,9 +25,10 @@ export default function AgentOfficeScene({
 }: {
   stations: Station[];
   selected: string | null;
-  action: CameraAction;
+  action: CameraAction | null;
+  touchMode: WorldCameraMode;
+  logsPanel: RefObject<HTMLElement | null>;
   reduced: boolean;
-  environment: EnvironmentSettings;
   onSelect: (id: string) => void;
   onSelectObject: (key: string | null) => void;
   onSceneChange: (snapshot: RoomSceneSnapshot) => void;
@@ -51,11 +52,16 @@ export default function AgentOfficeScene({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    let lastPanelInset = 0;
     const instance = mountTalentorWorld({
       canvas,
       stations,
       reduced,
-      environment,
+      getPanelInset: () => {
+        const panel = logsPanel.current;
+        if (panel) lastPanelInset = panel.getBoundingClientRect().right - canvas.getBoundingClientRect().left;
+        return lastPanelInset;
+      },
       onSelect: (id) => callbacksRef.current.onSelect(id),
       onSelectObject: (key) => callbacksRef.current.onSelectObject(key),
       onSceneChange: (snapshot) => callbacksRef.current.onSceneChange(snapshot),
@@ -77,12 +83,12 @@ export default function AgentOfficeScene({
   }, [selected]);
 
   useEffect(() => {
-    worldRef.current?.setEnvironment(environment);
-  }, [environment]);
+    if (action) worldRef.current?.applyCameraAction(action);
+  }, [action]);
 
   useEffect(() => {
-    worldRef.current?.applyCameraAction(action);
-  }, [action]);
+    worldRef.current?.setTouchMode(touchMode);
+  }, [touchMode, reduced]);
 
   return (
     <canvas

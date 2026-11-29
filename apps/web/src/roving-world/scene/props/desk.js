@@ -386,6 +386,41 @@ export function buildDesk(spec, index = 0) {
   plant.rotation.y = index * 1.3;
   surface.add(plant);
 
+  // Small amber indicator beacon on the desk (lights up for review or failure).
+  const amberGroup = group(1.52, DESK_TOP_Y, 0.36);
+  put(amberGroup, cyl(0.11, 0.13, 0.05, 0x262b31, { segments: 10 }), 0, 0.025);
+  const amberBulb = cyl(0.08, 0.08, 0.09, 0x3b2a14, { segments: 10, cast: false });
+  amberBulb.material = new THREE.MeshStandardMaterial({
+    color: 0x3b2a14,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+  });
+  amberBulb.position.y = 0.09;
+  amberGroup.add(amberBulb);
+  amberGroup.visible = false;
+  surface.add(amberGroup);
+
+  // Manila résumé folder prop on the desk (closed or opened to reveal a sheet).
+  const folderGroup = group(-1.18, DESK_TOP_Y + 0.012, 0.24);
+  const folderBack = box(0.56, 0.02, 0.42, 0xd8b883, { rough: 0.85 });
+  const folderSheet = box(0.48, 0.016, 0.34, 0xf8fafc, { rough: 0.9, cast: false });
+  folderSheet.position.y = 0.014;
+  folderSheet.visible = false;
+  const folderLid = box(0.56, 0.02, 0.42, 0xe2c593, { rough: 0.85 });
+  folderLid.position.y = 0.022;
+  folderGroup.add(folderBack, folderSheet, folderLid);
+  folderGroup.visible = false;
+  surface.add(folderGroup);
+
+  // Task card left by the Coordinator on handoff.
+  const taskCard = group(-1.35, DESK_TOP_Y + 0.012, 0.85);
+  put(taskCard, box(0.38, 0.015, 0.26, 0xfef3c7, { rough: 0.9, cast: false }), 0, 0.008);
+  put(taskCard, box(0.38, 0.017, 0.06, 0xf59e0b, { rough: 0.8, cast: false }), 0, 0.01, -0.09);
+  taskCard.rotation.y = 0.18;
+  taskCard.visible = false;
+  surface.add(taskCard);
+
   // Midway across the gap left of the keyboard, and midway from the front edge
   // to the monitor row. Both desk types use these same reference dimensions.
   const assignmentMarker = buildDeskMarker({
@@ -515,6 +550,25 @@ export function buildDesk(spec, index = 0) {
       for (const glowCard of screenGlows) {
         glowCard.material.opacity = on ? 0.16 : 0;
       }
+    },
+    setAmberLight(on) {
+      amberGroup.visible = !!on;
+      amberBulb.material.color.setHex(on ? 0xfbbf24 : 0x3b2a14);
+      amberBulb.material.emissiveIntensity = on ? 1.45 : 0;
+    },
+    setFolderState(state) {
+      if (!state) {
+        folderGroup.visible = false;
+        return;
+      }
+      folderGroup.visible = true;
+      const open = state === 'open';
+      folderSheet.visible = open;
+      folderLid.position.x = open ? -0.54 : 0;
+      folderLid.position.y = open ? 0.012 : 0.022;
+    },
+    setTaskCard(on) {
+      taskCard.visible = !!on;
     },
     /**
      * Advance the board on the second screen.

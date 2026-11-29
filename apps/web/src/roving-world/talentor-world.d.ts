@@ -1,4 +1,19 @@
+export type DiscoveryOfficeWork = { id: string; state: "searching" | "saving" | "done" | "empty" | "failed" };
+
+export type DeskOfficeWork = {
+  id: string;
+  state: "working" | "saved" | "review" | "failed" | "empty" | "handoff";
+  motion?: "reading" | "typing" | "compare";
+  target?: "intake" | "match" | "drafting" | "discovery";
+  routine?: boolean;
+  pickup?: boolean;
+};
+
 export type WorldStation = {
+  deskWorkReady?: boolean;
+  deskWork?: DeskOfficeWork;
+  discoveryReady?: boolean;
+  discoveryWork?: DiscoveryOfficeWork;
   id: string;
   name: string;
   color: string;
@@ -7,6 +22,8 @@ export type WorldStation = {
   taskTitle?: string;
   officeMotion?: "reading" | "typing" | "resting";
 };
+
+export type WorldCameraMode = "orbit" | "pan";
 
 export type WorldCameraAction = {
   type: "zoom-in" | "zoom-out" | "reset" | "focus";
@@ -61,6 +78,7 @@ export type WorldController = {
   colorObject: (key: string, colorKey: string | null) => void;
   removeObject: (key: string) => boolean;
   resetRoom: () => void;
+  setTouchMode: (mode: WorldCameraMode) => void;
   applyCameraAction: (action: WorldCameraAction) => void;
   dispose: () => void;
 };
@@ -70,6 +88,7 @@ export function mountTalentorWorld(options: {
   stations: WorldStation[];
   reduced: boolean;
   environment?: EnvironmentSettings;
+  getPanelInset?: () => number;
   onSelect: (id: string) => void;
   onSelectObject?: (key: string | null) => void;
   onSceneChange?: (snapshot: RoomSceneSnapshot) => void;

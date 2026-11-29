@@ -1,5 +1,18 @@
 import { AIMessage, HumanMessage } from "@langchain/core/messages";
-import { getCallbackManagerForConfig, type RunnableConfig } from "@langchain/core/runnables";
+import { getCallbackManagerForConfig, RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
+
+// Keep provider payloads and job records out of the animation spans.
+export async function discoveryOfficePhase<T>(name: "office_discovery_search" | "office_discovery_save" | "office_intake_resume" | "office_draft_save",
+  action: () => Promise<T>, config?: RunnableConfig,
+  outcome?: (result: T) => "saved" | "empty" | "indexed" | "unreadable"): Promise<T> {
+  if (!config || process.env.TALENTOR_IMMEDIATE_MATCH_DEV !== "true") return action();
+  let result!: T;
+  await RunnableLambda.from(async () => {
+    result = await action();
+    return { completed: true, ...(outcome ? { officeOutcome: outcome(result) } : {}) };
+  }).invoke({}, { ...config, runName: name, runId: undefined });
+  return result;
+}
 
 const hidden = "[Content omitted. This span records operational metrics only.]";
 const serialized = (name: string) => ({ lc: 1, type: "constructor" as const, id: ["Talentor", name], kwargs: {} });

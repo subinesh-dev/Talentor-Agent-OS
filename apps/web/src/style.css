@@ -1494,16 +1494,16 @@ a:focus-visible {
 .collapsed .brand-copy,
 .collapsed .workspace-name,
 .collapsed .nav-label,
-.collapsed nav span,
-.collapsed nav b,
+.collapsed .sidebar nav span,
+.collapsed .sidebar nav b,
 .collapsed .sandbox,
 .collapsed .user > span {
   display: none;
 }
-.collapsed nav {
+.collapsed .sidebar nav {
   margin-top: 45px;
 }
-.collapsed nav button {
+.collapsed .sidebar nav button {
   justify-content: center;
   padding: 13px;
 }
@@ -1598,16 +1598,16 @@ a:focus-visible {
   .collapsed .brand-copy,
   .collapsed .workspace-name,
   .collapsed .nav-label,
-  .collapsed nav span,
-  .collapsed nav b,
+  .collapsed .sidebar nav span,
+  .collapsed .sidebar nav b,
   .collapsed .sandbox,
   .collapsed .user > span {
     display: revert;
   }
-  .collapsed nav {
+  .collapsed .sidebar nav {
     margin: 0;
   }
-  .collapsed nav button {
+  .collapsed .sidebar nav button {
     justify-content: flex-start;
   }
   .collapsed .user {
@@ -1853,7 +1853,7 @@ a:focus-visible {
   .match-job-actions button[aria-controls='match-gemini-panel'] svg { display: none; }
 }
 .match-job-detail-panel { border: 1px solid var(--line); border-radius: var(--ui-corner-radius); padding: 14px; margin-top: 10px; background: var(--glass-soft, #f1f3f5); overflow-wrap: anywhere; }
-.match-job-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.match-job-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 12px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
 .match-meta-item { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
 .match-meta-item small { color: var(--muted); }
 .match-meta-links { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }

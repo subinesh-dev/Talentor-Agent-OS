@@ -108,6 +108,7 @@ export async function discoveryChatTick(
   planner: Planner = planDiscovery,
   fetcher = fetchPublicBoard,
   targetRunId?: string,
+  officeTrace?: import("@langchain/core/runnables").RunnableConfig,
 ) {
   const token = randomUUID();
   const run = await db.transaction(async (tx) => {
@@ -306,6 +307,7 @@ export async function discoveryChatTick(
               false,
               run.actor,
               request.source_id,
+              officeTrace,
             );
             if (!scanned) {
               await db.query(

@@ -186,6 +186,7 @@ export const STATUS_GROUPS = [
       { key: 'working', label: 'writing', color: 0x59b36f },
       { key: 'researching', label: 'researching', color: 0x3f9f8e },
       { key: 'waiting', label: 'waiting', color: 0x9fbf5e },
+      { key: 'review', label: 'needs review', color: 0xe7aa51 },
     ],
   },
   {

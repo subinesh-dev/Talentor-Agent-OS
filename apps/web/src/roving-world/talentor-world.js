@@ -31,6 +31,7 @@ import {
 import { applyNightLights, releaseNightLightAssets } from "./scene/night-lights.js";
 import { buildEnvironment } from "./scene/environment.js";
 import { buildProps } from "./scene/props.js";
+import { buildDiscoveryStation } from "./scene/props/discovery-station.js";
 import { movables } from "./scene/movables.js";
 import { MailFlights } from "./scene/mail.js";
 import { BirdFlights } from "./scene/birds.js";
@@ -44,39 +45,36 @@ import {
   updateCameraAspect,
 } from "./scene/camera.js";
 import { ensureOrbitDepth } from "./scene/camera-depth.js";
-import { saveCameraView } from "./scene/camera-view.js";
 import { roomScreenBox, verticalCentre, zoomForFrame } from "./scene/framing.js";
 import { AgentManager } from "./agents/AgentManager.js";
 import { setTagLegibility, TAG_TARGET_PX, TAG_WORLD_H } from "./agents/Agent.js";
 import { worldClock } from "./time.js";
 
-const LAYOUT_STORAGE_KEY = "talentor.office.layout.v3";
-const ARRANGED_LAYOUT_STORAGE_KEY = "talentor.office.layout.v2";
-const PREVIOUS_LAYOUT_STORAGE_KEY = "talentor.office.layout.v1";
+const LAYOUT_STORAGE_KEY = "talentor.office.waterfront-layout.v1";
 
 const officeArrangement = {
+  complete: true,
   desks: {
-    "desk-1": { x: 7, z: 7.2, facing: Math.PI },
-    "desk-2": { x: 13.4, z: 7.2, facing: Math.PI },
-    "desk-3": { x: 19.7, z: 7.2, facing: Math.PI },
-    "desk-4": { x: 7, z: 11.35, facing: 0 },
-    "desk-5": { x: 13.4, z: 11.35, facing: 0 },
-    "desk-6": { x: 19.7, z: 11.35, facing: 0 },
+    "desk-1": { x: 9.25, z: 7.75, facing: Math.PI },
+    "desk-2": { x: 14.35, z: 7.75, facing: Math.PI },
+    "desk-3": { x: 9.25, z: 12, facing: 0 },
+    "desk-4": { x: 3.25, z: 16, facing: Math.PI / 2, standing: true },
+    "desk-5": { x: 18, z: 11.8, facing: -Math.PI / 2, standing: true },
+    "desk-6": { x: 14.35, z: 12, facing: 0 },
   },
   stations: {
-    inbox: { x: 1.5, z: 11.2, facing: Math.PI / 2 },
+    coffee: { x: 1.5, z: 8, facing: Math.PI / 2 },
+    printer: { x: 1.5, z: 11.5, facing: Math.PI / 2 },
+    bookshelf: { x: 12.5, z: 1, facing: 0 },
+    telescope: { x: 15.5, z: 1.8, facing: 0 },
   },
   furniture: {
-    rug: { x: 21.1, z: 16.25, facing: 0 },
-    couch: { x: 23.9, z: 15.8, facing: -Math.PI / 2 },
-    sideTable: { x: 23.8, z: 12.9, facing: 0 },
-    floorLamp: { x: 24.1, z: 18.5 },
+    rug: { x: 21, z: 4, facing: 0, color: null },
+    couch: { x: 21.8, z: 0.9, facing: 0, color: null },
+    sideTable: { x: 20.5, z: 4.4, facing: 0 },
+    floorLamp: { x: 24.5, z: 1.3 },
   },
-  plants: {
-    "plant-1": { x: 7.5, z: 1.65 },
-    "plant-2": { x: 24.1, z: 6.8 },
-    "plant-3": { x: 24.15, z: 10.05 },
-  },
+  plants: {},
 };
 
 export const TIME_PRESETS = [
@@ -120,24 +118,12 @@ function extraDeskSpot(index) {
   return spots[index % spots.length];
 }
 
-function loadSavedLayout(key = LAYOUT_STORAGE_KEY) {
+function loadSavedLayout() {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
-  }
-}
-
-function arrangeOffice() {
-  const current = layoutSnapshot({ round: false });
-  const arranged = {};
-  for (const [family, placements] of Object.entries(officeArrangement)) {
-    arranged[family] = Object.fromEntries(Object.entries(placements).filter(([id]) => current[family][id]));
-  }
-  applyLayout(arranged);
-  if (!DESKS.some((desk) => desk.id === "desk-6")) {
-    addDesk({ id: "desk-6", ...officeArrangement.desks["desk-6"] });
   }
 }
 
@@ -188,6 +174,7 @@ export function mountTalentorWorld({
   stations,
   reduced,
   environment: initialEnv,
+  getPanelInset,
   onSelect,
   onSelectObject,
   onSceneChange,
@@ -211,39 +198,19 @@ export function mountTalentorWorld({
   const controls = createControls(camera, canvas);
   controls.enableDamping = !reduced;
 
-  const allowPageScroll = (event) => {
-    if (!event.ctrlKey) event.stopImmediatePropagation();
-  };
-  canvas.addEventListener("wheel", allowPageScroll, {
-    capture: true,
-    passive: true,
-  });
-
-  // Keep the original save available when bringing an existing room onto this arrangement.
   resetLayout();
-  const savedLayout = loadSavedLayout();
-  const arrangedLayout = savedLayout ? null : loadSavedLayout(ARRANGED_LAYOUT_STORAGE_KEY);
-  const previousLayout = savedLayout || arrangedLayout ? null : loadSavedLayout(PREVIOUS_LAYOUT_STORAGE_KEY);
-  const legacyLayout = arrangedLayout || previousLayout;
-  if (savedLayout) {
-    applyLayout(savedLayout);
-  } else if (legacyLayout) {
-    const { coatStand: _coatStand, ...stations } = legacyLayout.stations ?? {};
-    applyLayout({ ...legacyLayout, stations });
-  }
-  if (!savedLayout && !arrangedLayout) arrangeOffice();
+  applyLayout(loadSavedLayout() ?? officeArrangement);
   let extraIdx = 0;
   while (DESKS.length < Math.max(6, stations.length)) {
     const spot = extraDeskSpot(extraIdx++);
     if (!addDesk({ id: `desk-${DESKS.length + 1}`, ...spot })) break;
   }
   reviseLayout();
-  if (legacyLayout) saveSavedLayout();
 
   let envState = {
-    building: BUILDINGS[initialEnv?.building] ? initialEnv.building : "simple",
+    building: BUILDINGS[initialEnv?.building] ? initialEnv.building : "tide",
     season: SEASONS[initialEnv?.season] ? initialEnv.season : "summer",
-    timePreset: initialEnv?.timePreset || "live",
+    timePreset: initialEnv?.timePreset || "night",
   };
   const applyTimePreset = (presetId) => {
     const found = TIME_PRESETS.find((t) => t.id === presetId);
@@ -276,7 +243,10 @@ export function mountTalentorWorld({
   const mail = new MailFlights(root, boxAt);
   const birds = new BirdFlights(root, boxAt);
   const deliveries = new CourierDeliveries(root, { boxAt, ...environment });
-  const props = { ...propHandles, ...environment, mail, birds, deliveries };
+  const printerStation = stationsOfKind("printer")[0] ?? null;
+  const discoveryStation = buildDiscoveryStation(root, printerStation);
+  const reviewTray = discoveryStation.reviewTray;
+  const props = { ...propHandles, ...environment, mail, birds, deliveries, discoveryStation, reviewTray };
   const manager = new AgentManager(root, props);
 
   const selectionHelper = new THREE.BoxHelper(new THREE.Object3D(), 0x7dd3fc);
@@ -327,7 +297,21 @@ export function mountTalentorWorld({
   };
 
   const frameRoom = () => {
-    const { aspect } = getSize();
+    const { w, h } = getSize();
+    const panelInset = getPanelInset?.() ?? 0;
+    const dock = w >= 760 && panelInset < w / 2 ? Math.max(0, panelInset) : 0;
+    const defaultTarget = new THREE.Vector3(...CAMERA.target);
+    const defaultPosition = new THREE.Vector3(...CAMERA.position);
+    const offset = defaultPosition.clone().sub(defaultTarget);
+
+    // Clear residual drag inertia before restoring the default heading.
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
+    controls.target.copy(defaultTarget);
+    camera.position.copy(defaultPosition);
+    ensureOrbitDepth(camera, controls.target);
+    camera.lookAt(controls.target);
     camera.updateMatrixWorld();
     const box = roomScreenBox({
       elements: camera.matrixWorldInverse.elements,
@@ -337,13 +321,14 @@ export function mountTalentorWorld({
     if (!box) return;
     const zoom = zoomForFrame({
       mode: "fit",
-      aspect,
+      aspect: (w - dock) / h,
       frustum: CAMERA.frustum,
       halfW: box.halfW,
       halfH: box.halfH,
       minZoom: CAMERA.minZoom,
       maxZoom: CAMERA.maxZoom,
     });
+    controls.enableDamping = damping;
     if (!zoom) return;
     const centreY = verticalCentre({
       frustum: CAMERA.frustum,
@@ -353,16 +338,15 @@ export function mountTalentorWorld({
       bottomSlackShare: 0.25,
     });
     const basis = new THREE.Matrix4().extractRotation(camera.matrixWorld);
-    const screenOffset = new THREE.Vector3(box.centreX, centreY, 0).applyMatrix4(basis);
-    const target = screenOffset;
-    const offset = new THREE.Vector3(...CAMERA.position).sub(new THREE.Vector3(...CAMERA.target));
+    const dockShift = dock * CAMERA.frustum / (h * zoom);
+    const screenOffset = new THREE.Vector3(box.centreX - dockShift, centreY, 0).applyMatrix4(basis);
+    const target = defaultTarget.add(screenOffset);
     controls.target.copy(target);
     camera.position.copy(target).add(offset);
     camera.zoom = zoom;
     ensureOrbitDepth(camera, controls.target);
     camera.updateProjectionMatrix();
     controls.update();
-    saveCameraView(camera, controls);
   };
 
   const refreshTags = () => {
@@ -396,6 +380,27 @@ export function mountTalentorWorld({
   let latestStations = stations;
   const syncAgentBehavior = (station) => {
     const prev = lastState.get(station.id);
+    if (station.discoveryReady !== undefined) {
+      const work = station.discoveryWork;
+      if (station.discoveryReady && (!prev?.discoveryReady ||
+        work?.id !== prev.discoveryWork?.id || work?.state !== prev.discoveryWork?.state)) {
+        manager.handleEvent({ type: "discovery-office-work", id: station.id, work });
+      }
+      lastState.set(station.id, { discoveryReady: station.discoveryReady, discoveryWork: work });
+      return;
+    }
+    if (station.deskWorkReady !== undefined) {
+      const work = station.deskWork;
+      const older = prev?.deskWork;
+      if (station.deskWorkReady && (!prev?.deskWorkReady || work?.id !== older?.id ||
+          work?.state !== older?.state || work?.motion !== older?.motion ||
+          work?.target !== older?.target || work?.routine !== older?.routine ||
+          work?.pickup !== older?.pickup)) {
+        manager.handleEvent({ type: "desk-office-work", id: station.id, work });
+      }
+      lastState.set(station.id, { deskWorkReady: station.deskWorkReady, deskWork: work });
+      return;
+    }
     const taskTitle = station.taskTitle ?? "";
     const officeMotion = station.officeMotion;
     if (prev && prev.working === station.working && prev.taskTitle === taskTitle && prev.officeMotion === officeMotion) return;
@@ -444,22 +449,23 @@ export function mountTalentorWorld({
 
   syncStations(stations);
 
-  // Subtle ambient office behaviour for idle Talentor agents so the 3D office feels alive.
+  // Coffee and couch breaks can happen after work ends; the next real task takes priority.
   const ambientTimer = window.setInterval(() => {
-    const idleAgents = latestStations.filter(
-      (s) => !s.working && s.officeMotion === undefined && manager.agents.has(s.id),
-    );
+    const idleAgents = latestStations.filter((s) => {
+      if (s.working || s.officeMotion !== undefined) return false;
+      const rec = manager.agents.get(s.id);
+      if (!rec || rec.deskWorkSequence || rec.discoverySequence || !rec.controller.idle) return false;
+      const dState = s.deskWork?.state;
+      const gState = s.discoveryWork?.state;
+      if (dState && ['working', 'handoff', 'failed', 'review'].includes(dState)) return false;
+      if (gState && ['searching', 'saving', 'failed'].includes(gState)) return false;
+      return true;
+    });
     if (!idleAgents.length) return;
     const picked = idleAgents[Math.floor(Math.random() * idleAgents.length)];
     const roll = Math.random();
-    if (roll < 0.45) {
+    if (roll < 0.52) {
       manager.handleEvent({ type: "activity", id: picked.id, activity: "drink" });
-    } else if (roll < 0.78) {
-      manager.handleEvent({
-        type: "research",
-        id: picked.id,
-        scope: Math.random() < 0.5 ? "graph" : "web",
-      });
     } else {
       manager.handleEvent({ type: "activity", id: picked.id, activity: "couch" });
     }
@@ -761,7 +767,7 @@ export function mountTalentorWorld({
   const resetRoomObjects = () => {
     clearSavedLayout();
     resetLayout();
-    arrangeOffice();
+    applyLayout(officeArrangement);
     let idx = 0;
     while (DESKS.length < Math.max(6, latestStations.length)) {
       const spot = extraDeskSpot(idx++);
@@ -857,13 +863,13 @@ export function mountTalentorWorld({
     removeObject: removeRoomObject,
     resetRoom: resetRoomObjects,
     applyCameraAction,
+    setTouchMode: (mode) => { controls.touches.ONE = mode === "pan" ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE; },
     dispose() {
       cancelAnimationFrame(rafId);
       clearInterval(ambientTimer);
       clearInterval(wallClockTimer);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
-      canvas.removeEventListener("wheel", allowPageScroll, true);
       canvas.removeEventListener("pointerdown", onPointerDown, true);
       canvas.removeEventListener("pointermove", onPointerMove, true);
       canvas.removeEventListener("pointerup", onPointerUp, true);

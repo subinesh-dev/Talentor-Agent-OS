@@ -386,7 +386,7 @@ export class AgentController {
       }
       case 'until': {
         a._left -= dt;
-        this.agent.update(dt, a.anim || {});
+        this.agent.update(dt, (typeof a.anim === "function" ? a.anim() : a.anim) || {});
         // The timeout is a deliberate escape hatch: if whatever we are waiting on
         // never becomes true (a prop was torn down mid-wait, say), the agent must
         // still be able to carry on rather than freeze in place forever.

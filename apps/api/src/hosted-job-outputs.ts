@@ -1,3 +1,4 @@
+import { discoveryOfficePhase } from "./discovery-spans.js";
 import { RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
 import type { Database, Sql } from "./db.js";
 import { enqueueCandidateSearches, processCandidateSearch } from "./candidate-sourcing.js";
@@ -51,20 +52,23 @@ export async function initializeHostedJobOutputs(db: Database) {
   });
 }
 
-export async function prepareConfirmedJobDrafts(db: Database) {
+export async function prepareConfirmedJobDrafts(db: Database, config?: RunnableConfig) {
   const jobs = (await db.query<{ id: string; data: Record<string, unknown> }>(
     "SELECT r.id,r.data FROM records r LEFT JOIN hosted_job_outputs o ON o.job_id=r.id WHERE " +
     confirmedMatchJob + " AND o.draft IS NULL ORDER BY r.created_at,r.id LIMIT 15",
   )).rows;
-  let prepared = 0;
-  for (const { id, data } of jobs) {
-    const result = await db.query(
-      "INSERT INTO hosted_job_outputs(job_id,draft) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET draft=EXCLUDED.draft WHERE hosted_job_outputs.draft IS NULL RETURNING job_id",
-      [id, JSON.stringify(buildRecruitmentPost(data, id))],
-    );
-    prepared += result.rows.length;
-  }
-  return prepared;
+  if (!jobs.length) return 0;
+  return discoveryOfficePhase("office_draft_save", async () => {
+    let prepared = 0;
+    for (const { id, data } of jobs) {
+      const result = await db.query(
+        "INSERT INTO hosted_job_outputs(job_id,draft) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET draft=EXCLUDED.draft WHERE hosted_job_outputs.draft IS NULL RETURNING job_id",
+        [id, JSON.stringify(buildRecruitmentPost(data, id))],
+      );
+      prepared += result.rows.length;
+    }
+    return prepared;
+  }, config, count => count > 0 ? "saved" : "empty");
 }
 
 type JobToMatch = { id: string; data: Record<string, unknown>; indexed: number; signature: string; libraryVersion: string; generateScorecard: boolean };
@@ -117,12 +121,12 @@ export async function requestAgentScorecard(db: Database, jobId: string) {
   });
 }
 // The phase spans record timings and outcomes without passing résumé content to LangSmith.
-async function matchPhase<T>(name: string, action: () => Promise<T>, config?: RunnableConfig): Promise<T> {
+async function matchPhase<T>(name: string, action: () => Promise<T>, config?: RunnableConfig, review = false): Promise<T> {
   if (!config || !useRequiredCoverage()) return action();
   let result!: T;
   await RunnableLambda.from(async () => {
     result = await action();
-    return { completed: true };
+    return { completed: true, ...(review ? { officeOutcome: "review" } : {}) };
   }).invoke({}, { ...config, runName: name, runId: undefined });
   return result;
 }
@@ -199,7 +203,7 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
         SELECT job_id,match_version,(agent_match->>'scorecardRevision')::int,agent_match,matched_at FROM saved
         ON CONFLICT(job_id,match_version) DO NOTHING` : saveReport,
       [job.id, lease, JSON.stringify(output), version, JSON.stringify({ state: "ready", total: fullySupported, matches: legacyMatches })],
-    ), config);
+    ), config, Boolean(result?.needsReviewCount));
     if (useRequiredCoverage()) {
       setImmediate(() => {
         void enqueueCandidateSearches(db).then(() => processCandidateSearch(db)).catch(() => {

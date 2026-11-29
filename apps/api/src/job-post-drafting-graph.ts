@@ -12,8 +12,8 @@ const State = Annotation.Root({
 
 export function buildJobPostDraftingGraph() {
   return new StateGraph(State)
-  .addNode("prepare_confirmed_job_drafts", async () => ({
-    draftsPrepared: await prepareConfirmedJobDrafts(await agentDatabase()),
+  .addNode("prepare_confirmed_job_drafts", async (_state, config) => ({
+    draftsPrepared: await prepareConfirmedJobDrafts(await agentDatabase(), config),
   }))
   .addNode("prepare_review_outreach", async ({ request }) => {
     const input = reviewDraftRequest.parse(request);

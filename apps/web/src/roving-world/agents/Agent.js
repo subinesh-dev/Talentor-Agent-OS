@@ -7,7 +7,7 @@ import { SEAT_HEIGHT } from '../scene/props/desk.js';
 import { STANDING_TYPE_REACH } from '../scene/props/sit-stand.js';
 import { EYE_Y as TELESCOPE_EYE_Y } from '../scene/props/telescope.js';
 import { buildPrintout } from '../scene/props/printer.js';
-import { box, group, put, sphere } from '../scene/build.js';
+import { box, cyl, group, put, sphere } from '../scene/build.js';
 import { randomDrink } from './drinks.js';
 import { markTexture } from './mark-texture.js';
 import { planTally } from './steps.js';
@@ -465,16 +465,18 @@ export class Agent {
     this.skin = pick(SKIN_TONES);
     const hairC = pick(HAIR_COLORS);
 
-    // --- Legs: hip pivot -> thigh -> knee pivot -> shin -> foot ---
+    // --- Legs: hip pivot -> thigh -> knee pivot -> shin -> shoe ---
     this.hips = [];
     this.knees = [];
-    for (const sx of [-0.18, 0.18]) {
+    for (const sx of [-0.17, 0.17]) {
       const hip = group(sx, HIP_Y, 0);
-      put(hip, box(0.3, THIGH_LEN, 0.3, 0x35404a, { rough: 0.8 }), 0, -THIGH_LEN / 2);
+      put(hip, box(0.29, THIGH_LEN, 0.29, 0x2e3b4e, { rough: 0.8 }), 0, -THIGH_LEN / 2);
 
       const knee = group(0, -THIGH_LEN, 0);
-      put(knee, box(0.28, SHIN_LEN, 0.28, 0x35404a, { rough: 0.8 }), 0, -SHIN_LEN / 2);
-      put(knee, box(0.3, 0.12, 0.44, 0x22262b, { rough: 0.7 }), 0, -SHIN_LEN + 0.06, 0.08);
+      put(knee, box(0.25, SHIN_LEN, 0.25, 0x2e3b4e, { rough: 0.8 }), 0, -SHIN_LEN / 2);
+      // Distinct 3D shoe + dark sole
+      put(knee, box(0.28, 0.10, 0.44, 0x4b382a, { rough: 0.65 }), 0, -SHIN_LEN + 0.06, 0.08);
+      put(knee, box(0.29, 0.035, 0.46, 0x241c17, { rough: 0.85, cast: false }), 0, -SHIN_LEN + 0.018, 0.08);
 
       hip.add(knee);
       g.add(hip);
@@ -483,42 +485,70 @@ export class Agent {
     }
 
     // --- Trunk: the one pivot a body folds at ---
-    //
-    // Everything above the hips hangs off this rather than off `g`, so a stoop is one
-    // rotation about one joint (see STOOP_BEND). At hip height because that is where a
-    // waist is, and taken from HIP_Y rather than written again so the legs and the
-    // thing they carry cannot end up pivoting about different points.
-    //
-    // Positions inside it are measured from the joint, which is why each is its old
-    // height less HIP_Y. That subtraction is the whole of the change to this method:
-    // nothing moved, it is just parented somewhere that can turn.
     this.trunk = group(0, HIP_Y, 0);
     g.add(this.trunk);
 
-    // --- Torso (agent colour) ---
-    this.torso = box(0.8, 1.0, 0.5, this.color, { rough: 0.7 });
+    // --- Torso: button-down shirt, collar, pocket, buttons, belt ---
+    this.torso = box(0.78, 0.96, 0.48, this.color, { rough: 0.72 });
     this.torso.position.y = 1.4 - HIP_Y;
     this.trunk.add(this.torso);
-    // Everything painted in the agent's colour, kept together so setColor can repaint
-    // the outfit without going hunting through the body for it.
     this.shirt = [this.torso];
 
-    // --- Arms: shoulder pivots ---
+    // Waist belt + buckle
+    put(this.trunk, box(0.80, 0.08, 0.50, 0x242830, { rough: 0.65 }), 0, 0.94 - HIP_Y, 0);
+    put(this.trunk, box(0.12, 0.085, 0.04, 0xb8964c, { rough: 0.35, metal: 0.6, cast: false }), 0, 0.94 - HIP_Y, 0.25);
+
+    // Neck
+    put(this.trunk, cyl(0.13, 0.14, 0.14, this.skin, { segments: 10, rough: 0.6 }), 0, 1.91 - HIP_Y, 0);
+
+    // Shirt collar flaps
+    for (const cx of [-0.14, 0.14]) {
+      const flap = box(0.20, 0.07, 0.22, this.color, { rough: 0.72, cast: false });
+      flap.position.set(cx, 1.88 - HIP_Y, 0.10);
+      flap.rotation.z = cx < 0 ? 0.22 : -0.22;
+      flap.rotation.x = 0.15;
+      this.trunk.add(flap);
+      this.shirt.push(flap);
+    }
+
+    // Left chest pocket & front buttons
+    const pocket = box(0.18, 0.20, 0.03, this.color, { rough: 0.78, cast: false });
+    pocket.position.set(0.19, 1.54 - HIP_Y, 0.245);
+    this.trunk.add(pocket);
+    this.shirt.push(pocket);
+    for (const by of [1.70, 1.50, 1.30]) {
+      put(this.trunk, box(0.045, 0.045, 0.025, 0x262c34, { rough: 0.5, cast: false }), 0, by - HIP_Y, 0.245);
+    }
+
+    // --- Arms: short-sleeved shirt + skin forearms & hands ---
     this.shoulders = [];
-    for (const sx of [-0.52, 0.52]) {
+    for (const sx of [-0.51, 0.51]) {
       const shoulder = group(sx, 1.78 - HIP_Y, 0);
-      const arm = box(0.22, 0.8, 0.22, this.color, { rough: 0.7 });
-      this.shirt.push(arm);
-      arm.position.y = -0.4;
-      shoulder.add(arm);
-      put(shoulder, box(0.2, 0.18, 0.2, this.skin, { rough: 0.6 }), 0, -0.86);
+      const sleeve = box(0.24, 0.34, 0.24, this.color, { rough: 0.72 });
+      this.shirt.push(sleeve);
+      sleeve.position.y = -0.17;
+      shoulder.add(sleeve);
+      put(shoulder, box(0.18, 0.44, 0.18, this.skin, { rough: 0.6 }), 0, -0.56);
+      put(shoulder, box(0.20, 0.18, 0.20, this.skin, { rough: 0.6 }), 0, -0.86);
       this.trunk.add(shoulder);
       this.shoulders.push(shoulder);
     }
 
-    // --- Head ---
-    this.head = box(0.62, 0.62, 0.62, this.skin, { rough: 0.6 });
+    // --- Head + facial features & ears ---
+    this.head = box(0.60, 0.60, 0.60, this.skin, { rough: 0.6 });
     this.head.position.y = AGENT_EYE_Y - HIP_Y;
+    // Ears
+    for (const ex of [-0.32, 0.32]) {
+      put(this.head, box(0.08, 0.16, 0.12, this.skin, { rough: 0.65, cast: false }), ex, -0.02, 0);
+    }
+    // Eyes & eyebrows
+    for (const ex of [-0.14, 0.14]) {
+      put(this.head, box(0.055, 0.085, 0.02, 0x2b2420, { rough: 0.5, cast: false }), ex, 0.04, 0.305);
+      put(this.head, box(0.11, 0.032, 0.02, hairC, { rough: 0.85, cast: false }), ex, 0.13, 0.305);
+    }
+    // Nose & mouth
+    put(this.head, box(0.065, 0.10, 0.055, this.skin, { rough: 0.65, cast: false }), 0, -0.02, 0.32);
+    put(this.head, box(0.15, 0.028, 0.02, 0x5c4338, { rough: 0.7, cast: false }), 0, -0.16, 0.305);
     this.trunk.add(this.head);
 
     // --- Hair: varied hairstyles to convey gender diversity ---
@@ -575,6 +605,19 @@ export class Agent {
     this.sheet.rotation.z = 0.1;
     this.sheet.visible = false;
     this.trunk.add(this.sheet);
+
+    this.folder = group(0, 1.22 - HIP_Y, 0.52);
+    const cover = box(0.72, 0.46, 0.08, 0xb99362);
+    const pagesInFolder = box(0.63, 0.42, 0.035, 0xf4ecd7);
+    pagesInFolder.position.set(0, 0.045, 0.035);
+    const front = box(0.72, 0.42, 0.05, 0xd8b883);
+    front.position.set(0, -0.025, 0.075);
+    const tab = box(0.23, 0.095, 0.07, 0xb99362);
+    tab.position.set(-0.18, 0.23, 0);
+    this.folder.add(cover, pagesInFolder, front, tab);
+    this.folder.rotation.x = -0.18;
+    this.folder.visible = false;
+    this.trunk.add(this.folder);
 
     this.book = group(0, 1.3 - HIP_Y, 0.44);
     this.bookCover = box(0.42, 0.54, 0.1, 0x4f7a8a, { rough: 0.8 });
@@ -1078,6 +1121,7 @@ export class Agent {
     // and it was missing.
     this.sheet.visible = kind === 'fax';
     this.book.visible = kind === 'book';
+    this.folder.visible = kind === 'folder';
     this.cup.visible = kind === 'cup';
     if (kind === 'book' && opts.color != null) {
       this.bookCover.material = this.bookCover.material.clone();
@@ -1154,12 +1198,15 @@ export class Agent {
 
   update(dt, {
     moving = false, typing = false, reading = false, drinking = false, dancing = false,
-    stooping = false, dialling = false,
+    stooping = false, dialling = false, comparing = false,
   } = {}) {
     // Whether they are actually on the move, which the crowd rules ask about: a
     // walker who has stopped to let somebody past is standing still, whatever the
     // status label on their head says (see agents/crowd.js).
     this.moving = moving && !this.seated;
+    const headTurn = comparing ? Math.sin(performance.now() / 520) * 0.28 : 0;
+    this.head.rotation.y = lerp(this.head.rotation.y, headTurn, 0.2);
+    this.hair.rotation.y = this.head.rotation.y;
 
     // The lean is the one thing a dance leaves behind, because it is the one thing no
     // other pose writes. Everything else — arms, knees, the hop — is driven back to

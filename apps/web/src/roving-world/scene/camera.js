@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CAMERA, FPV } from '../config.js';
-import { restoreCameraView, saveCameraView } from './camera-view.js';
 import { ensureOrbitDepth } from './camera-depth.js';
 
 export function createCamera(aspect) {
@@ -36,10 +35,9 @@ export function createControls(cam, domElement) {
   controls.enableRotate = CAMERA.allowRotate;
   controls.rotateSpeed = 0.55;
 
-  // Panning: OrbitControls treats ctrl/⌘/shift + left-drag as a pan, so holding
-  // ctrl and dragging slides the office around. `screenSpacePanning = false`
-  // keeps that motion on the ground plane, i.e. left/right and forward/back
-  // rather than drifting vertically.
+  // Left-drag moves along the ground. Right-drag orbits the room.
+  controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+  controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
   controls.enablePan = true;
   controls.screenSpacePanning = false;
   controls.panSpeed = 1.0;
@@ -55,25 +53,13 @@ export function createControls(cam, domElement) {
   controls.minAzimuthAngle = defaultAzimuth - CAMERA.azimuthRange;
   controls.maxAzimuthAngle = defaultAzimuth + CAMERA.azimuthRange;
 
-  // Zoom stays available.
+  // Keep the scene point beneath the pointer steady during wheel zoom.
   controls.enableZoom = true;
+  controls.zoomToCursor = true;
   controls.minZoom = CAMERA.minZoom;
   controls.maxZoom = CAMERA.maxZoom;
 
-  // Position + target reconstruct the orbit (and therefore its orientation);
-  // zoom is the orthographic lens. Install today's limits before restoring so
-  // an older preference is brought inside the current scene constraints.
-  const restored = restoreCameraView(cam, controls);
   controls.update();
-  clampPan(cam, controls);
-  ensureOrbitDepth(cam, controls.target);
-  controls.update();
-  if (restored) saveCameraView(cam, controls);
-
-  // OrbitControls emits for rotate, pan and zoom, including the last damping
-  // frames. localStorage is deliberately synchronous here: reloading immediately
-  // after letting go must not lose the final view.
-  controls.addEventListener('change', () => saveCameraView(cam, controls));
   return controls;
 }
 

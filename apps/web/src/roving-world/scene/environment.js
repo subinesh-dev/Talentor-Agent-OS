@@ -538,33 +538,66 @@ export function buildDoor(cx, yFloor, w, h) {
   // A little brass plaque above the door (nod to the inspo signage).
   put(g, box(1.5, 0.34, 0.1, 0xbf9b45, { rough: 0.35, metal: 0.6 }), 0, h + 0.75, 0.2);
 
-  // Hinged leaf: pivot on the left jamb so it opens inward.
-  const pivot = group(-w / 2 + 0.06, 0, 0);
-  const leafW = w - 0.12;
-  put(pivot, box(leafW, h - 0.1, 0.14, 0x8a5230, { rough: 0.65 }), leafW / 2, (h - 0.1) / 2, 0);
-  // Two recessed panels for a classic look.
-  for (const py of [h * 0.28, h * 0.66]) {
-    put(pivot, box(leafW * 0.62, h * 0.26, 0.06, 0x9a5f38, { rough: 0.6, cast: false }), leafW / 2, py, 0.09);
-  }
-  // Handle.
-  const knob = cyl(0.09, 0.09, 0.22, 0xbf9b45, { segments: 10, metal: 0.7, rough: 0.3 });
-  knob.rotation.x = Math.PI / 2;
-  knob.position.set(leafW - 0.28, h * 0.45, 0.16);
-  pivot.add(knob);
-  g.add(pivot);
+  // Two half-width sliding glass door leaves that part left and right.
+  const leafW = (w - 0.12) / 2;
+  const leafH = h - 0.1;
+  const stileW = 0.16;
+  const railH = 0.18;
+  const doorFrameC = 0x1f252b;
 
-  const MAX_OPEN = -Math.PI * 0.46;   // negative swings toward +z (interior)
+  function makeGlassLeaf(handleSide) {
+    const leaf = group(0, 0, 0);
+    // Perimeter stiles & rails.
+    put(leaf, box(stileW, leafH, 0.10, doorFrameC, { rough: 0.4, metal: 0.45 }), -leafW / 2 + stileW / 2, leafH / 2, 0);
+    put(leaf, box(stileW, leafH, 0.10, doorFrameC, { rough: 0.4, metal: 0.45 }), leafW / 2 - stileW / 2, leafH / 2, 0);
+    put(leaf, box(leafW - stileW * 2, railH, 0.10, doorFrameC, { rough: 0.4, metal: 0.45 }), 0, leafH - railH / 2, 0);
+    put(leaf, box(leafW - stileW * 2, railH * 1.15, 0.10, doorFrameC, { rough: 0.4, metal: 0.45 }), 0, (railH * 1.15) / 2, 0);
+    // Clear tinted glass pane.
+    const glassPane = new THREE.Mesh(
+      new THREE.BoxGeometry(leafW - stileW * 2, leafH - railH * 2.15, 0.04),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xa6cad9,
+        roughness: 0.08,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+      }),
+    );
+    glassPane.position.set(0, leafH * 0.5 + railH * 0.08, 0);
+    leaf.add(glassPane);
+    // Vertical brushed-metal pull handle near the meeting edge.
+    const hx = handleSide * (leafW / 2 - 0.24);
+    for (const hz of [0.09, -0.09]) {
+      const pull = cyl(0.028, 0.028, 0.88, 0xc9cdd1, { segments: 10, metal: 0.8, rough: 0.25 });
+      pull.position.set(hx, leafH * 0.46, hz);
+      leaf.add(pull);
+    }
+    return leaf;
+  }
+
+  const leftLeaf = makeGlassLeaf(1);
+  const rightLeaf = makeGlassLeaf(-1);
+  leftLeaf.position.x = -leafW / 2;
+  rightLeaf.position.x = leafW / 2;
+  g.add(leftLeaf, rightLeaf);
+
+  const SLIDE_OPEN = leafW * 0.92;
+  let slideOffset = 0;
 
   const handle = {
     id: 'door',
-    pivot,
+    leftLeaf,
+    rightLeaf,
     _hold: 0,
     /** Ask the door to be open this frame; it eases shut once nobody asks. */
     requestOpen(seconds = 0.9) { this._hold = Math.max(this._hold, seconds); },
     update(dt) {
       if (this._hold > 0) this._hold -= dt;
-      const target = this._hold > 0 ? MAX_OPEN : 0;
-      pivot.rotation.y += (target - pivot.rotation.y) * Math.min(1, dt * 7);
+      const target = this._hold > 0 ? SLIDE_OPEN : 0;
+      slideOffset += (target - slideOffset) * Math.min(1, dt * 7);
+      leftLeaf.position.x = -leafW / 2 - slideOffset;
+      rightLeaf.position.x = leafW / 2 + slideOffset;
     },
   };
 

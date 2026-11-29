@@ -8,6 +8,7 @@ import { agentDatabase } from "./agent-server-db.js";
 import { tickDiscoveryAuto } from "./discovery-auto.js";
 import { discoveryChatTick } from "./discovery-chat.js";
 import { discoveryTick } from "./discovery.js";
+import { discoveryOfficePhase } from "./discovery-spans.js";
 
 const requestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("scheduled") }).strict(),
@@ -54,10 +55,10 @@ async function search(state: typeof State.State, config: RunnableConfig) {
   mindcaseRequest(run.source, run.params, run.board);
   let jobId = run.jobId ?? null;
   try {
-    const result = await fetchMindcaseJobsDirect({
+    const result = await discoveryOfficePhase("office_discovery_search", () => fetchMindcaseJobsDirect({
       ...run,
       checkpoint: async (id) => { jobId = id; },
-    }, undefined, undefined, config);
+    }, undefined, undefined, config), config);
     return { result: { jobId, result } };
   } catch (error) {
     const status = error instanceof MindcaseError && error.pending ? "pending"
@@ -74,10 +75,10 @@ export function buildJobDiscoveryGraph() {
     await tickDiscoveryAuto(await agentDatabase());
     return {};
   })
-  .addNode("process_queued_searches", async () => {
+  .addNode("process_queued_searches", async (_state, config) => {
     const db = await agentDatabase();
-    await discoveryChatTick(db);
-    await discoveryTick(db);
+    await discoveryChatTick(db, undefined, undefined, undefined, config);
+    await discoveryTick(db, undefined, false, 10, false, "system", undefined, config);
     return { result: { queueChecked: true } };
   })
   .addConditionalEdges(START, (state) => requestSchema.parse(state.request).operation, {

@@ -65,6 +65,7 @@ import "@fontsource/dm-sans/700.css";
 import "./index.css";
 import "./redesign.css";
 import "./workflow-refinements.css";
+import "./themes.css";
 type Row = Record<string, any>;
 const workflowInfo = {
   jobs: { label: "Jobs", summary: "Track discovered jobs, client confirmations, and sourcing activity." },
@@ -304,19 +305,105 @@ function App() {
       document.querySelector(".shell > .main")?.scrollTo({ top: 0, behavior: "instant" });
     }
   }, [workflow, page, tab]);
-  const talentThemes = [
-    ["aurora", "Sky glass"],
-    ["arctic", "Arctic blue"],
-    ["azure", "Electric azure"],
-    ["cobalt", "Cobalt navy"],
-    ["midnight", "Midnight steel"],
-    ["ocean", "Ocean teal"],
-    ["forest", "Emerald forest"],
-    ["indigo", "Indigo violet"],
-    ["plum", "Dusk plum"],
-    ["slate", "Classic slate"],
+  const uiThemeGroups = [
+    {
+      id: "glass",
+      label: "Glassmorphism",
+      colors: [
+        { id: "aurora", label: "Sky glass", swatch: "#4095bf" },
+        { id: "arctic", label: "Arctic blue", swatch: "#82c4e6" },
+        { id: "azure", label: "Electric azure", swatch: "#2b82e8" },
+        { id: "cobalt", label: "Cobalt navy", swatch: "#2753ab" },
+        { id: "midnight", label: "Midnight steel", swatch: "#2e4569" },
+        { id: "ocean", label: "Ocean teal", swatch: "#2995a3" },
+        { id: "forest", label: "Emerald forest", swatch: "#2a876c" },
+        { id: "indigo", label: "Indigo violet", swatch: "#555bc4" },
+        { id: "plum", label: "Dusk plum", swatch: "#7d4387" },
+        { id: "slate", label: "Classic slate", swatch: "#475569" },
+      ],
+    },
+    {
+      id: "minimal",
+      label: "Crisp Minimal",
+      colors: [
+        { id: "carbon", label: "Carbon Slate", swatch: "#181a1f" },
+        { id: "ivory", label: "Ivory Daylight", swatch: "#f4f4f5" },
+        { id: "graphite", label: "Graphite Indigo", swatch: "#6366f1" },
+        { id: "minimal-emerald", label: "Obsidian Emerald", swatch: "#10b981" },
+        { id: "minimal-amber", label: "Charcoal Amber", swatch: "#f59e0b" },
+        { id: "minimal-rose", label: "Matte Rose", swatch: "#f43f5e" },
+        { id: "minimal-cobalt", label: "Deep Cobalt", swatch: "#3b82f6" },
+        { id: "minimal-teal", label: "Slate Teal", swatch: "#14b8a6" },
+        { id: "minimal-paper", label: "Warm Paper", swatch: "#e7e5e4" },
+        { id: "minimal-ice", label: "Arctic Minimal", swatch: "#e0f2fe" },
+      ],
+    },
+    {
+      id: "clay",
+      label: "Soft Clay",
+      colors: [
+        { id: "clay-charcoal", label: "Matte Charcoal", swatch: "#252a34" },
+        { id: "clay-nordic", label: "Nordic Mist", swatch: "#dfe6f0" },
+        { id: "clay-sand", label: "Warm Sand", swatch: "#e8e0d5" },
+        { id: "clay-sage", label: "Soft Sage", swatch: "#d8e6dc" },
+        { id: "clay-lavender", label: "Cloud Lavender", swatch: "#e4e1f2" },
+        { id: "clay-blush", label: "Porcelain Blush", swatch: "#f3e4e4" },
+        { id: "clay-navy", label: "Deep Navy Clay", swatch: "#1e293b" },
+        { id: "clay-espresso", label: "Espresso Clay", swatch: "#29221e" },
+        { id: "clay-mint", label: "Glacier Mint", swatch: "#d7ebe8" },
+        { id: "clay-slate", label: "Pebble Slate", swatch: "#333945" },
+      ],
+    },
+    {
+      id: "swiss",
+      label: "Swiss Editorial",
+      colors: [
+        { id: "swiss-ink", label: "Monochrome Ink", swatch: "#09090b" },
+        { id: "swiss-paper", label: "Swiss Paper", swatch: "#dc2626" },
+        { id: "swiss-blueprint", label: "Blueprint Cobalt", swatch: "#1d4ed8" },
+        { id: "swiss-vermilion", label: "Vermilion Dark", swatch: "#ef4444" },
+        { id: "swiss-ochre", label: "Bauhaus Ochre", swatch: "#eab308" },
+        { id: "swiss-forest", label: "Grid Forest", swatch: "#14532d" },
+        { id: "swiss-concrete", label: "Concrete Grey", swatch: "#d4d4d8" },
+        { id: "swiss-cobalt-light", label: "Studio Blue", swatch: "#2563eb" },
+        { id: "swiss-plum", label: "Editorial Plum", swatch: "#7e22ce" },
+        { id: "swiss-newsprint", label: "Newsprint Cream", swatch: "#f5f0e6" },
+      ],
+    },
+    {
+      id: "sequoia",
+      label: "macOS Sequoia",
+      colors: [
+        { id: "sequoia-light", label: "Sequoia Light", swatch: "#007aff" },
+        { id: "sequoia-dark", label: "Dark Graphite", swatch: "#1e1e1e" },
+        { id: "sequoia-midnight", label: "Midnight Indigo", swatch: "#5e5ce6" },
+        { id: "sequoia-tahoe", label: "Tahoe Teal", swatch: "#0d9488" },
+        { id: "sequoia-redwood", label: "Redwood Dark", swatch: "#b91c1c" },
+        { id: "sequoia-sonoma", label: "Sonoma Sage", swatch: "#34c759" },
+        { id: "sequoia-sierra", label: "Sierra Sunset", swatch: "#ff9f0a" },
+        { id: "sequoia-starlight", label: "Starlight Cream", swatch: "#f5efe6" },
+        { id: "sequoia-cobalt", label: "Studio Cobalt", swatch: "#2563eb" },
+        { id: "sequoia-plum", label: "Berry Vibrancy", swatch: "#bf5af2" },
+      ],
+    },
+    {
+      id: "sketch",
+      label: "Mindcase Sketch",
+      colors: [
+        { id: "sketch-ink", label: "Sketch Ink", swatch: "#111111" },
+        { id: "sketch-crimson", label: "Sketch Crimson", swatch: "#dc2626" },
+        { id: "sketch-cobalt", label: "Sketch Cobalt", swatch: "#2563eb" },
+        { id: "sketch-emerald", label: "Sketch Emerald", swatch: "#059669" },
+        { id: "sketch-amber", label: "Sketch Amber", swatch: "#d97706" },
+        { id: "sketch-violet", label: "Sketch Violet", swatch: "#7c3aed" },
+        { id: "sketch-teal", label: "Sketch Teal", swatch: "#0d9488" },
+        { id: "sketch-rose", label: "Sketch Rose", swatch: "#e11d48" },
+        { id: "sketch-indigo", label: "Sketch Indigo", swatch: "#4f46e5" },
+        { id: "sketch-slate", label: "Sketch Slate", swatch: "#475569" },
+      ],
+    },
   ] as const;
-  const talentThemeIds = talentThemes.map(([id]) => id) as readonly string[];
+  const talentThemeIds = uiThemeGroups.flatMap((g) => g.colors.map((c) => c.id)) as readonly string[];
   const [talentTheme, setTalentTheme] = useState(() => {
     try {
       const saved = localStorage.getItem("talentor.talent.theme");
@@ -325,20 +412,19 @@ function App() {
       return "aurora";
     }
   });
+  const activeUiStyle = uiThemeGroups.find((g) => g.colors.some((c) => c.id === talentTheme))?.id ?? "glass";
+  const [expandedThemeGroup, setExpandedThemeGroup] = useState<string>(activeUiStyle);
   const [talentThemeOpen, setTalentThemeOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   const talentThemeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const active = talentTheme !== "slate" ? talentTheme : null;
-    if (active) {
-      document.documentElement.dataset.talentTheme = active;
-    } else {
-      delete document.documentElement.dataset.talentTheme;
-    }
+    document.documentElement.dataset.talentTheme = talentTheme;
+    document.documentElement.dataset.uiStyle = activeUiStyle;
     return () => {
       delete document.documentElement.dataset.talentTheme;
+      delete document.documentElement.dataset.uiStyle;
     };
-  }, [talentTheme]);
+  }, [talentTheme, activeUiStyle]);
   useEffect(() => {
     if (!settingsOpen && !talentThemeOpen) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -716,34 +802,6 @@ function App() {
           </div>
           <div className="topbar-actions">
             <div className="topbar-controls-row">
-              <nav className="workflow-switcher" aria-label="Recruitment workflows">
-                {([["jobs","Jobs"],["match","Match"],["candidates","Talent"]] as const).map(([id,title]) => (
-                  <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
-                ))}
-              </nav>
-              <div className="topbar-settings-menu talent-theme-menu" ref={talentThemeRef}>
-                <button type="button" className={"icon-button topbar-settings-btn" + (talentThemeOpen ? " active" : "")}
-                  aria-label="Color themes" title="Color themes" aria-haspopup="menu"
-                  aria-expanded={talentThemeOpen} onClick={() => setTalentThemeOpen(!talentThemeOpen)}>
-                  <Palette size={20} aria-hidden="true" />
-                </button>
-                {talentThemeOpen && (
-                  <div className="topbar-settings-dropdown talent-theme-dropdown" role="menu" aria-label="Color themes">
-                    {talentThemes.map(([id, label]) => (
-                      <button key={id} type="button" role="menuitemradio" aria-checked={talentTheme === id}
-                        className={"topbar-settings-item" + (talentTheme === id ? " is-selected" : "")}
-                        onClick={() => {
-                          setTalentTheme(id);
-                          try { localStorage.setItem("talentor.talent.theme", id); } catch {}
-                          setTalentThemeOpen(false);
-                        }}>
-                        <span className={"talent-theme-dot " + id} aria-hidden="true" />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
               <button
                 type="button"
                 className="icon-button topbar-settings-btn"
@@ -757,6 +815,69 @@ function App() {
               >
                 <Robot size={20} aria-hidden="true" />
               </button>
+              <nav className="workflow-switcher" aria-label="Recruitment workflows">
+                {([["jobs","Jobs"],["match","Match"],["candidates","Talent"]] as const).map(([id,title]) => (
+                  <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
+                ))}
+              </nav>
+              <div className="topbar-settings-menu talent-theme-menu" ref={talentThemeRef}>
+                <button type="button" className={"icon-button topbar-settings-btn" + (talentThemeOpen ? " active" : "")}
+                  aria-label="Color themes" title="Color themes" aria-haspopup="menu"
+                  aria-expanded={talentThemeOpen} onClick={() => setTalentThemeOpen(!talentThemeOpen)}>
+                  <Palette size={20} aria-hidden="true" />
+                </button>
+                {talentThemeOpen && (
+                  <div className="topbar-settings-dropdown talent-theme-dropdown" role="menu" aria-label="Themes">
+                    {uiThemeGroups.map((group) => {
+                      const isGroupActive = activeUiStyle === group.id;
+                      const isExpanded = expandedThemeGroup === group.id;
+                      return (
+                        <div key={group.id} className="talent-theme-group">
+                          <button
+                            type="button"
+                            className={"talent-theme-group-btn" + (isGroupActive ? " is-active" : "")}
+                            aria-expanded={isExpanded}
+                            onClick={() => {
+                              setExpandedThemeGroup(group.id);
+                              if (!isGroupActive) {
+                                const firstColor = group.colors[0].id;
+                                setTalentTheme(firstColor);
+                                try { localStorage.setItem("talentor.talent.theme", firstColor); } catch {}
+                              }
+                            }}
+                          >
+                            <span>{group.label}</span>
+                            <span className="talent-theme-group-meta">
+                              {group.colors.length}
+                            </span>
+                          </button>
+                          {isExpanded && (
+                            <div className="talent-theme-subgrid">
+                              {group.colors.map(({ id, label: colorLabel, swatch }) => (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={talentTheme === id}
+                                  className={"talent-theme-subbtn" + (talentTheme === id ? " is-selected" : "")}
+                                  onClick={() => {
+                                    setTalentTheme(id);
+                                    try { localStorage.setItem("talentor.talent.theme", id); } catch {}
+                                    setTalentThemeOpen(false);
+                                  }}
+                                >
+                                  <span className="talent-theme-dot" style={{ background: swatch }} aria-hidden="true" />
+                                  <span>{colorLabel}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
               <div className="topbar-settings-menu" ref={settingsRef}>
                 <button
                   type="button"

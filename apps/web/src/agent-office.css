@@ -29,7 +29,7 @@
 }
 .agent-office-stage canvas {
   touch-action: none;
-  cursor: grab;
+  cursor: move;
 }
 .agent-office-stage canvas:active { cursor: grabbing; }
 .agent-office-toolbar {
@@ -52,6 +52,8 @@
   gap: 6px;
 }
 .agent-office-tools { position: relative; pointer-events: auto; }
+.agent-office-view-btn { flex: none; }
+.agent-office-view-btn[aria-pressed="true"] { border-color: rgb(255 255 255 / 36%); }
 .agent-office-heading { margin: 0; font: inherit; }
 .agent-office-status {
   pointer-events: auto;
@@ -126,6 +128,8 @@
 .agent-office-object-controls p { margin: 0; color: var(--office-muted); }
 .agent-office-object-controls select { width: 100%; min-width: 0; }
 .agent-office-object-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-office-mock-controls { inline-size: min(290px, calc(100vw - 2 * var(--office-control-inset))); gap: 6px; }
+.agent-office-mock-controls .agent-office-action-btn { justify-content: flex-start; text-align: left; }
 .agent-office-detail {
   position: absolute;
   z-index: 1;
@@ -196,8 +200,35 @@ section.agent-office :is(.agent-office-detail, .agent-office-object-controls) se
 .agent-office-log-footer a { text-decoration: none; }
 .agent-trace-section { display: grid; gap: 8px; margin-bottom: 16px; }
 .agent-trace-section :is(h3,p) { margin: 0; }
-.agent-trace-section h3 { font-size: 14px; }
+section.agent-office .agent-office-detail .agent-trace-section h3,
+section.agent-office .agent-office-detail .agent-mac-terminal-header h3 { font-size: 14px; color: #ffffff !important; }
 .agent-trace-section p { color: var(--office-muted); font-size: 13px; }
+.agent-trace-graphs-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.agent-trace-graph-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--office-stroke);
+  border-radius: var(--ui-corner-radius);
+  background: rgb(255 255 255 / 4%);
+}
+.agent-trace-graph-head h3 { font-size: 13px; font-weight: 600; }
+.agent-trace-graph-head p { font-size: 11px; color: var(--office-muted); }
+.agent-trace-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--office-muted);
+}
+.agent-trace-graph-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.agent-trace-graph-legend i { width: 7px; height: 7px; border-radius: 999px; display: inline-block; }
+.agent-trace-svg { width: 100%; height: auto; display: block; overflow: visible; }
+.agent-trace-gridline { stroke: var(--office-stroke); stroke-dasharray: 2 3; stroke-width: 1; }
+.agent-trace-axis-text { fill: var(--office-muted); font-size: 9px; font-variant-numeric: tabular-nums; }
 .agent-mac-terminal {
   background: var(--office-recessed);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -217,7 +248,7 @@ section.agent-office :is(.agent-office-detail, .agent-office-object-controls) se
   margin: 0;
   font-size: 13px;
   font-weight: 500;
-  color: #dbe5f2;
+  color: #ffffff;
 }
 .agent-mac-terminal-dots {
   display: inline-flex;
@@ -390,7 +421,7 @@ section.agent-office :is(.agent-office-detail, .agent-office-object-controls) se
   .agent-office-toolbar-leading { align-items: flex-start; }
   .agent-office-status { min-inline-size: 0; }
   .agent-office-zoom { flex-shrink: 0; }
-  .agent-office-customize button > span { display: none; }
+  .agent-office-view-btn > span, .agent-office-customize button > span { display: none; }
 }
 @media (max-width: 360px) {
   .agent-office-toolbar-leading { align-items: center; }
