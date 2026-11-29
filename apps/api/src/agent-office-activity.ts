@@ -11,6 +11,10 @@ const projects = {
   match: "01a210c9-da83-767c-9d41-c5079fc90e64",
 } as const;
 type AgentId = keyof typeof projects;
+const agentIds = Object.keys(projects) as AgentId[];
+const activityWindowMs = 45 * 60_000;
+const bucketMs = 5 * 60_000;
+const queryLimit = 100;
 const work: Record<AgentId, string> = {
   coordinator: "Coordinating the scheduled workflows",
   discovery: "Checking queued job searches",
@@ -80,7 +84,7 @@ const stepLabels = { ...phases, ...logSteps };
 const normalizeTime = (value: string) => new Date(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(value) ? value : value + "Z").toISOString();
 
 function classify(run: Run): { id: AgentId; task: string } | undefined {
-  const project = (Object.keys(projects) as AgentId[]).find((id) => projects[id] === run.session_id);
+  const project = agentIds.find((id) => projects[id] === run.session_id);
   if (!project) return;
   if (project === "coordinator") {
     const { graph_id, purpose } = run.extra?.metadata ?? {};
@@ -113,35 +117,116 @@ function logStep(run: Run, label: string, now: number, failed = false): LogStep 
   return { id: run.id, label, status, startedAt, endedAt };
 }
 
-export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number) {
+type RunLog = LogStep & { durationMs: number | null; traceUrl: string | null };
+type StepLog = LogStep & { runId: string; step: string; durationMs: number | null };
+type RunStatusCounts = Record<LogStep["status"], number>;
+type AgentHistory = { runs: RunLog[]; steps: StepLog[] };
+
+const emptyCounts = (): RunStatusCounts => ({ running: 0, completed: 0, failed: 0, stopped: 0 });
+
+function elapsed(step: LogStep) {
+  if (!step.endedAt) return null;
+  const durationMs = Date.parse(step.endedAt) - Date.parse(step.startedAt);
+  return Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : null;
+}
+
+function summarizeHistory(history: AgentHistory, windowStart: number, now: number) {
+  const counts = emptyCounts();
+  const buckets = new Map<number, RunStatusCounts>();
+  for (let start = Math.floor(windowStart / bucketMs) * bucketMs; start <= now; start += bucketMs) {
+    buckets.set(start, emptyCounts());
+  }
+
+  for (const run of history.runs) {
+    counts[run.status]++;
+    const start = Math.floor(Date.parse(run.startedAt) / bucketMs) * bucketMs;
+    const bucket = buckets.get(start);
+    if (bucket) bucket[run.status]++;
+  }
+
+  const timings = new Map<string, {
+    label: string; counts: RunStatusCounts; timed: number; totalMs: number; maxDurationMs: number | null;
+  }>();
+  for (const step of history.steps) {
+    let entry = timings.get(step.step);
+    if (!entry) {
+      entry = { label: step.label, counts: emptyCounts(), timed: 0, totalMs: 0, maxDurationMs: null };
+      timings.set(step.step, entry);
+    }
+    entry.counts[step.status]++;
+    if (step.durationMs !== null) {
+      entry.timed++;
+      entry.totalMs += step.durationMs;
+      entry.maxDurationMs = Math.max(entry.maxDurationMs ?? 0, step.durationMs);
+    }
+  }
+
+  return {
+    counts,
+    recentRuns: history.runs.slice(0, 12),
+    activityBuckets: [...buckets].map(([start, counts]) => ({ startedAt: new Date(start).toISOString(), counts })),
+    recentSteps: [...history.steps].sort((a, b) =>
+      Date.parse(b.endedAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.startedAt)
+    ).slice(0, 40),
+    stepTimings: [...timings].map(([step, { label, counts, timed, totalMs, maxDurationMs }]) => ({
+      step, label, counts, timed, meanDurationMs: timed ? Math.round(totalMs / timed) : null, maxDurationMs,
+    })),
+  };
+}
+
+export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, stepLimitReached = false) {
   const result: Partial<Record<AgentId, Activity>> = {};
-  const orderedSteps = steps.filter(step => step.start_time).sort(chronologicalNewest);
+  const histories = new Map<AgentId, AgentHistory>(agentIds.map(id => [id, { runs: [], steps: [] }]));
+  const stepsByTrace = new Map<string, Run[]>();
+  const seenSteps = new Set<string>();
+  for (const step of steps.filter(step => step.start_time).sort(chronologicalNewest)) {
+    if (seenSteps.has(step.id)) continue;
+    seenSteps.add(step.id);
+    const traceSteps = stepsByTrace.get(step.trace_id) ?? [];
+    traceSteps.push(step);
+    stepsByTrace.set(step.trace_id, traceSteps);
+  }
+
+  const windowStart = now - activityWindowMs;
+  const seenRuns = new Set<string>();
   for (const run of runs.filter(run => run.start_time).sort(chronologicalNewest)) {
     const station = classify(run);
-    if (!station) continue;
+    if (!station || seenRuns.has(run.id)) continue;
     const startedAt = normalizeTime(run.start_time);
+    const start = Date.parse(startedAt);
+    if (start < windowStart || start > now) continue;
+    seenRuns.add(run.id);
     const endedAt = run.end_time ? normalizeTime(run.end_time) : null;
     const running = !endedAt && ["pending", "running"].includes(run.status) && now - Date.parse(startedAt) < 15 * 60_000;
     const traceId = run.trace_id || run.id;
-    const ownSteps = traceId ? orderedSteps.filter(step =>
-      step.trace_id === traceId && stepLabels[step.name as keyof typeof stepLabels]?.agent === station.id
-    ) : [];
+    const ownSteps = (stepsByTrace.get(traceId) ?? []).filter(step =>
+      stepLabels[step.name as keyof typeof stepLabels]?.agent === station.id
+    );
+    const motionSteps = ownSteps.filter(step => Object.hasOwn(phases, step.name));
+    const activeStep = motionSteps.find(step => !step.end_time && ["pending", "running"].includes(step.status));
     const scan = ownSteps.find(step => step.name === "scan_private_drive");
+    const check = ownSteps.find(step => step.name === "match_confirmed_job");
     const failed = ["error", "failed"].includes(run.status) || (!running && scan?.outputs?.driveScan?.status === "failed");
-    const runLogs: LogStep[] = [
-      logStep(run, station.task, now, failed),
-      ...ownSteps.slice(0, 16).reverse().map(step => logStep(
-        step,
-        stepLabels[step.name as keyof typeof stepLabels].task,
-        now,
-        step.name === "scan_private_drive" && step.outputs?.driveScan?.status === "failed",
-      )),
-    ];
+    const traceUrl = run.app_path?.startsWith(`/o/${workspace}/projects/p/`) ? "https://smith.langchain.com" + run.app_path : null;
+    const rootLog = logStep(run, station.task, now, failed);
+    const childLogs = ownSteps.map(step => logStep(
+      step,
+      stepLabels[step.name as keyof typeof stepLabels].task,
+      now,
+      step.name === "scan_private_drive" && step.outputs?.driveScan?.status === "failed",
+    ));
+    const history = histories.get(station.id)!;
+    history.runs.push({ ...rootLog, traceUrl, durationMs: elapsed(rootLog) });
+    history.steps.push(...childLogs.map((step, index) => ({
+      ...step, runId: run.id, step: ownSteps[index].name, durationMs: elapsed(step),
+    })));
+
+    const recentLogs = [rootLog, ...childLogs.slice(0, 16).reverse()];
     const existing = result[station.id];
     if (existing && (!running || existing.status === "working")) {
       if (existing.logs.length < 5) {
         const seen = new Set(existing.logs.map(l => l.id));
-        for (const item of runLogs) {
+        for (const item of recentLogs) {
           if (!seen.has(item.id) && existing.logs.length < 16) {
             seen.add(item.id);
             existing.logs.push(item);
@@ -150,9 +235,7 @@ export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number) {
       }
       continue;
     }
-    const motionSteps = ownSteps.filter(step => Object.hasOwn(phases, step.name));
-    const activeStep = motionSteps.find(step => !step.end_time && ["pending", "running"].includes(step.status));
-    const check = ownSteps.find(step => step.name === "match_confirmed_job");
+
     const status = running ? "working" : failed ? "failed" : "idle";
     const step = running ? activeStep : motionSteps[0];
     const phase = step && phases[step.name as keyof typeof phases];
@@ -161,12 +244,24 @@ export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number) {
     else if (!running && !failed && check?.outputs?.outcome === "already_claimed_or_current") task = "No matching work was available";
     result[station.id] = {
       status, task, startedAt, endedAt,
-      logs: runLogs,
+      logs: recentLogs,
       ...(phase && step ? { phase: step.name, ...(running ? { motion: phase.motion } : {}) } : {}),
-      traceUrl: run.app_path?.startsWith(`/o/${workspace}/projects/p/`) ? "https://smith.langchain.com" + run.app_path : null,
+      traceUrl,
     };
   }
-  return { agents: result, checkedAt: new Date(now).toISOString() };
+  const checkedAt = new Date(now).toISOString();
+  return {
+    agents: result,
+    checkedAt,
+    telemetry: {
+      windowStart: new Date(windowStart).toISOString(),
+      windowEnd: checkedAt,
+      bucketMinutes: bucketMs / 60_000,
+      runLimitReached: runs.length >= queryLimit,
+      stepLimitReached,
+      agents: Object.fromEntries([...histories].map(([id, history]) => [id, summarizeHistory(history, windowStart, now)])),
+    },
+  };
 }
 
 async function readActivity() {
@@ -180,7 +275,7 @@ async function readActivity() {
       signal: AbortSignal.timeout(5000),
       headers: { "Content-Type": "application/json", "x-api-key": key, "x-tenant-id": workspace },
       body: JSON.stringify({
-        limit: 100, start_time: new Date(now - 45 * 60_000).toISOString(),
+        limit: queryLimit, start_time: new Date(now - activityWindowMs).toISOString(),
         ...filters,
       }),
     });
@@ -195,7 +290,7 @@ async function readActivity() {
     query({ session: [projects.intake, projects.match, projects.coordinator], is_root: false, filter: filter(Object.keys(phases)), select: [...common, "outputs"] }),
     query({ session: [projects.coordinator, projects.discovery, projects.drafting], is_root: false, filter: filter(Object.keys(logSteps)), select: common }),
   ]);
-  return officeActivitySnapshot(runs, [...steps, ...otherSteps], now);
+  return officeActivitySnapshot(runs, [...steps, ...otherSteps], now, steps.length >= queryLimit || otherSteps.length >= queryLimit);
 }
 
 type Snapshot = Awaited<ReturnType<typeof readActivity>>;
@@ -214,11 +309,13 @@ function agentActivity() {
 }
 
 export function agentOfficeActivityRoutes(app: Express) {
-  app.get("/api/agent-office/activity", async (_req, res) => {
+  app.get("/api/agent-office/activity", async (req, res) => {
     if (!agentServerEnabled() || process.env.TALENTOR_IMMEDIATE_MATCH_DEV !== "true") return res.sendStatus(404);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     res.setHeader("Cache-Control", "no-store");
     const snapshot = await agentActivity();
-    return snapshot ? res.json(snapshot) : res.status(503).json({ error: "LangSmith activity is temporarily unavailable." });
+    if (!snapshot) return res.status(503).json({ error: "LangSmith activity is temporarily unavailable." });
+    const { agents, checkedAt, telemetry } = snapshot;
+    return res.json(req.query.include === "telemetry" ? { agents, checkedAt, telemetry } : { agents, checkedAt });
   });
 }

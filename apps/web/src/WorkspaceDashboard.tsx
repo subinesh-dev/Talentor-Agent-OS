@@ -185,7 +185,7 @@ export function WorkspaceDashboard({
           {matchOverview.length === 0 && <p className="muted">No confirmed jobs in the match pipeline yet.</p>}
         </section>
       )}
-      {devFeatures && !isMatch && (
+      {!isMatch && (
         <div className="talent-library-overview"><section className="panel dashboard-insight" aria-label="Recently added">
           <h2>Recently added</h2>
           <ul>{[...candidates].filter((candidate) => candidate.created_at)

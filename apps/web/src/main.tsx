@@ -329,7 +329,7 @@ function App() {
   const settingsRef = useRef<HTMLDivElement>(null);
   const talentThemeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const active = devFeatures && talentTheme !== "slate" ? talentTheme : null;
+    const active = talentTheme !== "slate" ? talentTheme : null;
     if (active) {
       document.documentElement.dataset.talentTheme = active;
     } else {
@@ -556,7 +556,7 @@ function App() {
   const currentRecord =
     (selected && data.records.find((r) => r.id === selected.id)) || selected;
   return (
-    <div className={"shell" + (collapsed ? " collapsed" : "") + (page === "Dashboard" ? " dashboard-shell" : "")} data-talent-theme={devFeatures && talentTheme !== "slate" ? talentTheme : undefined}>
+    <div className={"shell" + (collapsed ? " collapsed" : "") + (page === "Dashboard" ? " dashboard-shell" : "")} data-talent-theme={talentTheme !== "slate" ? talentTheme : undefined}>
       {drawer && (
         <button
           className="drawer-scrim"
@@ -721,31 +721,29 @@ function App() {
                   <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
                 ))}
               </nav>
-              {devFeatures && (
-                <div className="topbar-settings-menu talent-theme-menu" ref={talentThemeRef}>
-                  <button type="button" className={"icon-button topbar-settings-btn" + (talentThemeOpen ? " active" : "")}
-                    aria-label="Color themes" title="Color themes" aria-haspopup="menu"
-                    aria-expanded={talentThemeOpen} onClick={() => setTalentThemeOpen(!talentThemeOpen)}>
-                    <Palette size={20} aria-hidden="true" />
-                  </button>
-                  {talentThemeOpen && (
-                    <div className="topbar-settings-dropdown talent-theme-dropdown" role="menu" aria-label="Color themes">
-                      {talentThemes.map(([id, label]) => (
-                        <button key={id} type="button" role="menuitemradio" aria-checked={talentTheme === id}
-                          className={"topbar-settings-item" + (talentTheme === id ? " is-selected" : "")}
-                          onClick={() => {
-                            setTalentTheme(id);
-                            try { localStorage.setItem("talentor.talent.theme", id); } catch {}
-                            setTalentThemeOpen(false);
-                          }}>
-                          <span className={"talent-theme-dot " + id} aria-hidden="true" />
-                          <span>{label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="topbar-settings-menu talent-theme-menu" ref={talentThemeRef}>
+                <button type="button" className={"icon-button topbar-settings-btn" + (talentThemeOpen ? " active" : "")}
+                  aria-label="Color themes" title="Color themes" aria-haspopup="menu"
+                  aria-expanded={talentThemeOpen} onClick={() => setTalentThemeOpen(!talentThemeOpen)}>
+                  <Palette size={20} aria-hidden="true" />
+                </button>
+                {talentThemeOpen && (
+                  <div className="topbar-settings-dropdown talent-theme-dropdown" role="menu" aria-label="Color themes">
+                    {talentThemes.map(([id, label]) => (
+                      <button key={id} type="button" role="menuitemradio" aria-checked={talentTheme === id}
+                        className={"topbar-settings-item" + (talentTheme === id ? " is-selected" : "")}
+                        onClick={() => {
+                          setTalentTheme(id);
+                          try { localStorage.setItem("talentor.talent.theme", id); } catch {}
+                          setTalentThemeOpen(false);
+                        }}>
+                        <span className={"talent-theme-dot " + id} aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 className="icon-button topbar-settings-btn"

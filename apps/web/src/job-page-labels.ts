@@ -1,6 +1,6 @@
-import { devFeatures } from "./dev-features";
 const jobPageLabels: Partial<Record<string, string>> = {
   "Job Discovery": "Fetch",
+  "Suggested matches": "Manual Match",
   "Discovered jobs": "Leads",
   "In verification": "Pitch",
   "Confirmed jobs": "Jobs",
@@ -11,6 +11,5 @@ const jobPageLabels: Partial<Record<string, string>> = {
 };
 
 export function pageLabel(name: string) {
-  if (devFeatures && name === "Suggested matches") return "Manual Match";
   return jobPageLabels[name] ?? name;
 }
