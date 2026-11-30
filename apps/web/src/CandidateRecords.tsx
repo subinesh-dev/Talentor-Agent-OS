@@ -15,6 +15,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AgentAvatar, LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
 import { api, apiUrl } from "./api";
 import { ResumePreviewCard } from "./CandidateAiSummary";
+import type { TalentStage } from "./workspace-routes";
 import { PitchContacts } from "./PitchContacts";
 import "./agent-match.css";
 type Row = Record<string, any>;
@@ -767,6 +768,8 @@ function CandidateList({
   onOpenMatch,
   onRefresh,
   showStageTabs = true,
+  sourceTab = "talent",
+  onSourceTabChange,
 }: {
   records: Row[];
   library: boolean;
@@ -775,8 +778,9 @@ function CandidateList({
   onOpenMatch?: () => void;
   onRefresh?: () => Promise<void>;
   showStageTabs?: boolean;
+  sourceTab?: TalentStage;
+  onSourceTabChange?: (stage: TalentStage) => void;
 }) {
-  const [sourceTab, setSourceTab] = useState<"leads" | "pitch" | "talent">("talent");
   const [pitchCandidates, setPitchCandidates] = useState<PitchCandidate[]>(readPitchCandidates);
   const pitchedIds = useMemo(() => new Set(pitchCandidates.map((c) => c.id)), [pitchCandidates]);
   const pitchedNames = useMemo(
@@ -941,7 +945,7 @@ function CandidateList({
         role="tab"
         aria-selected={sourceTab === "leads"}
         className={sourceTab === "leads" ? "is-active" : ""}
-        onClick={() => setSourceTab("leads")}
+        onClick={() => onSourceTabChange?.("leads")}
       >
         Leads
       </button>
@@ -950,7 +954,7 @@ function CandidateList({
         role="tab"
         aria-selected={sourceTab === "pitch"}
         className={sourceTab === "pitch" ? "is-active" : ""}
-        onClick={() => setSourceTab("pitch")}
+        onClick={() => onSourceTabChange?.("pitch")}
       >
         Pitch
       </button>
@@ -959,7 +963,7 @@ function CandidateList({
         role="tab"
         aria-selected={sourceTab === "talent"}
         className={sourceTab === "talent" ? "is-active" : ""}
-        onClick={() => setSourceTab("talent")}
+        onClick={() => onSourceTabChange?.("talent")}
       >
         Talent
       </button>
@@ -1311,6 +1315,8 @@ export function CandidateRecords({
   onOpenMatch,
   onRefresh,
   showStageTabs = true,
+  sourceTab,
+  onSourceTabChange,
 }: {
   view: "Candidates" | "Resumes";
   records: Row[];
@@ -1320,6 +1326,8 @@ export function CandidateRecords({
   onOpenMatch?: () => void;
   onRefresh?: () => Promise<void>;
   showStageTabs?: boolean;
+  sourceTab?: TalentStage;
+  onSourceTabChange?: (stage: TalentStage) => void;
 }) {
   if (view === "Resumes") {
     return (
@@ -1331,7 +1339,7 @@ export function CandidateRecords({
       />
     );
   }
-  return <CandidateList records={records} library={library} indexStatus={indexStatus} onOpen={onOpen} onOpenMatch={onOpenMatch} onRefresh={onRefresh} showStageTabs={showStageTabs} />;
+  return <CandidateList records={records} library={library} indexStatus={indexStatus} onOpen={onOpen} onOpenMatch={onOpenMatch} onRefresh={onRefresh} showStageTabs={showStageTabs} sourceTab={sourceTab} onSourceTabChange={onSourceTabChange} />;
 }
 
 function ResumeRecords({

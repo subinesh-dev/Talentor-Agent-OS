@@ -127,7 +127,7 @@
 .intake-toggle-thumb { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.25); transition: transform .18s ease; }
 .intake-auto-toggle.is-on .intake-toggle-track { background: var(--accent, #dc2626); }
 .intake-auto-toggle.is-on .intake-toggle-thumb { transform: translateX(16px); }
-.intake-pref-summary-line { margin: 8px 0 0; font-size: .84rem; line-height: 1.45; overflow-wrap: anywhere; }
+.intake-preferences-dropdown > .agent-req-panel { margin-block-start: 14px; }
 .intake-preferences-dropdown { border: 1px solid var(--line); border-radius: var(--radius-md, 10px); padding: 10px 14px; background: var(--surface-subtle, rgba(255,255,255,0.03)); min-width: 0; max-width: 100%; }
 .intake-preferences-dropdown > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; font-weight: 600; font-size: .9rem; list-style: none; }
 .intake-preferences-dropdown > summary::-webkit-details-marker { display: none; }

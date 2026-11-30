@@ -46,3 +46,12 @@ export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Sc
     availability: profile.openToWork === true ? "open_to_work" : profile.openToWork === false ? "not_marked_open" : "unknown",
   };
 }
+
+export function compareLinkedInAssessments(
+  a: { assessment: ReturnType<typeof assessLinkedInCandidate> },
+  b: { assessment: ReturnType<typeof assessLinkedInCandidate> },
+) {
+  return Number(b.assessment.recommended) - Number(a.assessment.recommended)
+    || b.assessment.coverage.supportedRequired - a.assessment.coverage.supportedRequired
+    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred;
+}

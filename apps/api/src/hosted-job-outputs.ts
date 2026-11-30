@@ -2,8 +2,8 @@ import { discoveryOfficePhase } from "./discovery-spans.js";
 import { RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
 import type { Database, Sql } from "./db.js";
 import { candidateSourcingAvailable, enqueueCandidateSearches, processCandidateSearch } from "./candidate-sourcing.js";
-import { assessLinkedInCandidate } from "./candidate-sourcing-match.js";
-import { frenchRequirement, isFrenchRequirement, type CandidateProfile } from "./candidate-sourcing-profile.js";
+import { assessLinkedInCandidate, compareLinkedInAssessments } from "./candidate-sourcing-match.js";
+import type { CandidateProfile } from "./candidate-sourcing-profile.js";
 import { agentServerEnabled } from "./config.js";
 import { meetsRequiredCriteria, previousMatchOrder, rankRecommendations } from "./match-recommendations.js";
 import { buildRecruitmentPost } from "./recruitment.js";
@@ -292,12 +292,11 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
   if (candidateSourcingAvailable()) {
     if (includeLinkedIn) {
       const sourced = await db.query<SourcedProfile>(`
-        SELECT source_id,profile,assessment FROM candidate_sourcing_results
+        SELECT source_id,profile FROM candidate_sourcing_results
         WHERE job_id=$1 ORDER BY updated_at DESC,source_id`, [jobId]);
       linkedInCount = sourced.rows.length;
       linkedInMatches = sourced.rows.map(candidate => assessSourcedProfile(candidate, scorecard.criteria))
-        .sort((a,b) => Number(b.assessment.recommended)-Number(a.assessment.recommended)
-          || b.assessment.coverage.supportedRequired-a.assessment.coverage.supportedRequired);
+        .sort(compareLinkedInAssessments);
     } else {
       linkedInCount = (await db.query<{ count: number }>(
         "SELECT count(*)::int AS count FROM candidate_sourcing_results WHERE job_id=$1", [jobId],
@@ -308,16 +307,12 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
     matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
 }
 
-type SourcedProfile = { source_id: string; profile: CandidateProfile; assessment: { checks?: { criterion: string; priority: string }[] } };
+type SourcedProfile = { source_id: string; profile: CandidateProfile };
 
 export function assessSourcedProfile(candidate: SourcedProfile, criteria: { mustHaves: string[]; niceToHaves: string[] }) {
-  const frenchRequired = candidate.assessment.checks?.some(check => check.priority === "must" && isFrenchRequirement(check.criterion));
-  const mustHaves = frenchRequired && !criteria.mustHaves.some(isFrenchRequirement)
-    ? [...criteria.mustHaves, frenchRequirement] : criteria.mustHaves;
-  const niceToHaves = frenchRequired ? criteria.niceToHaves.filter(criterion => !isFrenchRequirement(criterion)) : criteria.niceToHaves;
   const { sourceUrl, name, headline, location, openToWork } = candidate.profile;
   return { source_id: candidate.source_id, profile: { sourceUrl, name, headline, location, openToWork },
-    assessment: assessLinkedInCandidate(candidate.profile, { mustHaves, niceToHaves }) };
+    assessment: assessLinkedInCandidate(candidate.profile, criteria) };
 }
 
 export async function automaticMatchOutput(db: Database, jobId: string) {

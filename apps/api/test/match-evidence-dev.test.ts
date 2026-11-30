@@ -30,9 +30,7 @@ test("dev Match Evidence shows LinkedIn evidence with an empty résumé index an
     languages: [{ name: "French", proficiency: "Professional working proficiency" }],
   });
   assert.ok(profile);
-  const saved = { source_id: "demo-profile", profile, assessment: {
-    checks: [{ criterion: "French language proficiency", priority: "must" }],
-  } };
+  const saved = { source_id: "demo-profile", profile };
   const db: Sql = {
     async query<T>(sql: string) {
       let rows: unknown[];
@@ -41,7 +39,7 @@ test("dev Match Evidence shows LinkedIn evidence with an empty résumé index an
         agent_match: null, match_version: null, pending_scorecard: false,
       }];
       else if (sql.includes("FROM job_match_scorecards")) rows = [{
-        revision: 1, criteria: { mustHaves: ["Inventory management"], niceToHaves: [] }, origin: "recruiter",
+        revision: 1, criteria: { mustHaves: ["Inventory management"], niceToHaves: ["French language proficiency"] }, origin: "recruiter",
       }];
       else if (sql.includes("SELECT count(*)::int AS count")) rows = [{ count: 1 }];
       else if (sql.includes("FROM candidate_sourcing_results")) rows = [saved];
@@ -58,8 +56,8 @@ test("dev Match Evidence shows LinkedIn evidence with an empty résumé index an
   const details = await readAgentMatch(db, "job-1", true);
   assert.equal(details?.linkedInMatches?.[0].profile.openToWork, false);
   assert.equal(details?.linkedInMatches?.[0].assessment.recommended, false);
-  assert.deepEqual(details?.linkedInMatches?.[0].assessment.checks.map(check => [check.criterion, check.verdict]), [
-    ["Inventory management", "unassessable"],
-    ["French language proficiency", "supported"],
+  assert.deepEqual(details?.linkedInMatches?.[0].assessment.checks.map(check => [check.criterion, check.priority, check.verdict]), [
+    ["Inventory management", "must", "unassessable"],
+    ["French language proficiency", "nice", "supported"],
   ]);
 });
