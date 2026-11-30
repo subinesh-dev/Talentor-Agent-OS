@@ -121,6 +121,8 @@
 
 .intake-search-settings { margin-block: 16px; }
 .intake-search-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.intake-search-fields label { display: grid; gap: 6px; }
-.intake-search-fields .intake-language-option { display: flex; align-items: center; min-height: 42px; }
-.intake-language-option input { width: auto; }
+.intake-search-fields label:not(.intake-language-option) { display: grid; gap: 6px; flex: 1 1 200px; min-width: 160px; margin: 0; }
+.intake-search-fields input:not([type="checkbox"]) { height: 42px; margin: 0; box-sizing: border-box; }
+.intake-search-fields .intake-language-option { display: inline-flex; align-items: center; gap: 8px; height: 42px; min-height: 42px; margin: 0; white-space: nowrap; }
+.intake-language-option input { width: auto; margin: 0; }
+.intake-search-fields button[type="submit"] { height: 42px; margin: 0; margin-inline-start: auto; white-space: nowrap; }
