@@ -20,17 +20,19 @@ let cachedToken: { credentialHash: string; value: string; expiresAt: number } | 
 
 export async function initializeHostedDriveIntake(db: Database) {
   await db.transaction(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock(724040)");
+    if (db.mode === "postgres") await tx.query("SELECT pg_advisory_xact_lock(724040)");
     await tx.query(`CREATE TABLE IF NOT EXISTS hosted_drive_scan (
       folder_id text PRIMARY KEY, cursor text, leased_until timestamptz, lease_token text
-    );
-    CREATE TABLE IF NOT EXISTS hosted_drive_import (
+    )`);
+    await tx.query(`CREATE TABLE IF NOT EXISTS hosted_drive_import (
       file_id text PRIMARY KEY, revision text NOT NULL, resume_id text NOT NULL REFERENCES private_resumes(id),
       candidate_id text NOT NULL REFERENCES records(id)
-    );
-    ALTER TABLE hosted_drive_scan ENABLE ROW LEVEL SECURITY;
-    ALTER TABLE hosted_drive_import ENABLE ROW LEVEL SECURITY;
-    REVOKE ALL ON TABLE hosted_drive_scan, hosted_drive_import FROM PUBLIC, anon, authenticated;`);
+    )`);
+    if (db.mode === "postgres") {
+      await tx.query("ALTER TABLE hosted_drive_scan ENABLE ROW LEVEL SECURITY");
+      await tx.query("ALTER TABLE hosted_drive_import ENABLE ROW LEVEL SECURITY");
+      await tx.query("REVOKE ALL ON TABLE hosted_drive_scan, hosted_drive_import FROM PUBLIC, anon, authenticated");
+    }
   });
 }
 
@@ -109,14 +111,14 @@ export async function downloadDrivePdf(token: string, file: DrivePdfFile, signal
   return bytes;
 }
 
-async function importFile(db: Database, folder: string, token: string, file: DrivePdfFile) {
+async function importFile(db: Database, folder: string, token: string, file: DrivePdfFile, deadline: AbortSignal) {
   const revision = drivePdfRevision(file);
   if (!revision) return;
   if ((await db.query("SELECT 1 FROM hosted_drive_import WHERE file_id=$1 AND revision=$2", [file.id, revision])).rows.length) {
     await refreshDriveFolder(db, file.id, revision, folder);
     return;
   }
-  const bytes = await downloadDrivePdf(token, file);
+  const bytes = await downloadDrivePdf(token, file, AbortSignal.any([deadline, AbortSignal.timeout(15000)]));
   if (!bytes) return;
   const size = bytes.length;
   const filename = file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 255);
@@ -129,7 +131,7 @@ async function importFile(db: Database, folder: string, token: string, file: Dri
   }
   const meta = extractMetadata(filename, text);
   await db.transaction(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["drive-resume:" + file.id]);
+    if (db.mode === "postgres") await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["drive-resume:" + file.id]);
     const prior = (await tx.query<{ revision: string; resume_id: string; candidate_id: string }>(
       "SELECT revision,resume_id,candidate_id FROM hosted_drive_import WHERE file_id=$1", [file.id],
     )).rows[0];
@@ -166,12 +168,22 @@ export type DriveScanResult = {
   filesChecked: number;
 };
 
+export function configuredResumeDrive() {
+  const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID?.trim();
+  const serviceAccount = process.env.TALENTOR_HOSTED_DRIVE_SERVICE_ACCOUNT_JSON;
+  const oauth = process.env.TALENTOR_HOSTED_DRIVE_OAUTH_JSON ||
+    (serviceAccount ? undefined : process.env.TALENTOR_JOB_DRIVE_OAUTH_JSON);
+  const credentials = oauth || serviceAccount;
+  return folder && credentials ? { folder, credentials, oauth: Boolean(oauth) } : null;
+}
+
 export async function scanHostedDrive(db: Database): Promise<DriveScanResult> {
-  const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
-  const oauth = process.env.TALENTOR_HOSTED_DRIVE_OAUTH_JSON;
-  const credentials = oauth || process.env.TALENTOR_HOSTED_DRIVE_SERVICE_ACCOUNT_JSON;
-  if (!folder || !credentials) return { status: "not_configured", filesChecked: 0 };
-  if (!folderIdPattern.test(folder)) throw new Error("Invalid hosted Drive folder");
+  const configuration = configuredResumeDrive();
+  if (!configuration) return { status: "not_configured", filesChecked: 0 };
+  const { folder, credentials, oauth } = configuration;
+  if (!folderIdPattern.test(folder) || folder === process.env.TALENTOR_JOB_DRIVE_FOLDER_ID?.trim()) {
+    throw new Error("Résumé intake requires its own Drive folder.");
+  }
   const lease = randomUUID();
   const scan = (await db.query<{ cursor: string | null }>(`
     INSERT INTO hosted_drive_scan(folder_id,leased_until,lease_token) VALUES($1,now()+interval '4 minutes',$2)
@@ -181,16 +193,17 @@ export async function scanHostedDrive(db: Database): Promise<DriveScanResult> {
   if (!scan) return { status: "already_running", filesChecked: 0 };
   let cursor = scan.cursor;
   let filesChecked = 0;
+  const deadline = AbortSignal.timeout(40000);
   try {
-    const token = await accessToken(credentials, Boolean(oauth));
+    const token = await accessToken(credentials, oauth, AbortSignal.any([deadline, AbortSignal.timeout(10000)]));
     const query = new URLSearchParams({
       q: "'" + folder + "' in parents and trashed=false and mimeType='application/pdf'",
-      fields: "nextPageToken,files(id,name,size,md5Checksum)", pageSize: "10",
+      fields: "nextPageToken,files(id,name,size,md5Checksum)", pageSize: "3",
       supportsAllDrives: "true", includeItemsFromAllDrives: "true",
       ...(cursor ? { pageToken: cursor } : {}),
     });
     const response = await fetch(driveFiles + "?" + query, {
-      headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000),
+      headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.any([deadline, AbortSignal.timeout(15000)]),
     });
     if (response.status === 400 && cursor) {
       cursor = null;
@@ -199,7 +212,8 @@ export async function scanHostedDrive(db: Database): Promise<DriveScanResult> {
     if (!response.ok) throw new Error("Drive listing failed");
     const page = drivePageSchema.parse(await response.json());
     for (const file of page.files) {
-      await importFile(db, folder, token, file);
+      deadline.throwIfAborted();
+      await importFile(db, folder, token, file, deadline);
       filesChecked++;
     }
     cursor = page.nextPageToken ?? null;

@@ -5,6 +5,7 @@ import { openDb, migrate } from "../src/db.js";
 import { listDiscoveryJobs } from "../src/discovery-jobs.js";
 import { discoveryMetrics } from "../src/discovery-metrics.js";
 import { scanJobDrive } from "../src/job-drive.js";
+import { initializeHostedDriveIntake, scanHostedDrive } from "../src/hosted-drive.js";
 
 function samplePdf() {
   const stream = "BT /F1 14 Tf 50 750 Td (Job Title: Platform Engineer) Tj 0 -24 Td (Company: Example Labs) Tj 0 -24 Td (Location: Singapore) Tj ET";
@@ -28,7 +29,7 @@ function samplePdf() {
   return Buffer.from(pdf);
 }
 
-test("Drive PDFs become reviewable Leads and are counted without duplicate imports", async (t) => {
+test("Drive job PDFs go directly to Jobs without duplicate imports", async (t) => {
   const db = await openDb(true);
   t.after(() => db.close());
   await migrate(db);
@@ -62,12 +63,57 @@ test("Drive PDFs become reviewable Leads and are counted without duplicate impor
   assert.equal((await scanJobDrive(db)).imported, 0);
   assert.equal(downloads, 3);
 
-  const results = await listDiscoveryJobs(db, { stage: "discovered", provider: "drive" });
+  const results = await listDiscoveryJobs(db, { stage: "all", provider: "drive" });
   assert.equal(results.total, 1);
   assert.equal(results.jobs[0].data.title, "Platform Engineer");
   assert.equal(results.jobs[0].data.company, "Example Labs");
   assert.equal(results.jobs[0].data.location, "Singapore");
-  assert.equal(results.jobs[0].data.vacancyConfirmed, false);
-  assert.equal((await discoveryMetrics(db)).counts.discovered, 1);
+  assert.equal(results.jobs[0].data.vacancyConfirmed, true);
+  assert.equal(results.jobs[0].data.workflowStage, "confirmed");
+  assert.equal((await listDiscoveryJobs(db, { stage: "discovered", provider: "drive" })).total, 0);
+  assert.equal((await discoveryMetrics(db)).counts.confirmed, 1);
   assert.deepEqual((await discoveryMetrics(db)).sources, [{ source: "Google Drive", count: 1 }]);
+});
+
+test("the résumé folder can reuse Drive OAuth and saves one candidate with its PDF", async (t) => {
+  const db = await openDb(true);
+  t.after(() => db.close());
+  await migrate(db);
+  await initializeHostedDriveIntake(db);
+  process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID = "sample-resume-folder";
+  process.env.TALENTOR_JOB_DRIVE_OAUTH_JSON = JSON.stringify({
+    client_id: "resume-test.apps.googleusercontent.com", client_secret: "test", refresh_token: "test",
+  });
+  t.after(() => {
+    delete process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
+    delete process.env.TALENTOR_JOB_DRIVE_OAUTH_JSON;
+  });
+
+  const pdf = samplePdf();
+  const file = {
+    id: "sample-resume-file", name: "Sample Candidate.pdf", size: String(pdf.length),
+    md5Checksum: createHash("md5").update(pdf).digest("hex"),
+  };
+  let downloads = 0;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input);
+    if (url.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "test", expires_in: 3600 });
+    assert.equal(url.hostname, "www.googleapis.com");
+    if (url.searchParams.get("alt") === "media") {
+      downloads++;
+      return new Response(new Uint8Array(pdf));
+    }
+    assert.match(url.searchParams.get("q") ?? "", /sample-resume-folder.*application\/pdf/);
+    return Response.json({ files: [file] });
+  });
+
+  assert.deepEqual(await scanHostedDrive(db), { status: "completed", filesChecked: 1 });
+  assert.deepEqual(await scanHostedDrive(db), { status: "completed", filesChecked: 1 });
+  const { rows } = await db.query(`
+    SELECT c.data->>'source' AS source, r.data->>'filename' AS filename, octet_length(p.bytes) AS bytes
+    FROM records c JOIN records r ON r.id=c.data->>'resumeId'
+    JOIN private_resumes p ON p.id=r.id WHERE c.kind='candidate' AND r.kind='resume'
+  `);
+  assert.deepEqual(rows, [{ source: "private_drive", filename: file.name, bytes: pdf.length }]);
+  assert.equal(downloads, 1);
 });

@@ -1310,6 +1310,29 @@ button.candidate-skill-tag.is-more-btn:hover {
 }
  
 .agent-sourced-evidence { display: grid; gap: 14px; margin-bottom: 18px; }
-.agent-sourced-evidence .workspace-record-row > details { width: 100%; }
-.agent-sourced-evidence summary { cursor: pointer; }
-.agent-sourced-evidence details > .agent-match-evidence { margin-block: 12px; }
+.agent-sourced-evidence button.agent-sourced-trigger {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  text-align: start;
+}
+.agent-sourced-evidence .agent-sourced-trigger:focus-visible {
+  outline: 2px solid var(--accent-bg);
+  outline-offset: 4px;
+}
+.agent-sourced-body { grid-column: 1 / -1; min-width: 0; }
+.agent-sourced-body > a { display: inline-block; margin-top: 12px; }
+@media (max-width: 600px) {
+  .agent-sourced-evidence button.agent-sourced-trigger { grid-template-columns: minmax(0, 1fr); }
+  .agent-sourced-trigger .agent-result-actions { min-width: 0; }
+  .agent-sourced-trigger .candidate-row-caret { margin-inline-start: auto; }
+}

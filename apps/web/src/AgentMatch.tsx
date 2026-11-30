@@ -84,7 +84,7 @@ type LinkedInMatch = {
   profile: { sourceUrl: string; name: string; headline: string; location?: string; openToWork?: boolean | null };
   assessment: {
     recommended: boolean;
-    coverage: { required: number; supportedRequired: number };
+    coverage: Pick<Candidate["coverage"], "required" | "supportedRequired" | "preferred" | "supportedPreferred">;
     checks: Parameters<typeof LinkedInEvidence>[0]["checks"];
   };
 };
@@ -1296,20 +1296,58 @@ function JobAgentReview({
         <section className="agent-sourced-evidence" aria-label="LinkedIn profile evidence">
           <h2>LinkedIn profile evidence</h2>
           <ul className="workspace-record-list">
-            {view.linkedInMatches?.map(({ source_id, profile, assessment }) => (
-              <li className="workspace-record-row" key={source_id}>
-                <details>
-                  <summary>
-                    <strong>{profile.name}</strong>
-                    <span> · {assessment.coverage.supportedRequired}/{assessment.coverage.required} required criteria supported</span>
-                  </summary>
-                  {profile.headline && <p>{profile.headline}</p>}
-                  <p>{profile.openToWork === true ? "Open to work" : profile.openToWork === false ? "Not marked open to work" : "Availability unknown"}</p>
-                  <LinkedInEvidence checks={assessment.checks} />
-                  <a href={profile.sourceUrl} target="_blank" rel="noreferrer">Open LinkedIn profile</a>
-                </details>
-              </li>
-            ))}
+            {view.linkedInMatches?.map(({ source_id, profile, assessment }) => {
+              const rowId = "linkedin:" + source_id;
+              const expanded = candidateId === rowId;
+              const evidenceId = "match-linkedin-evidence-" + encodeURIComponent(source_id);
+              const { required, preferred } = assessment.coverage;
+              const availability = profile.openToWork === true
+                ? "Open to work"
+                : profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
+              return (
+                <li className="workspace-record-row confirmed-record-row agent-result-row" key={source_id}>
+                  <button
+                    type="button"
+                    className="agent-sourced-trigger"
+                    aria-expanded={expanded}
+                    aria-controls={evidenceId}
+                    aria-label={(expanded ? "Hide evidence for " : "View evidence for ") + profile.name}
+                    onClick={() => setCandidateId(expanded ? "" : rowId)}
+                  >
+                    <span className="list-card-lead">
+                      <PersonInitialsAvatar name={profile.name} />
+                      <span className="workspace-record-copy">
+                        <span className="agent-candidate-title-row">
+                          <strong>{profile.name}</strong>
+                          <span className={"agent-recommendation-pill " + (assessment.recommended ? "is-recommended" : "is-review")}>
+                            {assessment.recommended && <Check size={12} weight="bold" aria-hidden="true" />}
+                            {assessment.recommended ? "Recommended" : "Needs review"}
+                          </span>
+                        </span>
+                        {profile.headline && <small>{profile.headline}</small>}
+                        <small>{availability}</small>
+                      </span>
+                    </span>
+                    <span className="workspace-record-actions agent-result-actions">
+                      {(required > 0 || preferred > 0) && (
+                        <span className="agent-row-metrics">
+                          <EvidenceCoverage coverage={assessment.coverage} />
+                        </span>
+                      )}
+                      <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
+                    </span>
+                  </button>
+                  <div className="agent-sourced-body" id={evidenceId} hidden={!expanded}>
+                    {expanded && (
+                      <>
+                        <LinkedInEvidence checks={assessment.checks} />
+                        <a href={profile.sourceUrl} target="_blank" rel="noreferrer">Open LinkedIn profile</a>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
@@ -1622,5 +1660,25 @@ function JobAgentReview({
         </div>
       )}
     </section>
+  );
+}
+
+function EvidenceCoverage({ coverage }: { coverage: LinkedInMatch["assessment"]["coverage"] }) {
+  const { required, supportedRequired, preferred, supportedPreferred } = coverage;
+  if (!required && !preferred) return null;
+
+  return (
+    <>
+      <span className="agent-metric-col" aria-label={`${supportedRequired} of ${required} required criteria supported`}>
+        <small>Required</small>
+        <span className="agent-metric-value"><strong>{supportedRequired}</strong><span>of {required}</span></span>
+      </span>
+      {preferred > 0 && (
+        <span className="agent-metric-col" aria-label={`${supportedPreferred} of ${preferred} preferred criteria supported`}>
+          <small>Preferred</small>
+          <span className="agent-metric-value"><strong>{supportedPreferred}</strong><span>of {preferred}</span></span>
+        </span>
+      )}
+    </>
   );
 }

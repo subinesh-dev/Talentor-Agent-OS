@@ -175,11 +175,12 @@ export async function scanJobDrive(db: Database) {
           provider: "drive",
           source: "Google Drive",
           sourceUrl: "https://drive.google.com/file/d/" + file.id + "/view",
-          workflowStage: "discovered",
-          vacancyConfirmed: false,
+          workflowStage: "confirmed",
+          vacancyConfirmed: true,
+          confirmedAt: new Date().toISOString(),
           classification: "confidential",
         }), fingerprint]);
-        if (record.rows.length) await audit(tx, "job-discovery", "job.drive_imported", id, "Job description PDF added to Leads");
+        if (record.rows.length) await audit(tx, "job-discovery", "job.drive_imported", id, "Job description PDF added directly to Jobs");
         return record.rows.length > 0;
       });
       if (inserted) imported++;
