@@ -25,9 +25,15 @@ test("production French search is manual, bounded, and retains all LinkedIn avai
   assert.equal(await enqueueCandidateSearches(db), 0);
   await assert.rejects(saveAutoCandidateSearch(db, "drive-job:operations-manager", search), /Confirm this job/);
   await db.query("UPDATE records SET data=data || '{\"vacancyConfirmed\":true}'::jsonb WHERE id=$1", ["drive-job:operations-manager"]);
+  const criteria = { mustHaves: ["French language proficiency"], niceToHaves: ["Inventory management"] };
+  await db.query("INSERT INTO job_match_scorecards (job_id, revision, criteria) VALUES ($1, 3, $2)", [
+    "drive-job:operations-manager", JSON.stringify(criteria),
+  ]);
   await saveAutoCandidateSearch(db, "drive-job:operations-manager", search);
   await saveAutoCandidateSearch(db, "drive-job:operations-manager", search);
-  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_runs")).rows[0].count, 1);
+  assert.deepEqual((await db.query("SELECT scorecard_revision, criteria FROM candidate_sourcing_runs")).rows, [
+    { scorecard_revision: 3, criteria },
+  ]);
 
   let fetches = 0;
   const fetcher: typeof fetch = async (input, init) => {

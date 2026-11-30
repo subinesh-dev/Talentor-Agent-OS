@@ -4,8 +4,8 @@ import { z } from "zod";
 import { requireRole } from "./auth.js";
 import { agentServerEnabled, config } from "./config.js";
 import type { Database } from "./db.js";
-import { buildCandidateSearch, frenchRequirement, isFrenchRequirement, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
-import { assessLinkedInCandidate } from "./candidate-sourcing-match.js";
+import { buildCandidateSearch, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
+import { assessLinkedInCandidate, compareLinkedInAssessments } from "./candidate-sourcing-match.js";
 
 import { confirmedMatchJob, currentScorecard, draftJobScorecard, initializeMatchScorecards } from "./job-match-scorecard.js";
 
@@ -63,17 +63,16 @@ export async function initializeCandidateSourcing(db: Database) {
       await tx.query(statement);
     }
     if (db.mode === "postgres") await tx.query("REVOKE ALL ON TABLE candidate_sourcing_runs,candidate_sourcing_results,talent_drive_stages FROM anon,authenticated");
-    if (hostedAutoSourcing()) {
-      await tx.query("ALTER TABLE candidate_sourcing_runs ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS pending_profiles jsonb");
-      await tx.query("ALTER TABLE candidate_sourcing_results ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT ''");
-      await tx.query("CREATE UNIQUE INDEX IF NOT EXISTS candidate_sourcing_search_key ON candidate_sourcing_runs(job_id,search_key) WHERE search_key<>''");
-      await tx.query("ALTER TABLE candidate_sourcing_runs DROP CONSTRAINT IF EXISTS candidate_sourcing_runs_job_id_scorecard_revision_key");
-      await tx.query("CREATE TABLE IF NOT EXISTS candidate_sourcing_settings (job_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, filters jsonb NOT NULL, enabled boolean NOT NULL, search_key text NOT NULL)");
-      await tx.query("CREATE TABLE IF NOT EXISTS candidate_sourcing_clock (id boolean PRIMARY KEY, minute timestamptz NOT NULL)");
-      await tx.query("ALTER TABLE candidate_sourcing_settings ENABLE ROW LEVEL SECURITY");
-      await tx.query("ALTER TABLE candidate_sourcing_clock ENABLE ROW LEVEL SECURITY");
-      await tx.query("REVOKE ALL ON TABLE candidate_sourcing_settings,candidate_sourcing_clock FROM PUBLIC" + (db.mode === "postgres" ? ",anon,authenticated" : ""));
-    }
+    await tx.query("ALTER TABLE candidate_sourcing_runs ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS pending_profiles jsonb");
+    await tx.query("ALTER TABLE candidate_sourcing_results ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT ''");
+    await tx.query("CREATE UNIQUE INDEX IF NOT EXISTS candidate_sourcing_search_key ON candidate_sourcing_runs(job_id,search_key) WHERE search_key<>''");
+    await tx.query("ALTER TABLE candidate_sourcing_runs DROP CONSTRAINT IF EXISTS candidate_sourcing_runs_job_id_scorecard_revision_key");
+    await tx.query("CREATE UNIQUE INDEX IF NOT EXISTS candidate_sourcing_legacy_revision ON candidate_sourcing_runs(job_id,scorecard_revision) WHERE search_key=''");
+    await tx.query("CREATE TABLE IF NOT EXISTS candidate_sourcing_settings (job_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, filters jsonb NOT NULL, enabled boolean NOT NULL, search_key text NOT NULL)");
+    await tx.query("CREATE TABLE IF NOT EXISTS candidate_sourcing_clock (id boolean PRIMARY KEY, minute timestamptz NOT NULL)");
+    await tx.query("ALTER TABLE candidate_sourcing_settings ENABLE ROW LEVEL SECURITY");
+    await tx.query("ALTER TABLE candidate_sourcing_clock ENABLE ROW LEVEL SECURITY");
+    await tx.query("REVOKE ALL ON TABLE candidate_sourcing_settings,candidate_sourcing_clock FROM PUBLIC" + (db.mode === "postgres" ? ",anon,authenticated" : ""));
   });
 }
 
@@ -87,6 +86,7 @@ export async function enqueueCandidateSearches(db: Database) {
       AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
       AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
       AND jsonb_array_length(s.criteria->'mustHaves')>0
+      AND NOT EXISTS (SELECT 1 FROM candidate_sourcing_settings a WHERE a.job_id=r.id)
       AND NOT EXISTS (SELECT 1 FROM candidate_sourcing_runs q WHERE q.job_id=r.id AND q.scorecard_revision=s.revision)
     ORDER BY r.created_at,r.id LIMIT 1
   `)).rows;
@@ -118,7 +118,7 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         AND ${confirmedMatchJob}
         AND (
           EXISTS (SELECT 1 FROM candidate_sourcing_settings s WHERE s.job_id=q.job_id AND s.enabled AND s.search_key=q.search_key)
-          ${production ? "" : "OR (q.search_key='' AND q.scorecard_revision=(SELECT max(revision) FROM job_match_scorecards WHERE job_id=q.job_id))"}
+          ${production ? "" : "OR (q.search_key='' AND NOT EXISTS (SELECT 1 FROM candidate_sourcing_settings s WHERE s.job_id=q.job_id) AND q.scorecard_revision=(SELECT max(revision) FROM job_match_scorecards WHERE job_id=q.job_id))"}
         )
       ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED
     `)).rows[0];
@@ -172,11 +172,11 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         if (profile.openToWork === true) openProfiles++;
         const assessment = assessLinkedInCandidate(profile,run.criteria);
         await tx.query(`
-          INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision${production ? ",search_key" : ""})
-          VALUES($1,$2,$3,$4,$5${production ? ",$6" : ""})
+          INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision,search_key)
+          VALUES($1,$2,$3,$4,$5,$6)
           ON CONFLICT(job_id,source_id) DO UPDATE SET profile=EXCLUDED.profile,assessment=EXCLUDED.assessment,
-            scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now()${production ? ",search_key=EXCLUDED.search_key" : ""}
-        `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision,...(production ? [run.search_key] : [])]);
+            scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now(),search_key=EXCLUDED.search_key
+        `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision,run.search_key]);
       }
       const diagnostics = JSON.stringify({method:httpStatus ? (run.remote_id ? "result check" : "new search") : run.diagnostics?.method,
         httpStatus:httpStatus ?? run.diagnostics?.httpStatus, durationMs:Date.now()-started,
@@ -278,12 +278,7 @@ export async function saveAutoCandidateSearch(db: Database, jobId: string, filte
     const language = (filters.language ?? "").trim() || (filters.french ? "French" : "");
     const requireFrench = Boolean(filters.french || /\bfrench\b/i.test(language));
     const scorecard = await currentScorecard(tx, jobId) ?? draftJobScorecard(job.data);
-    const criteria = {
-      ...scorecard.criteria,
-      mustHaves: requireFrench && !scorecard.criteria.mustHaves.some(isFrenchRequirement)
-        ? [...scorecard.criteria.mustHaves, frenchRequirement]
-        : scorecard.criteria.mustHaves,
-    };
+    const { criteria } = scorecard;
     const params = buildCandidateSearch({ title: filters.title }, { criteria }, requireFrench, filters.location);
     const savedFilters = {
       title: filters.title,
@@ -372,12 +367,24 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       `, [pageSize + 1, (page - 1) * pageSize]);
       return res.json({ candidates: rows.slice(0, pageSize), nextLeadsPage: rows.length > pageSize ? page + 1 : null });
     }
-    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics${hostedAutoSourcing() ? ',q.search_key' : ''},r.data->>'title' AS title,r.data->>'company' AS company
+    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics,q.search_key,r.data->>'title' AS title,r.data->>'company' AS company
       FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id ORDER BY q.created_at DESC LIMIT 100`)).rows;
+    const jobId = req.query.jobId === undefined ? null : validId.parse(req.query.jobId);
     const candidates = (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,
       (SELECT max(revision) FROM job_match_scorecards WHERE job_id=c.job_id) AS current_revision
       FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
-      WHERE r.data->>'vacancyConfirmed'='true' ORDER BY c.updated_at DESC LIMIT 250`)).rows;
+      WHERE ${confirmedMatchJob} AND ($1::text IS NULL OR c.job_id=$1)
+      ORDER BY c.updated_at DESC,c.source_id LIMIT 250`, [jobId])).rows;
+    if (jobId && candidates.length) {
+      const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
+      if (!job) return res.status(404).json({ error: "Confirmed job not found." });
+      const scorecard = await currentScorecard(db, jobId) ?? draftJobScorecard(job.data);
+      for (const candidate of candidates) {
+        candidate.assessment = assessLinkedInCandidate(candidate.profile, scorecard.criteria);
+        candidate.current_revision = scorecard.revision;
+      }
+      candidates.sort(compareLinkedInAssessments);
+    }
     const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
     const drive = folder && devSourcing() ? (await db.query(`
       SELECT c.id,c.data->>'name' AS name,c.data->>'title' AS title,

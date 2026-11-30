@@ -9,7 +9,7 @@ import { automaticMatchOutput, ensureHostedJobOutputs, readAgentMatch, requestAg
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
-import { editJobScorecard, scorecardEdit } from "./job-match-scorecard.js";
+import { confirmedMatchJob, currentScorecard, draftJobScorecard, editJobScorecard, scorecardEdit } from "./job-match-scorecard.js";
 import { candidateSourcingRoutes } from "./candidate-sourcing.js";
 import { recruiterWorkspaceRoutes } from "./recruiter-workspace.js";
 import { jobShortlistRoutes } from "./job-shortlist.js";
@@ -1060,6 +1060,15 @@ export function createApp(
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     await requestAgentScorecard(db, z.string().min(1).max(150).parse(req.params.id));
     res.status(202).json({ queued: true });
+  });
+  app.get("/api/jobs/:id/match-scorecard", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    await ensureHostedJobOutputs(db);
+    const jobId = z.string().min(1).max(150).parse(req.params.id);
+    const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
+    if (!job) return res.status(404).json({ error: "Confirmed job not found." });
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await currentScorecard(db, jobId) ?? draftJobScorecard(job.data));
   });
   app.put("/api/jobs/:id/match-scorecard", async (req, res) => {
     await ensureHostedJobOutputs(db);

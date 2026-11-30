@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, CaretDown, ChatCircleText, Clock, ListBullets, PaperPlaneTilt, Sparkle } from "@phosphor-icons/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, CaretDown, ChatCircleText, Clock, ListBullets } from "@phosphor-icons/react";
 import { api } from "./api";
 import { DiscoveryChat } from "./DiscoveryChat";
+import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
 import { JobDetails } from "./MatchRecords";
 import { LinkedInCandidatesList } from "./CandidateRecords";
 import "./discovery-chat.css";
@@ -78,6 +79,8 @@ export function TalentSourcing({
   const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[] }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const activeJobId = selectedJobId || jobs[0]?.id || "";
+  const latestLoad = useRef(0);
 
   useEffect(() => {
     if (!selectedJobId && jobs.length > 0) {
@@ -85,15 +88,26 @@ export function TalentSourcing({
     }
   }, [jobs, selectedJobId]);
 
-  async function load() {
-    try { setData(await api("/talent-sourcing")); setError(""); }
-    catch (cause) { setError((cause as Error).message); }
-  }
+  const load = useCallback(async () => {
+    const request = ++latestLoad.current;
+    try {
+      const result = await api("/talent-sourcing" + (activeJobId ? "?jobId=" + encodeURIComponent(activeJobId) : ""));
+      if (latestLoad.current === request) {
+        setData(result);
+        setError("");
+      }
+    } catch (cause) {
+      if (latestLoad.current === request) setError((cause as Error).message);
+    }
+  }, [activeJobId]);
   useEffect(() => {
     void load();
     const timer = window.setInterval(() => { void load(); }, 15000);
-    return () => window.clearInterval(timer);
-  }, []);
+    return () => {
+      window.clearInterval(timer);
+      latestLoad.current++;
+    };
+  }, [load]);
 
   async function retry(run: Run) {
     setBusy(run.id);
@@ -102,15 +116,11 @@ export function TalentSourcing({
     finally { setBusy(""); }
   }
 
-  const activeJobId = selectedJobId || jobs[0]?.id || "";
   const selectedJob = jobs.find(job => job.id === activeJobId);
-  const frenchEvidence = (candidate: Result) => candidate.assessment.checks.some(check =>
-    check.verdict === "supported" && check.references.some(reference => reference.section === "Languages"),
-  );
   const settings = data?.autoSettings?.find(item => item.job_id === activeJobId);
-  const candidates = (data?.candidates.filter(candidate => candidate.job_id === activeJobId && (!settings || candidate.search_key === settings.search_key)) ?? [])
-    .sort((a, b) => Number(b.assessment.recommended) - Number(a.assessment.recommended)
-      || Number(frenchEvidence(b)) - Number(frenchEvidence(a)));
+  const candidates = data?.candidates.filter(candidate =>
+    candidate.job_id === activeJobId && (!settings || candidate.search_key === settings.search_key),
+  ) ?? [];
   const selectedRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
   const latestRun = settings ? selectedRuns.find(run => run.search_key === settings.search_key) : selectedRuns[0];
   const isWorking = latestRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(latestRun.status) : false;
@@ -399,7 +409,6 @@ export function TalentSourcing({
   );
 }
 
-type AutoChatMessage = { role: "user" | "assistant"; text: string };
 const LANGUAGE_OPTIONS = ["Any", "English", "French", "Mandarin", "Malay", "Tamil", "Japanese", "Korean", "German", "Spanish"];
 
 function extractFromJd(job: JobRecord): AutoFilters {
@@ -450,10 +459,16 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [chatOpen, setChatOpen] = useState(true);
-  const [chatInput, setChatInput] = useState("");
-  const [chatBusy, setChatBusy] = useState(false);
-  const [chatMessages, setChatMessages] = useState<AutoChatMessage[]>([]);
+  const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
+  const [scorecardError, setScorecardError] = useState("");
+  const jobId = job.id;
+  useEffect(() => {
+    let active = true;
+    api("/jobs/" + encodeURIComponent(jobId) + "/match-scorecard")
+      .then((updated: JobScorecard) => { if (active) setScorecard(updated); })
+      .catch((cause: Error) => { if (active) setScorecardError(cause.message); });
+    return () => { active = false; };
+  }, [jobId]);
   const enabled = settings?.enabled ?? false;
   const valid = Boolean(filters.title.trim() && filters.location.trim());
 
@@ -479,56 +494,7 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
     finally { setBusy(false); }
   }
 
-  async function sendChat(event: React.FormEvent) {
-    event.preventDefault();
-    const prompt = chatInput.trim();
-    if (!prompt || chatBusy) return;
-    setChatBusy(true);
-    setMessage("");
-    setChatMessages(prev => [...prev, { role: "user", text: prompt }]);
-    setChatInput("");
-    try {
-      const lang = (filters.language ?? "").trim();
-      const result = await api("/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/chat", "POST", {
-        message: prompt,
-        currentFilters: {
-          title: filters.title.trim() || "Candidate",
-          location: filters.location.trim() || "Singapore",
-          french: Boolean(filters.french || /\bfrench\b/i.test(lang)),
-          language: lang,
-          skills: (filters.skills ?? "").trim(),
-          experience: (filters.experience ?? "").trim(),
-          notes: (filters.notes ?? "").trim(),
-        },
-      }) as { reply?: string; settings?: AutoSettings };
-      if (result.settings?.filters) {
-        setFilters({
-          title: result.settings.filters.title,
-          location: result.settings.filters.location,
-          french: result.settings.filters.french,
-          language: result.settings.filters.language ?? (result.settings.filters.french ? "French" : ""),
-          skills: result.settings.filters.skills ?? "",
-          experience: result.settings.filters.experience ?? "",
-          notes: result.settings.filters.notes ?? "",
-        });
-      }
-      setChatMessages(prev => [...prev, { role: "assistant", text: result.reply || "Search preferences updated." }]);
-      await onSaved();
-    } catch (cause) {
-      setChatMessages(prev => [...prev, { role: "assistant", text: (cause as Error).message || "Could not update search preferences." }]);
-    } finally {
-      setChatBusy(false);
-    }
-  }
-
   const activeLanguage = (filters.language ?? "").trim() || (filters.french ? "French" : "");
-  const prefSummary = [
-    filters.title,
-    filters.location,
-    filters.experience,
-    filters.skills,
-    activeLanguage ? `Lang: ${activeLanguage}` : "",
-  ].filter(Boolean).join(" · ");
 
   return <section className="panel intake-search-settings" aria-label="Auto intake controls">
     <div className="section-heading">
@@ -548,9 +514,19 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
         <span>Search preferences</span>
         <CaretDown size={15} aria-hidden="true" />
       </summary>
-      {prefSummary && (
-        <p className="muted intake-pref-summary-line">Searching for: {prefSummary}</p>
+      {scorecardError ? <p role="alert">{scorecardError}</p> : (
+        <JobRequirementsPanel job={job} jobId={jobId} scorecard={scorecard} onSaved={updated => {
+          setScorecard(updated);
+          void onSaved();
+        }} />
       )}
+    </details>
+
+    <details className="intake-preferences-dropdown">
+      <summary>
+        <span>LinkedIn targeting</span>
+        <CaretDown size={15} aria-hidden="true" />
+      </summary>
       <form className="intake-search-fields" onSubmit={event => {
         event.preventDefault();
         void save(enabled, filters);
@@ -560,12 +536,6 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
         </label>
         <label>Location
           <input value={filters.location} maxLength={100} required onChange={event => setFilters({ ...filters, location: event.target.value })} />
-        </label>
-        <label>Skills &amp; keywords
-          <input value={filters.skills ?? ""} maxLength={300} placeholder="e.g. Python, React, ERP" onChange={event => setFilters({ ...filters, skills: event.target.value })} />
-        </label>
-        <label>Experience / seniority
-          <input value={filters.experience ?? ""} maxLength={100} placeholder="e.g. 5+ years, Senior" onChange={event => setFilters({ ...filters, experience: event.target.value })} />
         </label>
         <div className="intake-lang-wrap">
           <button
@@ -601,58 +571,11 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
             </div>
           )}
         </div>
-        <label className="intake-notes-field">Additional preference notes
-          <input value={filters.notes ?? ""} maxLength={400} placeholder="e.g. Robotics or manufacturing background preferred" onChange={event => setFilters({ ...filters, notes: event.target.value })} />
-        </label>
-        <button type="submit" className="secondary intake-save-btn" disabled={busy || !valid}>Save preferences</button>
+        <button type="submit" className="secondary intake-save-btn" disabled={busy || !valid}>Save targeting</button>
       </form>
     </details>
 
-    <div className="intake-ai-chat">
-      <div className="intake-ai-chat-head">
-        <span className="intake-ai-chat-title">
-          <Sparkle size={16} aria-hidden="true" />
-          <strong>AI preference inbox</strong>
-        </span>
-        <button type="button" className="secondary" onClick={() => setChatOpen(v => !v)}>
-          {chatOpen ? "Hide" : "Open"}
-        </button>
-      </div>
-      {chatOpen && (
-        <>
-          {chatMessages.length > 0 ? (
-            <ul className="intake-ai-chat-log" aria-live="polite">
-              {chatMessages.map((entry, idx) => (
-                <li key={idx} className={"intake-ai-chat-msg is-" + entry.role}>
-                  <span>{entry.text}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="muted intake-ai-chat-hint">
-              Tell the AI how to refine candidate search preferences (e.g. “Focus on senior engineers in Singapore with 5+ years in robotics and Python”).
-            </p>
-          )}
-          <form className="intake-ai-chat-form" onSubmit={sendChat}>
-            <input
-              type="text"
-              value={chatInput}
-              maxLength={1000}
-              disabled={chatBusy}
-              aria-label="Update search preferences with AI"
-              placeholder="Describe the candidate preferences you want to change…"
-              onChange={event => setChatInput(event.target.value)}
-            />
-            <button type="submit" className="primary" disabled={chatBusy || !chatInput.trim()}>
-              <PaperPlaneTilt size={16} aria-hidden="true" />
-              <span>{chatBusy ? "Updating…" : "Apply"}</span>
-            </button>
-          </form>
-        </>
-      )}
-    </div>
-
-    {completed && <p className="muted">This search is complete. Change the preferences to queue another search.</p>}
+    {completed && <p className="muted">This search is complete. Save targeting after editing criteria to queue a new search while Auto intake is on.</p>}
     {message && <p role="status">{message}</p>}
   </section>;
 }
