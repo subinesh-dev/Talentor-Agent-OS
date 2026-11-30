@@ -59,7 +59,7 @@ test("dev Match Evidence shows LinkedIn evidence with an empty résumé index an
   assert.equal(details?.linkedInMatches?.[0].profile.openToWork, false);
   assert.equal(details?.linkedInMatches?.[0].assessment.recommended, false);
   assert.deepEqual(details?.linkedInMatches?.[0].assessment.checks.map(check => [check.criterion, check.verdict]), [
-    ["Inventory management", "not_found"],
+    ["Inventory management", "unassessable"],
     ["French language proficiency", "supported"],
   ]);
 });
