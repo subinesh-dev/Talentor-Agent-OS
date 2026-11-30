@@ -1061,7 +1061,6 @@ export function createApp(
     await requestAgentScorecard(db, z.string().min(1).max(150).parse(req.params.id));
     res.status(202).json({ queued: true });
   });
-<<<<<<< HEAD
   app.post("/api/jobs/:id/agent-match/rerun", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
     await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
@@ -1073,7 +1072,7 @@ export function createApp(
     );
     void matchConfirmedJob(db, randomUUID(), jobId).catch((err) => console.warn("Agent match rerun failed:", err?.message));
     res.status(202).json({ queued: true });
-=======
+  });
   app.get("/api/jobs/:id/match-scorecard", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     await ensureHostedJobOutputs(db);
@@ -1082,7 +1081,6 @@ export function createApp(
     if (!job) return res.status(404).json({ error: "Confirmed job not found." });
     res.setHeader("Cache-Control", "no-store");
     return res.json(await currentScorecard(db, jobId) ?? draftJobScorecard(job.data));
->>>>>>> 8e9ad853184b95d10a403ca7d635ca768b5ae633
   });
   app.put("/api/jobs/:id/match-scorecard", async (req, res) => {
     await ensureHostedJobOutputs(db);

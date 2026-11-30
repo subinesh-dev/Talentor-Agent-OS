@@ -117,7 +117,8 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         AND (q.lease_until IS NULL OR q.lease_until<now())
         AND ${confirmedMatchJob}
         AND (
-          EXISTS (SELECT 1 FROM candidate_sourcing_settings s WHERE s.job_id=q.job_id AND s.enabled AND s.search_key=q.search_key)
+          (q.status='processing' AND q.pending_profiles IS NOT NULL)
+          OR EXISTS (SELECT 1 FROM candidate_sourcing_settings s WHERE s.job_id=q.job_id AND s.enabled AND s.search_key=q.search_key)
           ${production ? "" : "OR (q.search_key='' AND NOT EXISTS (SELECT 1 FROM candidate_sourcing_settings s WHERE s.job_id=q.job_id) AND q.scorecard_revision=(SELECT max(revision) FROM job_match_scorecards WHERE job_id=q.job_id))"}
         )
       ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED
@@ -158,8 +159,8 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
     if (body.status === "completed" && body.row_count === 0 && body.data == null) body.data = [];
     if (body.status !== "completed" || body.truncated || !Array.isArray(body.data)) throw new Error("Mindcase search did not return complete results.");
     const rows = body.data.slice(0,25);
-    const limit = production ? 10 : 25;
-    const remaining = production ? rows.slice(limit) : [];
+    const limit = 25;
+    const remaining: unknown[] = [];
     let validProfiles = Number(run.diagnostics?.validProfiles ?? 0);
     let openProfiles = Number(run.diagnostics?.openProfiles ?? 0);
     await db.transaction(async tx => {
