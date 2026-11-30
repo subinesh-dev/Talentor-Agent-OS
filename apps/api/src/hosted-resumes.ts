@@ -37,7 +37,7 @@ export async function indexHostedResume(db: Database, config?: RunnableConfig) {
       "FROM private_resumes p JOIN records r ON r.id=p.id AND r.kind='resume'",
       "JOIN records c ON c.id=r.data->>'candidateId' AND c.kind='candidate' AND (c.data->>'consent'='true' OR EXISTS (SELECT 1 FROM hosted_drive_import d WHERE d.candidate_id=c.id AND d.resume_id=p.id))",
       "LEFT JOIN hosted_resume_ingest s ON s.resume_id=p.id",
-      "WHERE (s.resume_id IS NULL OR (s.state='processing' AND s.lease_until<now())) AND " + hostedResumeInScope("$2"),
+      "WHERE (s.resume_id IS NULL OR (s.state='processing' AND (s.lease_until IS NULL OR s.lease_until<now()))) AND " + hostedResumeInScope("$2"),
       "ORDER BY COALESCE(r.data->>'sourceDriveFolderId'=$1::text,false) DESC, p.created_at, p.id LIMIT 1 FOR UPDATE OF p SKIP LOCKED",
     ].join(" "), [process.env.TALENTOR_HOSTED_DRIVE_PRIORITY_FOLDER_ID || null, activeHostedDriveFolder()]);
     const row = rows[0];

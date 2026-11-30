@@ -1,6 +1,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowClockwise,
   ArrowLeft,
   Briefcase,
   CaretDown,
@@ -463,6 +464,7 @@ export function AgentMatch({
   const [showRequirements, setShowRequirements] = useState(false);
   const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [rerunning, setRerunning] = useState(false);
   const [stuck, setStuck] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -556,6 +558,25 @@ export function AgentMatch({
                     </select>
                     <CaretDown size={14} weight="bold" className="agent-match-job-selector-caret" aria-hidden="true" />
                   </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={!available || rerunning}
+                    onClick={async () => {
+                      if (rerunning) return;
+                      setRerunning(true);
+                      try {
+                        await api("/jobs/" + encodeURIComponent(job.id) + "/agent-match/rerun", "POST");
+                        setReloadNonce((value) => value + 1);
+                      } catch {
+                        // Retry state will reflect any failure on next poll.
+                      } finally {
+                        setRerunning(false);
+                      }
+                    }}
+                  >
+                    <ArrowClockwise size={15} aria-hidden="true" /> {rerunning ? "Rerunning…" : "Rerun"}
+                  </button>
                   <button
                     type="button"
                     className="secondary"

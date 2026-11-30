@@ -5,7 +5,7 @@ import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import { scanJobDrive } from "./job-drive.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
-import { automaticMatchOutput, ensureHostedJobOutputs, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { automaticMatchOutput, ensureHostedJobOutputs, matchConfirmedJob, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
@@ -1059,6 +1059,18 @@ export function createApp(
     await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     await requestAgentScorecard(db, z.string().min(1).max(150).parse(req.params.id));
+    res.status(202).json({ queued: true });
+  });
+  app.post("/api/jobs/:id/agent-match/rerun", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
+    await ensureHostedJobOutputs(db);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const jobId = z.string().min(1).max(150).parse(req.params.id);
+    await db.query(
+      "INSERT INTO hosted_job_outputs(job_id) VALUES($1) ON CONFLICT(job_id) DO UPDATE SET match_version=NULL,lease_token=NULL,lease_until=NULL " +
+      "WHERE hosted_job_outputs.lease_token IS NULL OR hosted_job_outputs.lease_until<=now()",
+      [jobId],
+    );
+    void matchConfirmedJob(db, randomUUID(), jobId).catch((err) => console.warn("Agent match rerun failed:", err?.message));
     res.status(202).json({ queued: true });
   });
   app.put("/api/jobs/:id/match-scorecard", async (req, res) => {

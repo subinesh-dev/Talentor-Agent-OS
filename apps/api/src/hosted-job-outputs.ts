@@ -35,7 +35,7 @@ export function ensureHostedJobOutputs(db: Database) {
 const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || COALESCE(max(i.indexed_at)::text,'') || " +
   "CASE WHEN $1::text IS NULL THEN '' ELSE ':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) END AS version " +
   "FROM indexed_resume i WHERE $1::text IS NULL OR i.hash IN (" + scopedIndexedResumes + ")";
-const useRequiredCoverage = () => agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
+const useRequiredCoverage = () => true;
 const matchPrefix = (folder: string | null) => {
   const version = folder ? (process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? "evidence-v12:" : "evidence-v11:") + folder + ":" : "evidence-v7:";
   return useRequiredCoverage() ? version + "required-coverage-v1:" : version;
@@ -203,6 +203,11 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
     const ranked = previousMatchOrder(verified);
     const fullySupported = ranked.filter(meetsRequiredCriteria).length;
     const result = useRequiredCoverage() ? rankRecommendations(verified, reviewedLimit) : null;
+    const needsReviewList = result
+      ? (result.recommended.length === 0 && result.needsReview.length === 0 && ranked.length > 0
+          ? ranked.slice(0, reviewedLimit)
+          : result.needsReview)
+      : [];
     const selected = result?.recommended ?? ranked.filter(({ criteria }) => criteria.some(({ score }) => (score ?? 0) >= 6)).slice(0, reviewedLimit);
     const summarize = (candidate: typeof verified[number]) => ({ ...candidate, summary: summarizeVerifiedMatch(candidate) });
     const selection = selected.map(summarize);
@@ -218,7 +223,7 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
     const output = {
       scorecardRevision: scorecard.revision, indexed: job.indexed, reviewed: ranked.length,
       fullySupported, matches: selection,
-      ...(result ? { needsReview: result.needsReview.map(summarize), recommendedCount: result.recommendedCount, needsReviewCount: result.needsReviewCount } : {}),
+      ...(result ? { needsReview: needsReviewList.map(summarize), recommendedCount: result.recommendedCount, needsReviewCount: needsReviewList.length } : {}),
       activity: [...activity, { step: "save", count: selection.length, durationMs: null }],
     };
     const saveReport = "UPDATE hosted_job_outputs SET agent_match=$3,match_version=$4,matching=$5,matched_at=now(),lease_until=NULL,lease_token=NULL WHERE job_id=$1 AND lease_token=$2";
