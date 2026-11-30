@@ -206,7 +206,10 @@ export async function saveResumeVectors(
 }
 
 export async function extractPdf(bytes: Buffer) {
+  // Vercel must load the bundled worker and canvas runtime before PDF.js.
+  const worker = process.env.VERCEL === "1" ? await import("pdf-parse/worker") : undefined;
   const { PDFParse } = await import("pdf-parse");
+  if (worker) PDFParse.setWorker(worker.getData());
   const parser = new PDFParse({
     data: new Uint8Array(bytes),
     isEvalSupported: false,

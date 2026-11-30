@@ -39,7 +39,7 @@
       ]
     },
     "api/discovery-recovery.ts": {
-      "includeFiles": "apps/api/migrations/**",
+      "includeFiles": "{apps/api/migrations/**,node_modules/@napi-rs/canvas/**,node_modules/@napi-rs/canvas-linux-x64-gnu/**}",
       "maxDuration": 60
     }
   },

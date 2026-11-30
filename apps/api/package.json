@@ -19,13 +19,14 @@
     "hono": "4.13.22",
     "multer": "^2.0.2",
     "pg": "^8.16.3",
-    "zod": "^4.1.12"
+    "zod": "^4.1.12",
+    "@napi-rs/canvas": "0.1.80",
+    "pdf-parse": "2.4.5"
   },
   "devDependencies": {
     "@huggingface/transformers": "3.8.1",
     "@types/express": "^5.0.3",
     "@types/multer": "^2.0.0",
-    "@types/pg": "^8.15.5",
-    "pdf-parse": "2.4.5"
+    "@types/pg": "^8.15.5"
   }
 }
