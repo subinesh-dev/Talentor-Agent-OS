@@ -950,12 +950,8 @@ export class AgentManager {
     agent.setRotation(0);                     // facing into the office (+z)
     this.scene.add(agent.root);
 
-    // The controller asks the room before each step whether somebody is standing
-    // where it is about to walk, so people queue instead of walking through each
-    // other (see crowd.js).
-    const controller = new AgentController(agent, this.nav,
-      (walker, ux, uz) => wayBlocked(walker, this._people(), ux, uz),
-      () => this._people());
+    // Agents pass freely through each other without collision or blocking.
+    const controller = new AgentController(agent, this.nav, null, null);
     const rec = {
       agent, controller, desk: null, coatHook: null, couchSeat: null, book: null,
       // Which couch that seat is a cushion of. Remembered alongside the seat, for the
@@ -2641,7 +2637,9 @@ export class AgentManager {
   _claimDesk(rec) {
     if (rec.desk) return rec.desk;
     const free = (this.props.desks ?? []).filter((d) => !d.occupiedBy);
-    const desk = pick(free);
+    const desk = rec.agent.id === 'coordinator'
+      ? (free.find((d) => d.standing || d.id === 'desk-4') ?? pick(free))
+      : (pick(free.filter((d) => !d.standing && d.id !== 'desk-4')) ?? pick(free));
     if (!desk) return null;
     desk.occupiedBy = rec.agent.id;
     rec.desk = desk;
@@ -2976,7 +2974,6 @@ export class AgentManager {
     // has moved and before anything is drawn, means no behaviour has to be
     // careful and no overlap ever reaches the screen.
     this.spots.prune(dt, (id) => this.agents.get(id)?.agent.position ?? null);
-    resolveOverlaps(this._people(), this.nav);
 
     // Bodies are sorted; now the labels above them. A queue standing correctly
     // a shoulder apart still paints an illegible block of overlapping name

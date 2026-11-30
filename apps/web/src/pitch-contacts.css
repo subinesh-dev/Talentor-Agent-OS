@@ -1,0 +1,347 @@
+.pitch-contacts {
+  margin-bottom: 1rem;
+}
+
+.pitch-contacts-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.pitch-contacts-toolbar .candidate-source-tabs {
+  flex-shrink: 0;
+}
+
+.pitch-contacts-toolbar select {
+  flex: 1 1 220px;
+  width: auto;
+  min-width: 180px;
+  height: 40px;
+  margin: 0;
+  padding: 0 40px 0 12px;
+  box-sizing: border-box;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.5L6 8L9.5 4.5' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+  background-size: 12px 12px;
+}
+
+.pitch-contacts-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.pitch-contacts-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 40px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.pitch-history {
+  border-top: 1px solid var(--border, #77829a66);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+
+.pitch-history h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+
+.pitch-history small {
+  font-weight: normal;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.pitch-history-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.pitch-history-list li {
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--border, #77829a66);
+  overflow-wrap: anywhere;
+}
+
+.pitch-history-list li > div {
+  display: flex;
+  gap: 0.5rem 1rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.pitch-history-list p {
+  margin: 0.25rem 0 0;
+}
+
+.pitch-chat-draft {
+  display: grid;
+  gap: 0.4rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pitch-mail-thread {
+  border: 1px solid var(--line, #77829a66);
+  border-radius: 6px;
+  margin-top: 1rem;
+  overflow: hidden;
+  padding: 0;
+}
+
+.pitch-mail-messages {
+  display: block;
+  padding: 1rem;
+}
+
+.pitch-mail-reply,
+.pitch-mail-reply-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pitch-mail-reply-status {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.pitch-mail-reply {
+  width: fit-content;
+  margin-top: 0.45rem;
+  margin-left: auto;
+  padding: 0.22rem 0.55rem;
+  min-height: 26px;
+  height: auto;
+  font-size: 0.78rem;
+  gap: 0.3rem;
+}
+
+.pitch-mail-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid var(--line, #77829a66);
+}
+
+.pitch-mail-meta {
+  display: grid;
+  gap: 0.15rem;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.pitch-mail-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.45rem;
+  min-width: 0;
+  min-height: 22px;
+}
+
+.pitch-mail-meta-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted, #64748b);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+input.pitch-mail-subject-inline,
+:root[data-talent-theme] input.pitch-mail-subject-inline {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 22px;
+  line-height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink, inherit);
+}
+
+.pitch-mail-to-value {
+  font-size: 0.85rem;
+  color: var(--muted, #64748b);
+  overflow-wrap: anywhere;
+}
+
+.pitch-mail-refresh-btn,
+:root[data-talent-theme] .pitch-mail-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #64748b);
+  box-shadow: none;
+}
+
+.pitch-mail-refresh-btn:hover:not(:disabled),
+:root[data-talent-theme] .pitch-mail-refresh-btn:hover:not(:disabled) {
+  color: var(--ink, #111318);
+  background: transparent;
+}
+
+.pitch-mail-messages {
+  min-height: 20rem;
+  max-height: 40rem;
+  overflow-y: auto;
+}
+
+.pitch-mail-messages > p {
+  margin: 0 0 0.75rem;
+}
+
+.pitch-mail-thread .pitch-history-list {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.pitch-mail-thread .pitch-history-list li {
+  width: fit-content;
+  min-width: min(82%, 44rem);
+  max-width: 92%;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid var(--line, #77829a66);
+  border-radius: 6px;
+  background: var(--wash, color-mix(in srgb, var(--ink, #111318) 4%, transparent));
+}
+
+.pitch-mail-thread .pitch-history-list li p {
+  white-space: pre-wrap;
+}
+
+.pitch-mail-thread .pitch-history-list li[data-direction="sent"] {
+  justify-self: end;
+  background: var(--wash, color-mix(in srgb, var(--ink, #111318) 6%, transparent));
+}
+
+.pitch-mail-thread .pitch-history-list li[data-direction="received"] {
+  width: 88%;
+  max-width: 94%;
+}
+
+.pitch-mail-thread .pitch-history-list li p {
+  max-width: none;
+  width: 100%;
+}
+
+.pitch-mail-thread .pitch-history-list li a,
+:root[data-talent-theme] .pitch-mail-thread .pitch-history-list li a {
+  color: var(--ink, #111318);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.pitch-mail-thread .pitch-history-list li a:hover {
+  text-decoration: underline;
+}
+
+.pitch-mail-compose {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem 1rem;
+  border-top: 1px solid var(--line, #77829a66);
+  margin: 0;
+}
+
+.pitch-mail-compose label {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.pitch-mail-compose input,
+.pitch-mail-compose textarea {
+  width: 100%;
+  margin: 0;
+}
+
+.pitch-mail-compose textarea {
+  min-height: 78px;
+}
+
+.pitch-mail-footer,
+.pitch-mail-send-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.pitch-mail-ai-bar {
+  display: flex;
+  align-items: center;
+  flex: 1 1 320px;
+  min-width: 0;
+  gap: 0.5rem;
+}
+
+.pitch-mail-ai-bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  height: 40px;
+}
+
+.pitch-mail-ai-bar button,
+.pitch-mail-send-actions button {
+  height: 40px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.pitch-mail-status-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.pitch-mail-status-row p,
+.pitch-mail-footer p {
+  margin: 0;
+}
+
+.pitch-mail-send-actions {
+  margin-inline-start: auto;
+}
+
+.pitch-mail-send-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+@media (max-width: 950px) {
+  .pitch-contacts-toolbar {
+    flex-wrap: wrap;
+  }
+}

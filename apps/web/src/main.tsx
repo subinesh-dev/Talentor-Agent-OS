@@ -53,6 +53,7 @@ import { AgentMatch } from "./AgentMatch";
 import { JobPostsPage } from "./RecruitmentPostPreview";
 import { JobPostComposer } from "./JobPostComposer";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
+import { PitchContacts } from "./PitchContacts";
 import { pageLabel } from "./job-page-labels";
 import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
 import { LoadingLanding } from "./LoadingLanding";
@@ -400,6 +401,22 @@ function App() {
         { id: "sketch-rose", label: "Sketch Rose", swatch: "#e11d48" },
         { id: "sketch-indigo", label: "Sketch Indigo", swatch: "#4f46e5" },
         { id: "sketch-slate", label: "Sketch Slate", swatch: "#475569" },
+      ],
+    },
+    {
+      id: "tahoe",
+      label: "macOS Tahoe",
+      colors: [
+        { id: "tahoe-glass", label: "Liquid Glass", swatch: "#0ea5e9" },
+        { id: "tahoe-alpine", label: "Alpine Mist", swatch: "#14b8a6" },
+        { id: "tahoe-obsidian", label: "Obsidian Glass", swatch: "#18181b" },
+        { id: "tahoe-cobalt", label: "Tahoe Cobalt", swatch: "#2563eb" },
+        { id: "tahoe-iris", label: "Iris Frost", swatch: "#6366f1" },
+        { id: "tahoe-coral", label: "Sierra Coral", swatch: "#f97316" },
+        { id: "tahoe-rose", label: "Rose Quartz", swatch: "#ec4899" },
+        { id: "tahoe-pine", label: "Pine Canopy", swatch: "#10b981" },
+        { id: "tahoe-amber", label: "Golden Hour", swatch: "#eab308" },
+        { id: "tahoe-slate", label: "Glacier Slate", swatch: "#64748b" },
       ],
     },
   ] as const;
@@ -771,6 +788,16 @@ function App() {
                           !r.data.retiredDiscoveryProvider &&
                           JSON.stringify(r.data).toLowerCase().includes(filter.toLowerCase()),
                       ).length
+                    : (tab === "In verification" || tab === "Pending jobs")
+                    ? data.records.filter(
+                        (r) =>
+                          r.kind === "job" &&
+                          !r.data.removedByRecruiter &&
+                          !r.data.retiredDiscoveryProvider &&
+                          r.data.workflowStage === "verification" &&
+                          !r.data.vacancyConfirmed &&
+                          r.data.agencyRestrictionStatus !== "agency_restricted",
+                      ).length
                     : jobsPageCount;
                   return count !== null ? (
                     <span className="discovery-count-badge pending">{count} jobs</span>
@@ -964,7 +991,9 @@ function App() {
           {page === "Job Discovery" && (
             <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} />
           )}
-          {workflow === "candidates" && page === "Talent Intake" && <TalentSourcing records={data.records} />}
+          {workflow === "candidates" && page === "Talent Intake" && (
+            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} />
+          )}
           {page === "Job posts" && (
             <section className="panel separate-app-notice">
               <p>We are going to build this as a separate application, so please wait.</p>
@@ -1099,7 +1128,7 @@ function App() {
             ) : null;
             return (
             <>
-              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
+              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
                 <section className="panel separate-app-notice">
                   <p>We are going to build this as a separate application, so please wait.</p>
                   <button type="button" className="primary" onClick={() => go("Dashboard")}>
@@ -1107,8 +1136,18 @@ function App() {
                   </button>
                 </section>
               ) : workflow === "match" && tab === "Suggested matches" ? <MatchRecords key={tab} view={tab} initialJobId={matchEntryJobId} records={data.records} accountId={user.id} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} onMatchSaved={refresh} api={api} vectorSearchAvailable={!!data.connections.resumeVectorMatchAvailable} /> : <section className="panel list-records-panel">
-                {workflow === "jobs" && (tab === "Discovered jobs" || tab === "In verification" || tab === "Pending jobs") ? (
-                  <DiscoveryMonitor key={tab} api={api} saved={refresh} refreshTrigger={data.records.filter(r => r.kind === "job").map(r => `${r.id}:${r.data?.contactEmail ?? ""}:${r.data?.contactProfileUrl ?? ""}:${r.data?.title ?? ""}:${r.data?.workflowStage ?? ""}:${r.data?.vacancyConfirmed ?? ""}`).join("|")} onRecord={r => {setSelected({...r,kind:"job"}); setModal("record");}} view={tab === "Discovered jobs" ? "review" : "verification"} headerLeft={jobStageTabs} onJobCount={setJobsPageCount} />
+                {workflow === "jobs" && tab === "Discovered jobs" ? (
+                  <DiscoveryMonitor key={tab} api={api} saved={refresh} refreshTrigger={data.records.filter(r => r.kind === "job").map(r => `${r.id}:${r.data?.contactEmail ?? ""}:${r.data?.contactProfileUrl ?? ""}:${r.data?.title ?? ""}:${r.data?.workflowStage ?? ""}:${r.data?.vacancyConfirmed ?? ""}`).join("|")} onRecord={r => {setSelected({...r,kind:"job"}); setModal("record");}} view="review" headerLeft={jobStageTabs} onJobCount={setJobsPageCount} />
+                ) : workflow === "jobs" && (tab === "In verification" || tab === "Pending jobs") ? (
+                  <PitchContacts
+                    records={data.records}
+                    headerLeft={jobStageTabs}
+                    onDetails={(record) => {setSelected(record);setModal("record");}}
+                    onMove={async (record) => {
+                      await api("/discovery/jobs/" + encodeURIComponent(record.id) + "/confirm", "POST", {});
+                      await refresh();
+                    }}
+                  />
                 ) : workflow === "jobs" && tab === "Clients" ? (
                   <div className="separate-app-notice">
                     <p>We are going to build this as a separate application, so please wait.</p>

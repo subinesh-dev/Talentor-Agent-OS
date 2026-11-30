@@ -156,7 +156,7 @@ export function validateRecord(kind: string, input: Record<string, unknown>) {
   if (kind === "client" || kind === "candidate")
     z.string().min(2).max(200).parse(d.name);
   if (kind === "candidate") {
-    z.email().parse(d.email);
+    if (d.email) z.email().parse(d.email);
     d.consent = bool(d.consent);
     if (!d.consent) fail("Candidate consent must be recorded before import");
     d.skills = list(d.skills);

@@ -187,8 +187,24 @@ export function mountTalentorWorld({
   };
 
   const initialSize = getSize();
-  const renderer = createRenderer({ canvas });
+  const resolution = (width, height, moving) => {
+    const pixels = moving ? 850_000 : 2_000_000;
+    return Math.min(window.devicePixelRatio || 1, moving ? 0.82 : 1.5, Math.sqrt(pixels / (width * height)));
+  };
+  const renderer = createRenderer({ canvas, pixelRatio: resolution(initialSize.w, initialSize.h, false) });
   renderer.setSize(initialSize.w, initialSize.h, false);
+  renderer.shadowMap.autoUpdate = false;
+  let shadowAt = -Infinity;
+  let framesSinceShadow = 0;
+  let lightAt = -Infinity;
+  let moveUntil = 0;
+  let cameraDragging = false;
+  let interactionQuality = false;
+  const requestInteraction = () => { moveUntil = performance.now() + 220; };
+  const updateResolution = (w, h) => {
+    const ratio = resolution(w, h, interactionQuality);
+    if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+  };
 
   const scene = new THREE.Scene();
   const reflections = createReflectionEnvironment(renderer);
@@ -252,6 +268,71 @@ export function mountTalentorWorld({
   const selectionHelper = new THREE.BoxHelper(new THREE.Object3D(), 0x7dd3fc);
   selectionHelper.visible = false;
   root.add(selectionHelper);
+
+  const selectedPathGroup = new THREE.Group();
+  selectedPathGroup.visible = false;
+  root.add(selectedPathGroup);
+  const pathMaterial = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+  });
+  let lastPathSignature = "";
+
+  const updateSelectedPath = () => {
+    const rec = selectedAgentId ? manager.agents.get(selectedAgentId) : null;
+    const trail = rec?.controller?.pathTrail?.();
+    const isAhead = Boolean(trail?.ahead?.length);
+    const pts = isAhead
+      ? [rec.agent.position, ...trail.ahead]
+      : (trail?.behind?.length >= 2 ? trail.behind : null);
+
+    if (!rec || !pts || pts.length < 2) {
+      if (selectedPathGroup.visible) {
+        selectedPathGroup.visible = false;
+        lastPathSignature = "";
+      }
+      return;
+    }
+
+    const sig = `${selectedAgentId}:${isAhead ? 1 : 0}:` +
+      pts.map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)}`).join("|");
+    if (sig === lastPathSignature && selectedPathGroup.visible) return;
+    lastPathSignature = sig;
+
+    while (selectedPathGroup.children.length) {
+      const child = selectedPathGroup.children.pop();
+      child.geometry?.dispose?.();
+    }
+
+    pathMaterial.color.setHex(rec.agent.color ?? 0x38bdf8);
+    pathMaterial.opacity = isAhead ? 0.85 : 0.45;
+
+    const y = 0.06;
+    const width = 0.14;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.02) continue;
+      const seg = new THREE.Mesh(new THREE.PlaneGeometry(len + width * 0.5, width), pathMaterial);
+      seg.rotation.x = -Math.PI / 2;
+      seg.rotation.z = -Math.atan2(dz, dx);
+      seg.position.set((a.x + b.x) / 2, y, (a.z + b.z) / 2);
+      selectedPathGroup.add(seg);
+    }
+
+    const end = pts[pts.length - 1];
+    const targetRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.30, 20), pathMaterial);
+    targetRing.rotation.x = -Math.PI / 2;
+    targetRing.position.set(end.x, y + 0.005, end.z);
+    selectedPathGroup.add(targetRing);
+
+    selectedPathGroup.visible = true;
+  };
 
   let objectEditMode = false;
   let selectedObjectKey = null;
@@ -362,6 +443,7 @@ export function mountTalentorWorld({
   const handleResize = () => {
     const { w, h, aspect } = getSize();
     updateCameraAspect(camera, aspect);
+    updateResolution(w, h);
     renderer.setSize(w, h, false);
     refreshTags();
   };
@@ -550,6 +632,7 @@ export function mountTalentorWorld({
       const m = movableFromObject(propHits[0].object);
       if (m && raycaster.ray.intersectPlane(floorPlane, floorHit)) {
         draggingMovable = m;
+        canvas.setPointerCapture(e.pointerId);
         dragOffset.set((m.spec.x ?? 0) - floorHit.x, 0, (m.spec.z ?? 0) - floorHit.z);
         controls.enabled = false;
         selectedObjectKey = m.key;
@@ -559,15 +642,24 @@ export function mountTalentorWorld({
     }
   };
 
+  let pendingDrag = null;
   const onPointerMove = (e) => {
-    if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
+    if (press?.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 8) press.moved = true;
+    if (draggingMovable) pendingDrag = e;
+  };
+
+  const updateDrag = (e) => {
     if (!draggingMovable || !updatePointer(e)) return;
     raycaster.setFromCamera(pointer, camera);
     if (raycaster.ray.intersectPlane(floorPlane, floorHit)) {
       const nx = Math.max(1.5, Math.min(ROOM.W - 1.5, floorHit.x + dragOffset.x));
       const nz = Math.max(1.5, Math.min(ROOM.D - 1.5, floorHit.z + dragOffset.z));
-      draggingMovable.spec.x = Math.round(nx * 4) / 4;
-      draggingMovable.spec.z = Math.round(nz * 4) / 4;
+      const x = Math.round(nx * 4) / 4;
+      const z = Math.round(nz * 4) / 4;
+      if (draggingMovable.spec.x === x && draggingMovable.spec.z === z) return;
+      draggingMovable.spec.x = x;
+      draggingMovable.spec.z = z;
       draggingMovable.relocate();
       updateSelectionHelper();
     }
@@ -578,6 +670,10 @@ export function mountTalentorWorld({
     const tap = press;
     press = null;
     if (draggingMovable) {
+      if (tap.moved && e.type !== "pointercancel") updateDrag(e);
+      else if (pendingDrag) updateDrag(pendingDrag);
+      pendingDrag = null;
+      requestInteraction();
       reviseLayout();
       manager.nav.rebuild();
       for (const rec of manager.agents.values()) rec.controller.replan();
@@ -620,9 +716,16 @@ export function mountTalentorWorld({
   let cameraTargetGoal = null;
   controls.addEventListener("start", () => {
     cameraTargetGoal = null;
+    cameraDragging = true;
+    requestInteraction();
+  });
+  controls.addEventListener("end", () => {
+    cameraDragging = false;
+    requestInteraction();
   });
 
   const applyCameraAction = (action) => {
+    requestInteraction();
     if (action.type === "reset") {
       cameraTargetGoal = null;
       frameRoom();
@@ -787,6 +890,21 @@ export function mountTalentorWorld({
     rafId = requestAnimationFrame(animate);
     const dt = Math.min((now - prevTime) / 1000, 0.05);
     prevTime = now;
+    const moving = Boolean(cameraDragging || draggingMovable || cameraTargetGoal || now < moveUntil);
+    if (moving !== interactionQuality) {
+      interactionQuality = moving;
+      const { w, h } = getSize();
+      updateResolution(w, h);
+      if (moving) canvas.dataset.officeMoving = "";
+      else {
+        delete canvas.dataset.officeMoving;
+        shadowAt = -Infinity;
+      }
+    }
+    if (pendingDrag) {
+      updateDrag(pendingDrag);
+      pendingDrag = null;
+    }
 
     manager.update(dt);
     for (const desk of propHandles.desks) desk.update(dt);
@@ -806,9 +924,13 @@ export function mountTalentorWorld({
       ring.scale.setScalar(isSelected ? 1.28 : 1);
       ring.material.opacity = isSelected ? 0.95 : 0.55;
     }
+    updateSelectedPath();
 
-    const nextSun = applyTimeOfDay(lights, worldClock.hours(), theme, scene);
-    applyNightLights(environment.nightLights, nextSun.lampOn ? 1 : 0);
+    if (now - lightAt >= 500) {
+      const nextSun = applyTimeOfDay(lights, worldClock.hours(), theme, scene);
+      applyNightLights(environment.nightLights, nextSun.lampOn ? 1 : 0);
+      lightAt = now;
+    }
 
     if (cameraTargetGoal) {
       const step = reduced ? 1 : Math.min(1, dt * 8);
@@ -830,6 +952,12 @@ export function mountTalentorWorld({
     controls.update();
     clampPan(camera, controls);
     ensureOrbitDepth(camera, controls.target);
+    framesSinceShadow++;
+    if (shadowAt === -Infinity || (framesSinceShadow >= (moving ? 5 : 2) && now - shadowAt >= (moving ? 240 : 90))) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowAt = now;
+      framesSinceShadow = 0;
+    }
     renderer.render(scene, camera);
 
     if (!notifiedReady) {

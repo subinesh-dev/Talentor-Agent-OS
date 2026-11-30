@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CaretDown } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowRight, CaretDown, ChatCircleText, Clock, ListBullets } from "@phosphor-icons/react";
 import { api } from "./api";
+import { DiscoveryChat } from "./DiscoveryChat";
 import { JobDetails } from "./MatchRecords";
 import { LinkedInCandidatesList } from "./CandidateRecords";
 import "./discovery-chat.css";
@@ -27,10 +28,25 @@ const verdicts: Record<string, string> = {
   supported: "Supported", partial: "Partial", not_found: "Evidence missing", unassessable: "Needs review",
 };
 
-export function TalentSourcing({ records }: { records: JobRecord[] }) {
+const intakeModes = [
+  { id: "auto", label: "Auto", description: "View automatic candidate intake and API activity.", icon: Clock },
+  { id: "chat", label: "Chat", description: "Describe the candidates you want to find.", icon: ChatCircleText },
+  { id: "preloaded", label: "Pre-loaded", description: "Choose or edit a saved search prompt.", icon: ListBullets },
+] as const;
+
+export function TalentSourcing({
+  records,
+  saved,
+  onResults,
+}: {
+  records: JobRecord[];
+  saved?: () => Promise<void>;
+  onResults?: () => void;
+}) {
   const jobs = records.filter(({ kind, data }) =>
     kind === "job" && data.vacancyConfirmed && !data.removedByRecruiter && !data.retiredDiscoveryProvider
   );
+  const [mode, setMode] = useState<(typeof intakeModes)[number]["id"] | null>(null);
   const [selectedJobId, setSelectedJobId] = useState("");
   const [showDetails, setShowDetails] = useState(false);
   const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean }>();
@@ -72,8 +88,102 @@ export function TalentSourcing({ records }: { records: JobRecord[] }) {
   const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : isWorking ? "Working" : "Request activity";
   const recommendedCount = candidates.filter(c => c.assessment.recommended).length;
 
+  if (mode === "chat" || mode === "preloaded") {
+    return (
+      <DiscoveryChat
+        api={api}
+        saved={saved ?? (async () => {})}
+        records={records as any}
+        onResults={onResults ?? (() => {})}
+        initialMode={mode}
+        onBack={() => setMode(null)}
+        scope="intake"
+      />
+    );
+  }
+
+  if (mode === null) {
+    const recentRuns = data?.runs?.slice(0, 6) ?? [];
+    return (
+      <div className="discovery-chat-page">
+        <div className="discovery-mode-grid" role="group" aria-label="Candidate intake options">
+          {intakeModes.map(({ id, label, description, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className="discovery-mode-card"
+              onClick={() => setMode(id)}
+            >
+              <span className="discovery-mode-card-top">
+                <Icon size={28} aria-hidden="true" />
+                <ArrowRight size={20} aria-hidden="true" />
+              </span>
+              <strong>{label}</strong>
+              <span>{description}</span>
+            </button>
+          ))}
+        </div>
+        <section className="panel discovery-recent-jobs" aria-labelledby="intake-recent-logs-title">
+          <div className="section-heading">
+            <div className="discovery-recent-heading-title">
+              <h2 id="intake-recent-logs-title">Recently sourced logs</h2>
+              {!data && !error && (
+                <span className="discovery-recent-inline-loading muted" role="status">
+                  <span aria-hidden="true">·</span>
+                  <span>Loading</span>
+                </span>
+              )}
+            </div>
+            {onResults && (
+              <button type="button" className="secondary" onClick={onResults}>View Results</button>
+            )}
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+          {recentRuns.length > 0 ? (
+            <ul className="discovery-recent-list">
+              {recentRuns.map((item) => (
+                <li key={item.id}>
+                  <div className="discovery-recent-item">
+                    <span className="discovery-recent-copy">
+                      <strong>{item.title || "Candidate intake"}</strong>
+                      <span>
+                        {[item.company, statuses[item.status] ?? item.status, item.diagnostics?.returned != null ? `${item.diagnostics.returned} returned` : null]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                  </div>
+                  <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            data && <p className="discovery-recent-status muted">No intake logs recorded yet.</p>
+          )}
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="discovery-chat-shell">
+      <div className="discovery-conversation-header">
+        <div>
+          <Clock size={21} aria-hidden="true" />
+          <h2>Auto intake</h2>
+        </div>
+        <div className="discovery-conversation-actions">
+          <button
+            type="button"
+            className="discovery-header-icon-btn"
+            aria-label="Back to options"
+            title="Back to options"
+            onClick={() => setMode(null)}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
 
       <div className="agent-match-job-controls">

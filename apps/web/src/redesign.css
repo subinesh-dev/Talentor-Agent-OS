@@ -932,7 +932,7 @@ td, .history-row, .team-row { border-color: var(--line); }
   border-color: var(--line);
   color: var(--ink);
 }
-:root[data-talent-theme] .agent-citation { background: rgba(0,0,0,.18); border-color: var(--line); }
+:root[data-talent-theme] .agent-citation { background: transparent; border: 0; }
 :root[data-talent-theme] .agent-ai-sparkle { color: var(--teal); }
 :root[data-talent-theme] .ai-radar-area { fill: color-mix(in srgb, var(--teal) 22%, transparent); stroke: var(--teal); }
 :root[data-talent-theme] .ai-radar-dot.is-good,

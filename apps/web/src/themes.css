@@ -432,6 +432,16 @@
 }
 :root[data-ui-style="sketch"] :is(.discovery-horizontal-list, .workspace-record-list, .dashboard-metrics, .dashboard-charts, .discovery-mode-grid) {
   isolation: isolate;
+  overflow: visible;
+}
+:root[data-ui-style="sketch"] .panel:is(.agent-results, .candidate-records, .list-records-panel, .match-records, .agent-match-jobs-panel, .talent-sourcing) {
+  overflow: visible;
+}
+:root[data-ui-style="sketch"] .workspace-record-list {
+  padding-inline: 4px;
+}
+:root[data-ui-style="sketch"] .workspace-record-row.agent-result-row[aria-expanded="true"] {
+  border-color: var(--line);
 }
 :root[data-ui-style="sketch"] :is(.discovery-job-card, .workspace-record-row, .metric, .vacancy-overview, .chart-panel, .discovery-mode-card) {
   position: relative;
@@ -513,4 +523,108 @@
 :root[data-ui-style="sketch"] input::placeholder,
 :root[data-ui-style="sketch"] textarea::placeholder {
   color: #6e7681;
+}
+
+/* =========================================================
+   7. macOS TAHOE — Liquid Glass (10 variations)
+   ========================================================= */
+:root[data-ui-style="tahoe"] { --ui-corner-radius: 16px; }
+:root[data-ui-style="tahoe"] :is(.panel, .metric, .discovery-job-card, .workspace-record-row) {
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+}
+
+:root[data-talent-theme="tahoe-glass"] {
+  --talent-background-tail: #dbeafe; --ink: #0f172a; --muted: #475569; --teal: #0284c7; --line: rgba(255,255,255,0.65);
+  --glass: rgba(255,255,255,0.62); --glass-strong: rgba(255,255,255,0.86); --glass-soft: rgba(255,255,255,0.52);
+  --wash: rgba(14,165,233,0.08); --input: rgba(255,255,255,0.78);
+  --accent-bg: #0284c7; --accent-ink: #ffffff; --accent-hover: #0369a1; --accent-wash: rgba(2,132,199,0.14);
+  --shadow: 0 12px 32px rgba(15,23,42,0.08), inset 0 1px 0 rgba(255,255,255,0.9);
+  --talent-background: radial-gradient(ellipse at 15% 15%, #bae6fd 0%, transparent 48%), radial-gradient(ellipse at 85% 20%, #e0e7ff 0%, transparent 50%), radial-gradient(ellipse at 50% 90%, #ccfbf1 0%, transparent 50%), linear-gradient(155deg, #f0f9ff, #e0f2fe);
+}
+:root[data-talent-theme="tahoe-alpine"] {
+  --talent-background-tail: #ccfbf1; --ink: #0f2926; --muted: #3f625c; --teal: #0d9488; --line: rgba(255,255,255,0.65);
+  --glass: rgba(255,255,255,0.62); --glass-strong: rgba(255,255,255,0.86); --glass-soft: rgba(255,255,255,0.52);
+  --wash: rgba(13,148,136,0.09); --input: rgba(255,255,255,0.78);
+  --accent-bg: #0d9488; --accent-ink: #ffffff; --accent-hover: #0f766e; --accent-wash: rgba(13,148,136,0.14);
+  --shadow: 0 12px 32px rgba(15,41,38,0.08), inset 0 1px 0 rgba(255,255,255,0.9);
+  --talent-background: radial-gradient(ellipse at 18% 12%, #99f6e4 0%, transparent 46%), radial-gradient(ellipse at 84% 25%, #bae6fd 0%, transparent 50%), linear-gradient(155deg, #f0fdfa, #d9f9f3);
+}
+:root[data-talent-theme="tahoe-obsidian"] {
+  --talent-background-tail: #09090b; --ink: #fafafa; --muted: #a1a1aa; --teal: #38bdf8; --line: rgba(255,255,255,0.14);
+  --glass: rgba(24,24,27,0.68); --glass-strong: rgba(32,32,36,0.9); --glass-soft: rgba(28,28,32,0.6);
+  --wash: rgba(255,255,255,0.08); --input: rgba(18,18,21,0.85);
+  --accent-bg: #38bdf8; --accent-ink: #082f49; --accent-hover: #7dd3fc; --accent-wash: rgba(56,189,248,0.18);
+  --shadow: 0 14px 36px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.14);
+  --talent-background: radial-gradient(ellipse at 20% 15%, #1e293b 0%, transparent 48%), radial-gradient(ellipse at 82% 85%, #18181b 0%, transparent 50%), linear-gradient(155deg, #0f172a, #09090b);
+}
+:root[data-talent-theme="tahoe-cobalt"] {
+  --talent-background-tail: #0f1e3d; --ink: #eff6ff; --muted: #93c5fd; --teal: #60a5fa; --line: rgba(255,255,255,0.16);
+  --glass: rgba(23,37,84,0.62); --glass-strong: rgba(30,48,108,0.88); --glass-soft: rgba(26,42,96,0.56);
+  --wash: rgba(255,255,255,0.1); --input: rgba(15,28,66,0.84);
+  --accent-bg: #3b82f6; --accent-ink: #ffffff; --accent-hover: #60a5fa; --accent-wash: rgba(59,130,246,0.22);
+  --shadow: 0 14px 36px rgba(6,14,38,0.42), inset 0 1px 0 rgba(255,255,255,0.16);
+  --talent-background: radial-gradient(ellipse at 18% 15%, #1d4ed8 0%, transparent 48%), radial-gradient(ellipse at 82% 80%, #0284c7 0%, transparent 48%), linear-gradient(155deg, #172554, #0c1738);
+}
+:root[data-talent-theme="tahoe-iris"] {
+  --talent-background-tail: #1e1b4b; --ink: #eef2ff; --muted: #a5b4fc; --teal: #818cf8; --line: rgba(255,255,255,0.16);
+  --glass: rgba(40,36,92,0.62); --glass-strong: rgba(49,46,112,0.88); --glass-soft: rgba(44,40,102,0.56);
+  --wash: rgba(255,255,255,0.1); --input: rgba(27,24,68,0.84);
+  --accent-bg: #6366f1; --accent-ink: #ffffff; --accent-hover: #818cf8; --accent-wash: rgba(99,102,241,0.22);
+  --shadow: 0 14px 36px rgba(15,12,48,0.42), inset 0 1px 0 rgba(255,255,255,0.16);
+  --talent-background: radial-gradient(ellipse at 78% 16%, #4f46e5 0%, transparent 48%), radial-gradient(ellipse at 20% 82%, #7c3aed 0%, transparent 50%), linear-gradient(155deg, #1e1b4b, #151238);
+}
+:root[data-talent-theme="tahoe-coral"] {
+  --talent-background-tail: #ffedd5; --ink: #2a1810; --muted: #7c513e; --teal: #ea580c; --line: rgba(255,255,255,0.65);
+  --glass: rgba(255,255,255,0.64); --glass-strong: rgba(255,255,255,0.88); --glass-soft: rgba(255,255,255,0.54);
+  --wash: rgba(234,88,12,0.08); --input: rgba(255,255,255,0.82);
+  --accent-bg: #ea580c; --accent-ink: #ffffff; --accent-hover: #c2410c; --accent-wash: rgba(234,88,12,0.14);
+  --shadow: 0 12px 32px rgba(124,45,18,0.09), inset 0 1px 0 rgba(255,255,255,0.9);
+  --talent-background: radial-gradient(ellipse at 18% 15%, #fed7aa 0%, transparent 48%), radial-gradient(ellipse at 85% 22%, #fecdd3 0%, transparent 48%), linear-gradient(155deg, #fff7ed, #ffedd5);
+}
+:root[data-talent-theme="tahoe-rose"] {
+  --talent-background-tail: #fce7f3; --ink: #2b1321; --muted: #7a4963; --teal: #db2777; --line: rgba(255,255,255,0.65);
+  --glass: rgba(255,255,255,0.64); --glass-strong: rgba(255,255,255,0.88); --glass-soft: rgba(255,255,255,0.54);
+  --wash: rgba(219,39,119,0.08); --input: rgba(255,255,255,0.82);
+  --accent-bg: #db2777; --accent-ink: #ffffff; --accent-hover: #be185d; --accent-wash: rgba(219,39,119,0.14);
+  --shadow: 0 12px 32px rgba(131,24,67,0.09), inset 0 1px 0 rgba(255,255,255,0.9);
+  --talent-background: radial-gradient(ellipse at 18% 15%, #fbcfe8 0%, transparent 48%), radial-gradient(ellipse at 85% 22%, #e9d5ff 0%, transparent 48%), linear-gradient(155deg, #fdf2f8, #fce7f3);
+}
+:root[data-talent-theme="tahoe-pine"] {
+  --talent-background-tail: #06281e; --ink: #ecfdf5; --muted: #86efac; --teal: #34d399; --line: rgba(255,255,255,0.15);
+  --glass: rgba(12,56,42,0.64); --glass-strong: rgba(16,72,54,0.88); --glass-soft: rgba(14,64,48,0.56);
+  --wash: rgba(255,255,255,0.09); --input: rgba(8,40,30,0.84);
+  --accent-bg: #10b981; --accent-ink: #022c22; --accent-hover: #34d399; --accent-wash: rgba(16,185,129,0.22);
+  --shadow: 0 14px 36px rgba(2,24,18,0.42), inset 0 1px 0 rgba(255,255,255,0.14);
+  --talent-background: radial-gradient(ellipse at 20% 15%, #047857 0%, transparent 48%), radial-gradient(ellipse at 82% 82%, #0f766e 0%, transparent 50%), linear-gradient(155deg, #064e3b, #04281e);
+}
+:root[data-talent-theme="tahoe-amber"] {
+  --talent-background-tail: #fef3c7; --ink: #291d06; --muted: #785d22; --teal: #d97706; --line: rgba(255,255,255,0.65);
+  --glass: rgba(255,255,255,0.64); --glass-strong: rgba(255,255,255,0.88); --glass-soft: rgba(255,255,255,0.54);
+  --wash: rgba(217,119,6,0.09); --input: rgba(255,255,255,0.82);
+  --accent-bg: #d97706; --accent-ink: #ffffff; --accent-hover: #b45309; --accent-wash: rgba(217,119,6,0.14);
+  --shadow: 0 12px 32px rgba(120,53,15,0.08), inset 0 1px 0 rgba(255,255,255,0.9);
+  --talent-background: radial-gradient(ellipse at 20% 15%, #fde68a 0%, transparent 48%), radial-gradient(ellipse at 85% 22%, #fed7aa 0%, transparent 48%), linear-gradient(155deg, #fffbeb, #fef3c7);
+}
+:root[data-talent-theme="tahoe-slate"] {
+  --talent-background-tail: #e2e8f0; --ink: #0f172a; --muted: #475569; --teal: #475569; --line: rgba(255,255,255,0.7);
+  --glass: rgba(255,255,255,0.66); --glass-strong: rgba(255,255,255,0.9); --glass-soft: rgba(255,255,255,0.56);
+  --wash: rgba(71,85,105,0.08); --input: rgba(255,255,255,0.84);
+  --accent-bg: #334155; --accent-ink: #ffffff; --accent-hover: #1e293b; --accent-wash: rgba(51,65,85,0.12);
+  --shadow: 0 12px 32px rgba(15,23,42,0.08), inset 0 1px 0 rgba(255,255,255,0.92);
+  --talent-background: radial-gradient(ellipse at 20% 15%, #cbd5e1 0%, transparent 48%), linear-gradient(155deg, #f8fafc, #e2e8f0);
+}
+:root[data-talent-theme="tahoe-glass"] input::placeholder,
+:root[data-talent-theme="tahoe-glass"] textarea::placeholder,
+:root[data-talent-theme="tahoe-alpine"] input::placeholder,
+:root[data-talent-theme="tahoe-alpine"] textarea::placeholder,
+:root[data-talent-theme="tahoe-coral"] input::placeholder,
+:root[data-talent-theme="tahoe-coral"] textarea::placeholder,
+:root[data-talent-theme="tahoe-rose"] input::placeholder,
+:root[data-talent-theme="tahoe-rose"] textarea::placeholder,
+:root[data-talent-theme="tahoe-amber"] input::placeholder,
+:root[data-talent-theme="tahoe-amber"] textarea::placeholder,
+:root[data-talent-theme="tahoe-slate"] input::placeholder,
+:root[data-talent-theme="tahoe-slate"] textarea::placeholder {
+  color: #64748b;
 }

@@ -18,6 +18,8 @@ type Props = {
   criteria: SummaryCriterion[];
   summary?: { fit: keyof typeof fitLabels; partialRequired: number; skills: string[] };
   coverage?: { required: number; supportedRequired: number; preferred: number; supportedPreferred: number };
+  showHeader?: boolean;
+  showSummary?: boolean;
 };
 
 function shortAxisLabel(criterion: string): string {
@@ -60,7 +62,7 @@ function manualSummary(name: string, criteria: SummaryCriterion[], score: number
 
 const skillListFormat = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 
-function jobFitSummary({ jobLabel, coverage, criteria, summary }: Pick<Props, "jobLabel" | "coverage" | "criteria" | "summary">) {
+export function jobFitSummary({ jobLabel, coverage, criteria, summary }: Pick<Props, "jobLabel" | "coverage" | "criteria" | "summary">) {
   if (!coverage) return "";
   const { required, supportedRequired, supportedPreferred } = coverage;
   const role = jobLabel || "the selected role";
@@ -193,6 +195,8 @@ export function CandidateAiSummary({
   summary,
   coverage,
   jobLabel,
+  showHeader = true,
+  showSummary = true,
 }: Props) {
   const axes = criteria.slice(0, 5);
   const manual = !coverage && scoreOutOf10 != null;
@@ -201,29 +205,31 @@ export function CandidateAiSummary({
 
   return (
     <section className="agent-ai-summary-card" aria-label="Match Evidence summary">
-      <header className="agent-ai-summary-head">
-        <div className="agent-ai-summary-title">
-          {!manual ? (
-            <AgentAvatar agent="match" size={32} />
-          ) : (
-            <Sparkle size={16} weight="fill" className="agent-ai-sparkle" aria-hidden="true" />
-          )}
-          <div className="agent-ai-summary-byline">
-            <strong>{!manual ? "Match Evidence" : "AI summary"}</strong>
-            <span className="muted">
-              {!manual ? `Job-specific fit · ${candidateName}` : `· ${candidateName}`}
-            </span>
+      {showHeader && (
+        <header className="agent-ai-summary-head">
+          <div className="agent-ai-summary-title">
+            {!manual ? (
+              <AgentAvatar agent="match" size={32} />
+            ) : (
+              <Sparkle size={16} weight="fill" className="agent-ai-sparkle" aria-hidden="true" />
+            )}
+            <div className="agent-ai-summary-byline">
+              <strong>{!manual ? "Match Evidence" : "AI summary"}</strong>
+              <span className="muted">
+                {!manual ? `Job-specific fit · ${candidateName}` : `· ${candidateName}`}
+              </span>
+            </div>
           </div>
-        </div>
-        {totalCount > 0 && (
-          <span className="agent-ai-req-pill">
-            {matchedCount} / {totalCount} requirements
-          </span>
-        )}
-      </header>
+          {totalCount > 0 && (
+            <span className="agent-ai-req-pill">
+              {matchedCount} / {totalCount} requirements
+            </span>
+          )}
+        </header>
+      )}
 
-      {paragraph && <p className="agent-ai-summary-copy">{paragraph}</p>}
-      {manual && <p className="agent-ai-summary-copy">{manualSummary(candidateName, criteria, scoreOutOf10)}</p>}
+      {showSummary && paragraph && <p className="agent-ai-summary-copy">{paragraph}</p>}
+      {showSummary && manual && <p className="agent-ai-summary-copy">{manualSummary(candidateName, criteria, scoreOutOf10)}</p>}
       <div className="agent-ai-summary-grid">
         <div className="agent-ai-subcard">
           <div className="agent-ai-subcard-head">

@@ -104,14 +104,18 @@ export function RecentFetchedJobs({ api, records, onResults }: {
   return (
     <section className="panel discovery-recent-jobs" aria-labelledby="discovery-recent-jobs-title">
       <div className="section-heading">
-        <h2 id="discovery-recent-jobs-title">Recently fetched jobs</h2>
+        <div className="discovery-recent-heading-title">
+          <h2 id="discovery-recent-jobs-title">Recently fetched jobs</h2>
+          {!history && !failed && (
+            <span className="discovery-recent-inline-loading muted" role="status">
+              <span aria-hidden="true">·</span>
+              <CircleNotch size={15} className="chat-spinner" aria-hidden="true" />
+              <span>Loading</span>
+            </span>
+          )}
+        </div>
         <button type="button" className="secondary" onClick={onResults}>View Results</button>
       </div>
-      {!history && !failed && (
-        <p className="discovery-recent-status muted" role="status">
-          <CircleNotch size={18} className="chat-spinner" aria-hidden="true" /> Loading recent jobs…
-        </p>
-      )}
       {failed && (
         <div className="discovery-recent-status" role="status">
           <span>Couldn’t load the latest jobs.</span>

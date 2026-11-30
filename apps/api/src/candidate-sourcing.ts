@@ -121,8 +121,7 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         const profile = normalizeLinkedInCandidate(raw);
         if (!profile) continue;
         validProfiles++;
-        if (profile.openToWork !== true) continue;
-        openProfiles++;
+        if (profile.openToWork === true) openProfiles++;
         const assessment = assessLinkedInCandidate(profile,run.criteria);
         await tx.query(`
           INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision)
@@ -142,9 +141,28 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
 }
 
 export function candidateSourcingRoutes(app: Express, db: Database) {
-  app.get("/api/talent-sourcing", async (_req,res) => {
+  app.get("/api/talent-sourcing", async (req,res) => {
     if (!enabled()) return res.sendStatus(404);
     requireRole(res.locals.user.role,["admin","recruiter"]);
+    if (req.query.leadsPage !== undefined) {
+      const page = z.coerce.number().int().min(1).max(10000).parse(req.query.leadsPage);
+      const pageSize = 100;
+      const { rows } = await db.query(`
+        SELECT source_id, stage, title, company, profile FROM (
+          SELECT DISTINCT ON (c.source_id) c.source_id, c.stage, c.updated_at,
+            r.data->>'title' AS title, r.data->>'company' AS company,
+            c.profile - 'evidence' AS profile
+          FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
+          WHERE r.data->>'vacancyConfirmed'='true'
+            AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
+            AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+          ORDER BY c.source_id, (c.stage = 'confirmed') DESC, c.updated_at DESC, c.job_id
+        ) leads
+        ORDER BY source_id
+        LIMIT $1 OFFSET $2
+      `, [pageSize + 1, (page - 1) * pageSize]);
+      return res.json({ candidates: rows.slice(0, pageSize), nextLeadsPage: rows.length > pageSize ? page + 1 : null });
+    }
     const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics,r.data->>'title' AS title,r.data->>'company' AS company
       FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id ORDER BY q.created_at DESC LIMIT 100`)).rows;
     const candidates = (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,

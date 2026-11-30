@@ -87,7 +87,7 @@
 .match-missing-evidence small { display: block; color: var(--muted); }
 .match-evidence-list .agent-evidence-title-group { flex: 1 1 12rem; min-width: 0; }
 .match-evidence-list .agent-citations-list, .match-evidence-list .agent-evidence-missing { margin: 7px 0 0 17px; }
-.match-evidence-list .agent-citation { padding: 16px 18px 14px; }
+.match-evidence-list .agent-citation { padding: 8px 4px; }
 .candidate-activity-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: end; }
 .candidate-filter-bar, .candidate-filters { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; margin: 0; }
 .candidate-filter-bar .search { min-width: 140px; flex: 1 1 160px; max-width: 220px; align-self: center; }

@@ -667,6 +667,7 @@
 
 .discovery-recent-jobs .section-heading h2 {
   margin: 0;
+  width: auto;
 }
 
 .discovery-recent-list {
@@ -713,6 +714,18 @@
   flex-shrink: 0;
 }
 
+.discovery-recent-heading-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.discovery-recent-inline-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
 .discovery-recent-status {
   display: flex;
   align-items: center;

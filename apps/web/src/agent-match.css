@@ -551,6 +551,7 @@ summary.agent-evidence-heading::after {
 :root[data-talent-theme] .agent-result-row .candidate-profile-details {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(255, 255, 255, 0.16);
+  border-top-color: var(--line);
 }
 .agent-result-row .agent-evidence-card { background: transparent; }
 .agent-ai-summary-card {
@@ -694,7 +695,159 @@ summary.agent-evidence-heading::after {
   transition: transform 140ms ease, background 140ms ease;
 }
 .agent-resume-preview-btn:hover { background: #0f172a; transform: translateX(-50%) translateY(-1px); }
-.candidate-profile-details { grid-column: 1 / -1; }
+.candidate-profile-details { grid-column: 1 / -1; width: 100%; box-sizing: border-box; }
+.candidate-details-structured {
+  display: grid;
+  gap: 14px;
+  padding: 14px 0 4px !important;
+  border: 0 !important;
+  border-top: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+.candidate-details-structured.has-resume {
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 380px);
+  align-items: start;
+  gap: 18px 24px;
+}
+.candidate-details-main {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.candidate-details-resume {
+  min-width: 0;
+}
+@media (max-width: 860px) {
+  .candidate-details-structured.has-resume {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.candidate-meta-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.candidate-meta-grid li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.candidate-meta-grid span,
+.candidate-detail-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.candidate-meta-grid strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.candidate-meta-grid strong[data-present="false"] {
+  color: var(--muted);
+  font-weight: 400;
+}
+.candidate-detail-section {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.candidate-detail-section .agent-ai-summary-copy {
+  margin: 0;
+  max-width: none;
+}
+.candidate-matched-jobs-section { border-bottom: 0; padding-bottom: 0; }
+.candidate-matched-jobs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.candidate-view-more-btn {
+  padding: 5px 12px;
+  min-height: 30px;
+  font-size: 12px;
+}
+.candidate-matched-jobs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.candidate-matched-jobs-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-corner-radius);
+  background: var(--glass-soft, #fafafa);
+}
+.candidate-matched-job-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.candidate-matched-job-copy strong { font-size: 13px; color: var(--ink); }
+.candidate-matched-job-copy span { font-size: 12px; color: var(--muted); }
+.candidate-match-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: var(--ui-corner-radius);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.candidate-match-badge.is-matched { background: var(--wash); color: var(--ink); }
+.candidate-match-badge.is-shortlisted { background: var(--good-bg); color: var(--good); border-color: transparent; }
+.candidate-match-badge.is-pitched { background: var(--accent-wash); color: var(--accent-bg); border-color: transparent; }
+.candidate-profile-preview-box {
+  display: grid;
+  gap: 10px;
+}
+.candidate-profile-preview-placeholder {
+  min-height: 280px;
+  border: 1px dashed var(--line);
+  border-radius: var(--ui-corner-radius);
+  background: var(--glass-soft, #fafafa);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.candidate-profile-preview-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  justify-self: center;
+}
+.candidate-pitch-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.candidate-row-end button {
+  white-space: nowrap;
+}
+.workspace-record-row .recruiter-outreach {
+  grid-column: 1 / -1;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 18px 0 4px;
+}
 .candidate-profile-meta { display: grid; gap: 12px; }
 .candidate-profile-contacts { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }
 .candidate-profile-contacts span { display: inline-flex; align-items: baseline; gap: 6px; }
@@ -706,6 +859,16 @@ summary.agent-evidence-heading::after {
   border-radius: var(--ui-corner-radius);
   font-size: 12.5px;
   background: var(--glass, #fff);
+}
+button.candidate-skill-tag.is-more-btn {
+  cursor: pointer;
+  color: var(--muted);
+  background: var(--wash, #f4f4f5);
+  font-weight: 600;
+}
+button.candidate-skill-tag.is-more-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink);
 }
 .agent-evidence-card:has([data-verdict="supported"]),
 .agent-result-row .agent-evidence-card:has([data-verdict="supported"]) {
@@ -948,13 +1111,13 @@ summary.agent-evidence-heading::after {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 96px;
-  border: 1px solid var(--line);
+  gap: 8px;
+  min-height: 0;
+  border: 0;
   margin-top: 0;
-  padding: 16px 18px 14px;
-  border-radius: var(--ui-corner-radius);
-  background: var(--glass-soft);
+  padding: 8px 4px;
+  border-radius: 0;
+  background: transparent;
 }
 .agent-citation blockquote {
   margin: 0;

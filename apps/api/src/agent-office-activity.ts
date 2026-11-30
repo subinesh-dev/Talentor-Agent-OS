@@ -233,7 +233,7 @@ function deskOfficeWork(agent: DeskAgent, run: Run, spans: Run[], now: number): 
   return { id: run.id, state, motion };
 }
 
-export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, stepLimitReached = false) {
+export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, stepLimitReached = false, rootLimitReached = runs.length >= queryLimit) {
   const result: Partial<Record<AgentId, Activity>> = {};
   const histories = new Map<AgentId, AgentHistory>(agentIds.map(id => [id, { runs: [], steps: [] }]));
   const stepsByTrace = new Map<string, Run[]>();
@@ -355,7 +355,7 @@ export function officeActivitySnapshot(runs: Run[], steps: Run[], now: number, s
       windowStart: new Date(windowStart).toISOString(),
       windowEnd: checkedAt,
       bucketMinutes: bucketMs / 60_000,
-      runLimitReached: runs.length >= queryLimit,
+      runLimitReached: rootLimitReached,
       stepLimitReached,
       agents: Object.fromEntries([...histories].map(([id, history]) => [id, summarizeHistory(history, windowStart, now)])),
     },
@@ -383,12 +383,17 @@ async function readActivity() {
   const common = ["id", "trace_id", "session_id", "name", "status", "start_time", "end_time"];
   const filter = (names: string[]) =>
     "or(" + names.map(name => "eq(name, " + JSON.stringify(name) + ")").join(", ") + ")";
-  const [runs, steps, otherSteps] = await Promise.all([
-    query({ session: Object.values(projects), is_root: true, select: [...common, "app_path", "extra"] }),
+  const roots = (session: string[]) => query({ session, is_root: true, select: [...common, "app_path", "extra"] });
+  // Minute-by-minute Discovery checks should not crowd out the other agents.
+  const [discoveryRuns, otherRuns, steps, otherSteps] = await Promise.all([
+    roots([projects.discovery]),
+    roots([projects.coordinator, projects.drafting, projects.intake, projects.match]),
     query({ session: [projects.intake, projects.match, projects.drafting, projects.coordinator], is_root: false, filter: filter(Object.keys(phases)), select: [...common, "outputs"] }),
     query({ session: [projects.coordinator, projects.discovery, projects.drafting], is_root: false, filter: filter(Object.keys(logSteps)), select: common }),
   ]);
-  return officeActivitySnapshot(runs, [...steps, ...otherSteps], now, steps.length >= queryLimit || otherSteps.length >= queryLimit);
+  return officeActivitySnapshot([...discoveryRuns, ...otherRuns], [...steps, ...otherSteps], now,
+    steps.length >= queryLimit || otherSteps.length >= queryLimit,
+    discoveryRuns.length >= queryLimit || otherRuns.length >= queryLimit);
 }
 
 type Snapshot = Awaited<ReturnType<typeof readActivity>>;

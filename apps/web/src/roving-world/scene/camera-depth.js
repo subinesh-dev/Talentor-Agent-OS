@@ -22,9 +22,13 @@ export function ensureOrbitDepth(camera, target) {
   // room for the pan-height allowance and foreground planting.
   const minimum = CAMERA.frustum / CAMERA.minZoom * Math.tan(CAMERA.maxPolarAngle) + 64;
   const radius = Math.max(distance, minimum);
-  camera.position.set(target.x + dx * radius / distance,
-    target.y + dy * radius / distance, target.z + dz * radius / distance);
+  if (radius - distance > 1e-6) {
+    camera.position.set(target.x + dx * radius / distance,
+      target.y + dy * radius / distance, target.z + dz * radius / distance);
+  }
   // Preserve the room's background depth allowance when moving the eye back.
-  camera.far = radius + 400;
-  camera.updateProjectionMatrix();
+  if (Math.abs(camera.far - (radius + 400)) > 1e-6) {
+    camera.far = radius + 400;
+    camera.updateProjectionMatrix();
+  }
 }

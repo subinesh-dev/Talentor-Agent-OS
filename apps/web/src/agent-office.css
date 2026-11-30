@@ -54,7 +54,8 @@
 .agent-office-tools { position: relative; pointer-events: auto; }
 .agent-office-view-btn { flex: none; }
 .agent-office-view-btn[aria-pressed="true"] { border-color: rgb(255 255 255 / 36%); }
-.agent-office-heading { margin: 0; font: inherit; }
+.agent-office-heading { margin: 0; font: inherit; color: #ffffff; }
+section.agent-office .agent-office-status { color: #ffffff !important; }
 .agent-office-status {
   pointer-events: auto;
   font: inherit;
@@ -71,6 +72,9 @@
 }
 .agent-office :is(.agent-office-status, .agent-office-mode-btn, .agent-office-tools button, .agent-office-object-controls, .agent-office-detail, .agent-office-agent-list button) {
   backdrop-filter: blur(22px) saturate(0.7);
+}
+.agent-office:has(canvas[data-office-moving]) :is(.agent-office-status, .agent-office-mode-btn, .agent-office-tools button, .agent-office-object-controls, .agent-office-detail, .agent-office-agent-list button) {
+  backdrop-filter: none;
 }
 .agent-office-title {
   color: var(--office-ink);

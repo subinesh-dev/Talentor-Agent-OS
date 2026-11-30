@@ -149,7 +149,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
     [scanLimit, setScanLimit] = useState(10),
     [scanResult, setScanResult] = useState("");
   const [outreachMedium,setOutreachMedium]=useState<"email"|"chat">("email");
-  const jobsUrl = "/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: view === "verification" ? "verification" : "discovered" }).toString();
+  const jobsUrl = "/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: view === "verification" ? "verification" : "all" }).toString();
   const [jobListStatus, setJobListStatus] = useState<{ url: string; error?: string }>();
   const jobRequest = useRef({ url: "", sequence: 0 });
   const jobListError = jobListStatus?.url === jobsUrl ? jobListStatus.error : undefined;
@@ -164,12 +164,39 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
       setJobListStatus({ url: jobsUrl });
       onJobCount?.(typeof result?.total === "number" ? result.total : null);
     } catch (cause) {
+      if (view === "review") {
+        try {
+          const [discovered, verification] = await Promise.all([
+            api("/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: "discovered" }).toString()),
+            api("/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: "verification" }).toString()),
+          ]);
+          if (sequence !== jobRequest.current.sequence) return;
+          const seen = new Set<string>();
+          const jobs = [...(discovered?.jobs ?? []), ...(verification?.jobs ?? [])].filter((job: { id?: string }) => {
+            if (!job?.id || seen.has(job.id)) return false;
+            seen.add(job.id);
+            return true;
+          });
+          const companies = Array.from(new Set([...(discovered?.companies ?? []), ...(verification?.companies ?? [])])).sort();
+          const providers = Array.from(new Set([...(discovered?.providers ?? []), ...(verification?.providers ?? [])])).sort();
+          const total = typeof discovered?.total === "number" || typeof verification?.total === "number"
+            ? (discovered?.total ?? 0) + (verification?.total ?? 0)
+            : jobs.length;
+          const merged = { ...(discovered ?? {}), jobs, companies, providers, total };
+          setJobList(merged);
+          setJobListStatus({ url: jobsUrl });
+          onJobCount?.(total);
+          return;
+        } catch {
+          // Fall through to report the primary request error.
+        }
+      }
       if (sequence !== jobRequest.current.sequence) return;
       const error = cause instanceof Error ? cause.message : "Could not load jobs.";
       setJobListStatus({ url: jobsUrl, error });
       onJobCount?.(null);
     }
-  }, [api, jobsUrl, onJobCount]);
+  }, [api, filters, jobsUrl, onJobCount, view]);
   useEffect(() => {
     if (view === "monitor") return;
     jobRequest.current.url = jobsUrl;
@@ -762,21 +789,23 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
       </>}
       {(view === "review" || view === "verification") && <>
         <section aria-label={pageLabel(view === "review" ? "Discovered jobs" : "In verification")}>
-          <div className="section-heading discovery-monitor-heading">
-            <div className="discovery-monitor-heading-left">{headerLeft}</div>
-            <div className="discovery-monitor-heading-right">
-              <div className="search">
-                <MagnifyingGlass size={18} aria-hidden="true" />
-                <input
-                  aria-label="Search jobs"
-                  placeholder="Search jobs…"
-                  value={filters.search}
-                  onChange={(e) => setFilter("search", e.target.value)}
-                />
+          {view === "review" && (
+            <div className="section-heading discovery-monitor-heading">
+              <div className="discovery-monitor-heading-left">{headerLeft}</div>
+              <div className="discovery-monitor-heading-right">
+                <div className="search">
+                  <MagnifyingGlass size={18} aria-hidden="true" />
+                  <input
+                    aria-label="Search jobs"
+                    placeholder="Search jobs…"
+                    value={filters.search}
+                    onChange={(e) => setFilter("search", e.target.value)}
+                  />
+                </div>
+                <button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button>
               </div>
-              <button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button>
             </div>
-          </div>
+          )}
           <div className="discovery-box-content">
             {showFilters && <div id="job-filters" className="job-filter-controls">
               <label>Recruiter details<select aria-label="Recruiter details" value={filters.contact} onChange={e => setFilter("contact", e.target.value)}><option value="all">All jobs</option><option value="any">With contact details</option><option value="email">With email</option><option value="phone">With phone</option><option value="missing">Without contact details</option></select></label>
@@ -905,7 +934,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                               <button
                                 type="button"
                                 className="discovery-btn job-row-action"
-                                disabled={busy}
+                                disabled={busy || p.stage === "confirmed" || p.stage === "verification" || Boolean(p.data?.vacancyConfirmed)}
                                 onClick={() =>
                                   void act(async () => {
                                     if (p.kind === "proposal") {
@@ -922,7 +951,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                                 }
                               >
                                 <CheckSquare size={16} weight="bold" />
-                                <span>Pitch</span>
+                                <span>{p.stage === "confirmed" || p.data?.vacancyConfirmed ? "Confirmed" : p.stage === "verification" ? "In Pitch" : "Pitch"}</span>
                               </button>
                             )}
                           </>

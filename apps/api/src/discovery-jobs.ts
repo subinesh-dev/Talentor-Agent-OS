@@ -37,12 +37,22 @@ export async function readJobStageSnapshot(db: Database) {
   `)).rows;
 }
 
+const allRowsSql = `${rowsSql}
+ UNION ALL SELECT r.id,r.data,COALESCE(p.retrieved_at,r.created_at),r.fingerprint,NULL::text,
+ 'record',COALESCE(r.data->>'provider',s.provider,'unknown'),
+ 'confirmed',
+ r.data->>'agencyRestrictionStatus',r.data->>'agencyRestrictionEvidence',false
+ FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
+ LEFT JOIN discovery_sources s ON s.id=p.source_id
+ WHERE r.kind='job' AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(r.data->>'vacancyConfirmed','false')='true'`;
+
 export async function listDiscoveryJobs(db: Database, input: unknown) {
- const q=z.object({stage:z.enum(['discovered','verification']).default('discovered'),company:z.string().max(300).default(''),provider:z.string().max(50).default(''),contact:z.enum(['all','any','email','phone','missing']).default('all'),search:z.string().max(300).default(''),page:z.coerce.number().int().min(1).max(100000).default(1)}).parse(input);
+ const q=z.object({stage:z.enum(['discovered','verification','all']).default('discovered'),company:z.string().max(300).default(''),provider:z.string().max(50).default(''),contact:z.enum(['all','any','email','phone','missing']).default('all'),search:z.string().max(300).default(''),page:z.coerce.number().int().min(1).max(100000).default(1)}).parse(input);
+ const sourceSql = q.stage === 'all' ? allRowsSql : rowsSql;
  const contact=`(NULLIF(trim(COALESCE(data->>'contactName','')),'') IS NOT NULL OR NULLIF(trim(COALESCE(data->>'contactEmail','')),'') IS NOT NULL OR NULLIF(trim(COALESCE(data->>'contactPhone','')),'') IS NOT NULL OR NULLIF(trim(COALESCE(data->>'contactProfileUrl','')),'') IS NOT NULL)`;
- const where=`stage=$1 AND ($2='' OR data->>'company'=$2) AND ($3='' OR provider=$3) AND ($4='all' OR ($4='any' AND ${contact}) OR ($4='missing' AND NOT ${contact}) OR ($4='email' AND NULLIF(trim(data->>'contactEmail'),'') IS NOT NULL) OR ($4='phone' AND NULLIF(trim(data->>'contactPhone'),'') IS NOT NULL)) AND ($5='' OR strpos(lower(COALESCE(data->>'title','')||' '||COALESCE(data->>'company','')||' '||COALESCE(data->>'location','')),lower($5))>0)`;
+ const where=`($1='all' OR stage=$1) AND ($2='' OR data->>'company'=$2) AND ($3='' OR provider=$3) AND ($4='all' OR ($4='any' AND ${contact}) OR ($4='missing' AND NOT ${contact}) OR ($4='email' AND NULLIF(trim(data->>'contactEmail'),'') IS NOT NULL) OR ($4='phone' AND NULLIF(trim(data->>'contactPhone'),'') IS NOT NULL)) AND ($5='' OR strpos(lower(COALESCE(data->>'title','')||' '||COALESCE(data->>'company','')||' '||COALESCE(data->>'location','')),lower($5))>0)`;
  const args=[q.stage,q.company,q.provider,q.contact,q.search];
- const total=(await db.query(`WITH jobs AS (${rowsSql}) SELECT count(*)::int AS count FROM jobs WHERE ${where}`,args)).rows[0].count;
+ const total=(await db.query(`WITH jobs AS (${sourceSql}) SELECT count(*)::int AS count FROM jobs WHERE ${where}`,args)).rows[0].count;
  const duplicateLookup = process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true"
    ? `, COALESCE((
        SELECT jsonb_agg(hit) FROM (
@@ -59,8 +69,8 @@ export async function listDiscoveryJobs(db: Database, input: unknown) {
        ) hit
      ),'[]'::jsonb) AS possible_duplicates`
    : "";
- const jobs=(await db.query(`WITH jobs AS (${rowsSql}) SELECT *${duplicateLookup} FROM jobs WHERE ${where} ORDER BY retrieved_at DESC,id LIMIT 25 OFFSET $6`,[...args,(q.page-1)*25])).rows;
- const facets=(await db.query(`WITH jobs AS (${rowsSql}) SELECT DISTINCT data->>'company' AS company,provider FROM jobs WHERE stage=$1`,[q.stage])).rows;
+ const jobs=(await db.query(`WITH jobs AS (${sourceSql}) SELECT *${duplicateLookup} FROM jobs WHERE ${where} ORDER BY retrieved_at DESC,id LIMIT 25 OFFSET $6`,[...args,(q.page-1)*25])).rows;
+ const facets=(await db.query(`WITH jobs AS (${sourceSql}) SELECT DISTINCT data->>'company' AS company,provider FROM jobs WHERE ($1='all' OR stage=$1)`,[q.stage])).rows;
  return {jobs,total,page:q.page,pageSize:25,companies:[...new Set(facets.map(x=>x.company).filter(Boolean))].sort(),providers:[...new Set(facets.map(x=>x.provider))].sort()};
 }
 export async function moveJobToVerification(db:Database,id:string,user:{id:string;role:string}) {

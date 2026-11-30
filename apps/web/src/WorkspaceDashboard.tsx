@@ -1,4 +1,6 @@
-import { Briefcase, CheckCircle, FileText, UsersThree } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { Briefcase, CheckCircle, Clock, UsersThree } from "@phosphor-icons/react";
+import { api } from "./api";
 import { mergePlacementRecords } from "./agent-placements";
 import { ActivityChart, DashboardMetrics } from "./DiscoveryDashboard";
 
@@ -34,6 +36,30 @@ export function WorkspaceDashboard({
   records: DashboardRecord[];
 }) {
   const isMatch = workflow === "match";
+  const [apiLeadCount, setApiLeadCount] = useState(0);
+
+  useEffect(() => {
+    if (isMatch) return;
+    let active = true;
+    void api("/talent-sourcing")
+      .then((result) => {
+        if (!active) return;
+        const list = Array.isArray(result?.candidates) ? result.candidates : [];
+        const unique = new Set(list.map((c: any) => c?.source_id).filter(Boolean));
+        setApiLeadCount(unique.size);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isMatch]);
+
+  const talentPitchCount = (() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("talentor.talent.pitchCandidates.v2") || "[]");
+      return Array.isArray(raw) ? raw.length : 0;
+    } catch {
+      return 0;
+    }
+  })();
 
   const confirmed = records.filter(
     (record) => record.kind === "job" && record.data.vacancyConfirmed === true,
@@ -44,16 +70,17 @@ export function WorkspaceDashboard({
   const placements = mergePlacementRecords(
     records.map((r, i) => ({ id: r.id ?? String(i), ...r })),
   );
+  const talentLeadsCount = apiLeadCount + candidates.length;
   const metrics = isMatch
     ? [
-        { label: "Confirmed jobs", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
-        { label: "Candidates", detail: "Saved candidate profiles", value: candidates.length, Icon: UsersThree },
+        { label: "Jobs", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
+        { label: "Talent", detail: "Saved candidate profiles", value: candidates.length, Icon: UsersThree },
         { label: "Placements", detail: "Recorded placements", value: placements.length, Icon: Briefcase },
       ]
     : [
-        { label: "Candidates", detail: "Saved candidate profiles", value: candidates.length, Icon: UsersThree },
-        { label: "Saved résumés", detail: "Saved in the workspace", value: resumes.length, Icon: FileText },
-        { label: "Job posts", detail: "Confirmed jobs available in the editor", value: confirmed, Icon: Briefcase },
+        { label: "Leads", detail: "Sourced & saved candidate leads", value: talentLeadsCount, Icon: UsersThree },
+        { label: "Pitch", detail: "Awaiting candidate outreach", value: talentPitchCount, Icon: Clock },
+        { label: "Talent", detail: "Saved candidate profiles", value: candidates.length, Icon: CheckCircle },
       ];
   const charts = isMatch
     ? [
@@ -68,8 +95,8 @@ export function WorkspaceDashboard({
 
   const pipelineTitle = isMatch ? "Match pipeline" : "Talent pipeline";
   const pipelineStages = isMatch
-    ? { "Confirmed jobs": confirmed, "Saved matches": matches.length, Placements: placements.length }
-    : { Candidates: candidates.length, "Saved résumés": resumes.length, "Job posts": confirmed };
+    ? { Jobs: confirmed, Talent: candidates.length, Placements: placements.length }
+    : { Leads: talentLeadsCount, Pitch: talentPitchCount, Talent: candidates.length };
   const pipelineMax = Math.max(1, Object.values(pipelineStages).reduce((sum, n) => sum + n, 0));
 
   return (

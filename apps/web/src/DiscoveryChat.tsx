@@ -81,6 +81,9 @@ export type DiscoveryChatProps = {
   saved: () => Promise<void>;
   records: JobHistoryRecord[];
   onResults: () => void;
+  initialMode?: "auto" | "chat" | "preloaded" | null;
+  onBack?: () => void;
+  scope?: "discovery" | "intake";
 };
 const working = (status: string) =>
   ["queued", "planning", "running", "waiting"].includes(status);
@@ -320,14 +323,25 @@ function deriveProviderActivity(
   };
 }
 
-export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatProps) {
+const INTAKE_RUN_IDS_KEY = "talentor.intake.runIds";
+function readIntakeRunIds(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(INTAKE_RUN_IDS_KEY) || "[]");
+    return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function DiscoveryChat({ api, saved, records, onResults, initialMode = null, onBack, scope = "discovery" }: DiscoveryChatProps) {
+  const promptStorageKey = scope === "intake" ? "talentor.intake.prompts" : "talentor.discovery.prompts";
   const [runs, setRuns] = useState<Run[]>([]),
     [capabilities, setCapabilities] = useState<Capability[]>([]),
     [gemini, setGemini] = useState<{
       configured: boolean;
       model: string;
     } | null>(null);
-  const [mode, setMode] = useState<(typeof discoveryModes)[number]["id"] | null>(null);
+  const [mode, setMode] = useState<(typeof discoveryModes)[number]["id"] | null>(initialMode);
   const [savingAuto, setSavingAuto] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const lastMode = useRef<typeof mode>(null);
@@ -338,7 +352,13 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
     lastMode.current = mode;
   }, [mode]);
   const [prompts, setPrompts] = useState<string[]>(() => {
-    const defaults = [
+    const defaults = scope === "intake" ? [
+      "Find 10 senior AI/ML engineers in Singapore on LinkedIn with LLM and RAG production experience",
+      "Source 10 full-stack TypeScript and React engineers in Singapore from growing SaaS companies",
+      "Find 10 enterprise B2B sales directors in Singapore with cloud software experience",
+      "Find 10 corporate finance managers and senior accountants in Singapore CBD",
+      "Search for 10 product designers in Singapore with B2B SaaS design system portfolios",
+    ] : [
       "Find 10 senior software engineering and AI infrastructure jobs in Singapore using Mindcase with recruiter contact details",
       "Find 10 corporate accounting, financial reporting, and audit manager roles across Singapore’s central business district",
       "Search for 10 enterprise B2B SaaS sales and account executive positions in Singapore with hiring manager contacts",
@@ -351,7 +371,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
       "Find 10 sales jobs in Singapore",
     ];
     try {
-      const saved = JSON.parse(localStorage.getItem("talentor.discovery.prompts") || "null");
+      const saved = JSON.parse(localStorage.getItem(promptStorageKey) || "null");
       if (
         Array.isArray(saved) &&
         saved.every((p) => typeof p === "string" && p.length <= 1200) &&
@@ -390,7 +410,12 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
   const current = runs.find((r) => r.id === selected) || runs.at(-1);
   const load = useCallback(async () => {
     const result = await api("/discovery/chat");
-    setRuns(result.runs || []);
+    const allRuns: Run[] = result.runs || [];
+    const intakeIds = readIntakeRunIds();
+    const scopedRuns = scope === "intake"
+      ? allRuns.filter((r) => intakeIds.has(r.id))
+      : allRuns.filter((r) => !intakeIds.has(r.id));
+    setRuns(scopedRuns);
     setAuto(!!result.auto?.enabled);
     setAutoError(typeof result.auto?.last_error === "string" ? result.auto.last_error : "");
     setCapabilities(result.capabilities || []);
@@ -478,6 +503,11 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
         clientKey: clientKey.current.key,
         ...(runs.at(-1) ? { parentId: runs.at(-1)!.id } : {}),
       });
+      if (scope === "intake" && result?.run?.id) {
+        const ids = readIntakeRunIds();
+        ids.add(result.run.id);
+        try { localStorage.setItem(INTAKE_RUN_IDS_KEY, JSON.stringify([...ids])); } catch {}
+      }
       setSelected(result.id);
       setRuns((prev) =>
         prev.some((r) => r.id === result.id)
@@ -593,7 +623,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
               className="discovery-header-icon-btn"
               aria-label="Back to options"
               title="Back to options"
-              onClick={() => { setError(""); setEditingPrompts(false); setMode(null); }}
+              onClick={() => { setError(""); setEditingPrompts(false); if (onBack) onBack(); else setMode(null); }}
             >
               <ArrowLeft size={18} aria-hidden="true" />
             </button>
@@ -858,7 +888,7 @@ export function DiscoveryChat({ api, saved, records, onResults }: DiscoveryChatP
         {mode === "preloaded" && <section className="saved-search-prompts" aria-label="Saved search suggestions">
           {editingPrompts ? <div className="suggestion-editor">
             {promptDrafts.map((prompt, index) => <div key={index}><label>Suggestion {index + 1}<textarea rows={2} maxLength={1200} value={prompt} onChange={e => setPromptDrafts(rows => rows.map((row, i) => i === index ? e.target.value : row))} /></label><button type="button" className="secondary" onClick={() => setPromptDrafts(rows => rows.filter((_, i) => i !== index))}>Remove suggestion {index + 1}</button></div>)}
-            <div className="discovery-header-controls"><button type="button" className="secondary" disabled={promptDrafts.length >= 30} onClick={() => setPromptDrafts(rows => [...rows, ""])}>Add suggestion</button><button type="button" className="secondary" onClick={() => { const next = promptDrafts.map(p => p.trim()).filter(Boolean); try { localStorage.setItem("talentor.discovery.prompts", JSON.stringify(next)); setPrompts(next); setEditingPrompts(false); } catch { setError("Suggestions could not be saved in this browser."); } }}>Save suggestions</button><button type="button" className="secondary" onClick={() => setEditingPrompts(false)}>Cancel</button></div>
+            <div className="discovery-header-controls"><button type="button" className="secondary" disabled={promptDrafts.length >= 30} onClick={() => setPromptDrafts(rows => [...rows, ""])}>Add suggestion</button><button type="button" className="secondary" onClick={() => { const next = promptDrafts.map(p => p.trim()).filter(Boolean); try { localStorage.setItem(promptStorageKey, JSON.stringify(next)); setPrompts(next); setEditingPrompts(false); } catch { setError("Suggestions could not be saved in this browser."); } }}>Save suggestions</button><button type="button" className="secondary" onClick={() => setEditingPrompts(false)}>Cancel</button></div>
             <p className="muted">Saved in this browser.</p>
           </div> : <div className="discovery-chat-examples">{prompts.map((prompt, index) => <button type="button" className="secondary" key={index} onClick={() => { setMessage(prompt); setMode("chat"); }}>{prompt}</button>)}{!prompts.length && <p>No suggestions yet. Choose Edit suggestions to add one.</p>}</div>}
         </section>}

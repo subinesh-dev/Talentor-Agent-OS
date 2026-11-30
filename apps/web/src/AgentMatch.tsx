@@ -2,7 +2,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  ArrowUpRight,
   Briefcase,
   CaretDown,
   Check,
@@ -16,7 +15,8 @@ import {
 import { ApiError, api, apiUrl } from "./api";
 import { PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
 import { mergePlacementRecords, setLocalPlacementPassed } from "./agent-placements";
-import { CandidateAiSummary, ResumePreviewCard } from "./CandidateAiSummary";
+import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./CandidateAiSummary";
+import { SkillTagsList } from "./CandidateRecords";
 import { JobDetails } from "./MatchRecords";
 import { jobBasicDetails, candidateNeedSummary } from "./DiscoveryMonitor";
 import "./agent-match.css";
@@ -1422,30 +1422,68 @@ function JobAgentReview({
                     aria-hidden="true"
                   />
                 </div>
-                {expanded && (
+                {expanded && (() => {
+                  const summaryCriteria = candidate.criteria.map(
+                    ({ criterion, score, priority, verdict, matchedSkills }) => ({
+                      criterion,
+                      score: score ?? null,
+                      priority,
+                      verdict,
+                      matchedSkills,
+                    }),
+                  );
+                  const candidateSkills = candidate.summary?.skills?.length
+                    ? candidate.summary.skills
+                    : Array.from(new Set(candidate.criteria.flatMap((c) => c.matchedSkills ?? [])));
+                  const fitSummaryText = jobFitSummary({
+                    jobLabel,
+                    coverage: candidate.coverage,
+                    criteria: summaryCriteria,
+                    summary: candidate.summary,
+                  });
+                  return (
                   <div
                     className="agent-match-evidence"
                     id={evidenceId}
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <CandidateAiSummary
-                      candidateName={candidate.candidateName}
-                      jobLabel={jobLabel}
-                      scoreOutOf10={candidate.cvScore ?? null}
-                      matchedCount={matchedTotal}
-                      totalCount={totalCriteria}
-                      summary={candidate.summary}
-                      coverage={candidate.coverage}
-                      criteria={candidate.criteria.map(
-                        ({ criterion, score, priority, verdict, matchedSkills }) => ({
-                          criterion,
-                          score: score ?? null,
-                          priority,
-                          verdict,
-                          matchedSkills,
-                        }),
-                      )}
-                    />
+                    <div className="candidate-details-structured has-resume">
+                      <div className="candidate-details-main">
+                        {candidateSkills.length > 0 && (
+                          <section className="candidate-detail-section" aria-label="Skills and expertise">
+                            <span className="candidate-detail-label">Skills &amp; expertise</span>
+                            <SkillTagsList skills={candidateSkills} />
+                          </section>
+                        )}
+                        {fitSummaryText && (
+                          <section className="candidate-detail-section" aria-label="Candidate summary">
+                            <span className="candidate-detail-label">Candidate summary</span>
+                            <p className="agent-ai-summary-copy">{fitSummaryText}</p>
+                          </section>
+                        )}
+                        <section className="candidate-detail-section" aria-label="Capability profile">
+                          <CandidateAiSummary
+                            candidateName={candidate.candidateName}
+                            jobLabel={jobLabel}
+                            scoreOutOf10={candidate.cvScore ?? null}
+                            matchedCount={matchedTotal}
+                            totalCount={totalCriteria}
+                            summary={candidate.summary}
+                            coverage={candidate.coverage}
+                            criteria={summaryCriteria}
+                            showHeader={false}
+                            showSummary={false}
+                          />
+                        </section>
+                      </div>
+                      <div className="candidate-details-resume">
+                        <ResumePreviewCard
+                          candidateName={candidate.candidateName}
+                          fileName={candidate.fileName}
+                          url={resumeUrl(candidate)}
+                        />
+                      </div>
+                    </div>
                     <div className="agent-evidence-section-head">
                       <h3>Requirement evidence &amp; source excerpts</h3>
                       <span className="muted">
@@ -1489,19 +1527,6 @@ function JobAgentReview({
                                     className="agent-citation"
                                   >
                                     <blockquote>“{text}”</blockquote>
-                                    <div className="agent-citation-meta">
-                                      <a
-                                        className="secondary agent-citation-open-btn"
-                                        href={`${resumeUrl(candidate)}#page=${page}`}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        onClick={(event) => event.stopPropagation()}
-                                        aria-label={`Open résumé for ${candidate.candidateName} at page ${page}`}
-                                        title={`Open résumé (Page ${page})`}
-                                      >
-                                        <ArrowUpRight size={15} weight="bold" aria-hidden="true" />
-                                      </a>
-                                    </div>
                                   </div>
                                 ))}
                               </div>
@@ -1537,13 +1562,9 @@ function JobAgentReview({
                         </ul>
                       </details>
                     )}
-                    <ResumePreviewCard
-                      candidateName={candidate.candidateName}
-                      fileName={candidate.fileName}
-                      url={resumeUrl(candidate)}
-                    />
                   </div>
-                )}
+                  );
+                })()}
               </li>
             );
           })}
