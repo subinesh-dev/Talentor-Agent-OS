@@ -20,7 +20,7 @@ import { rateLimit } from "express-rate-limit";
 import multer from "multer";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { auth, tokenHash, verifyPassword, requireRole, localSignInRequired } from "./auth.js";
+import { auth, tokenHash, verifyPassword, requireRole, workspaceSignInRequired } from "./auth.js";
 import { agentOfficeActivityRoutes } from "./agent-office-activity.js";
 import { pitchMailRoutes, pitchRecordLookup } from "./pitch-mail.js";
 import { audit, type Database } from "./db.js";
@@ -238,7 +238,7 @@ export function createApp(
   );
   // Each open visitor receives a distinct audit identity and an expiring session.
   app.post("/api/guest-session", rateLimit({ keyGenerator: requestRateKey,windowMs:15*60*1000,limit:40}), async (req,res)=>{
-    if (agentServerEnabled() || localSignInRequired()) return res.status(401).json({ error: "Please sign in" });
+    if (workspaceSignInRequired()) return res.status(401).json({ error: "Please sign in" });
     const existing=req.headers.cookie?.split(";").map(x=>x.trim()).find(x=>x.startsWith("talentor_session="))?.slice("talentor_session=".length);
     if(existing){
       const current=(await db.query("SELECT u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",[tokenHash(existing)])).rows[0];

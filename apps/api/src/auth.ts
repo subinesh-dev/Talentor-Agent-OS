@@ -25,7 +25,8 @@ export function requireRole(role: string, allowed: string[]) {
   if (!allowed.includes(role))
     throw Object.assign(new Error("Permission denied"), { status: 403 });
 }
-export function localSignInRequired() {
+export function workspaceSignInRequired() {
+  if (agentServerEnabled() || process.env.VERCEL_ENV === "production") return true;
   return process.env.NODE_ENV !== "production" && process.env.TALENTOR_LOCAL_REQUIRE_SIGN_IN === "true";
 }
 export function auth(db: Database) {
@@ -38,7 +39,7 @@ export function auth(db: Database) {
     if (!token) return res.status(401).json({ error: "Please sign in" });
     const { rows } = await db.query(
       "SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND (NOT $2::boolean OR (u.password_hash <> 'disabled' AND u.id NOT LIKE 'guest-%'))",
-      [tokenHash(token), agentServerEnabled() || localSignInRequired()],
+      [tokenHash(token), workspaceSignInRequired()],
     );
     if (!rows.length) return res.status(401).json({ error: "Session expired" });
     res.locals.user = rows[0];
