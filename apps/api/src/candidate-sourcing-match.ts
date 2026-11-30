@@ -7,8 +7,8 @@ type Scorecard = {
 };
 
 export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Scorecard) {
-  const sections = [...profile.evidence];
-  if (profile.skills.length) {
+  const sections = [...(profile.evidence ?? [])];
+  if (profile.skills?.length) {
     sections.push({ section: "Skills", text: "Skills: " + profile.skills.join(", ") });
   }
   const passages = sections.map((entry, index) => ({ page: index + 1, text: entry.text }));

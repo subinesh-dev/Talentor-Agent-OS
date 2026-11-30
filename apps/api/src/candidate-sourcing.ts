@@ -11,9 +11,9 @@ import { confirmedMatchJob, currentScorecard, draftJobScorecard, initializeMatch
 
 export const hostedAutoSourcing = () => process.env.VERCEL_ENV === "production";
 const devSourcing = () => !hostedAutoSourcing() && agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
-const enabled = () => hostedAutoSourcing() || devSourcing();
+export const candidateSourcingAvailable = () => hostedAutoSourcing() || devSourcing();
 const autoSourcing = () => devSourcing() && process.env.TALENTOR_LINKEDIN_SOURCING_DEV === "true";
-export const linkedinCandidateSearchEnabled = () => Boolean(process.env.MINDCASE_API_KEY);
+export const linkedinCandidateSearchEnabled = () => Boolean(process.env.MINDCASE_API_KEY) && (hostedAutoSourcing() || autoSourcing());
 const validId = z.string().min(1).max(150);
 const stages = z.enum(["results", "review", "confirmed"]);
 
@@ -395,7 +395,7 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     res.json({runs,candidates,drive,autoSettings,linkedinSearchEnabled:linkedinCandidateSearchEnabled(),autoSearchAvailable:true});
   });
   app.post("/api/talent-sourcing/:runId/retry", async (req,res) => {
-    if (!enabled()) return res.sendStatus(404);
+    if (!candidateSourcingAvailable()) return res.sendStatus(404);
     requireRole(res.locals.user.role,["admin","recruiter"]);
     if (!linkedinCandidateSearchEnabled()) return res.status(409).json({error:"Live LinkedIn searches are paused."});
     const id=validId.parse(req.params.runId);
@@ -407,7 +407,7 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     return res.json({queued:true});
   });
   app.put("/api/talent-sourcing/drive/:candidateId",async (req,res) => {
-    if (!enabled()) return res.sendStatus(404);
+    if (!candidateSourcingAvailable()) return res.sendStatus(404);
     requireRole(res.locals.user.role,["admin","recruiter"]);
     const candidateId=validId.parse(req.params.candidateId);
     const {stage}=z.object({stage:stages}).strict().parse(req.body);
@@ -425,7 +425,7 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     res.json(updated.rows[0]);
   });
   app.put("/api/talent-sourcing/:jobId/:sourceId",async (req,res) => {
-    if (!enabled()) return res.sendStatus(404);
+    if (!candidateSourcingAvailable()) return res.sendStatus(404);
     requireRole(res.locals.user.role,["admin","recruiter"]);
     const jobId=validId.parse(req.params.jobId),sourceId=validId.parse(req.params.sourceId);
     const {stage}=z.object({stage:stages}).strict().parse(req.body);

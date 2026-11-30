@@ -22,6 +22,7 @@ apps/*/dist/
 
 # Runtime and local storage
 .data/
+db creds/
 *.local
 
 # Logs

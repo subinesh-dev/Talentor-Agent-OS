@@ -1,7 +1,9 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
 import type { Database, Sql } from "./db.js";
-import { enqueueCandidateSearches, processCandidateSearch } from "./candidate-sourcing.js";
+import { candidateSourcingAvailable, enqueueCandidateSearches, processCandidateSearch } from "./candidate-sourcing.js";
+import { assessLinkedInCandidate } from "./candidate-sourcing-match.js";
+import { frenchRequirement, isFrenchRequirement, type CandidateProfile } from "./candidate-sourcing-profile.js";
 import { agentServerEnabled } from "./config.js";
 import { meetsRequiredCriteria, previousMatchOrder, rankRecommendations } from "./match-recommendations.js";
 import { buildRecruitmentPost } from "./recruitment.js";
@@ -193,7 +195,9 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
     const { mustHaves, niceToHaves } = scorecard.criteria;
     const elapsed = Date.now() - started;
     const activity = [{ step: job.generateScorecard ? "generate_scorecard" : "scorecard", count: mustHaves.length + niceToHaves.length, durationMs: elapsed }];
-    const { verified, retrievalMs, verificationMs } = await assessMatchCandidates(db, job.id, job.data, scorecard.criteria, folder, config);
+    const { verified, retrievalMs, verificationMs } = job.indexed > 0
+      ? await assessMatchCandidates(db, job.id, job.data, scorecard.criteria, folder, config)
+      : { verified: [], retrievalMs: 0, verificationMs: 0 };
     activity.push({ step: "retrieve", count: verified.length, durationMs: retrievalMs });
     activity.push({ step: "verify", count: verified.length, durationMs: verificationMs });
     const ranked = previousMatchOrder(verified);
@@ -259,12 +263,12 @@ export async function readMatchQueueStatus(db: Database) {
   return rows[0];
 }
 
-export async function readAgentMatch(db: Sql, jobId: string) {
+export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = false) {
   const folder = activeHostedDriveFolder();
   const prefix = matchPrefix(folder);
   const { rows } = await db.query([
     "WITH library AS (" + librarySQL + ")",
-    "SELECT r.data,o.agent_match,o.matched_at,o.match_version," + signatureSQL + " AS version,",
+    "SELECT r.data,library.indexed,o.agent_match,o.matched_at,o.match_version," + signatureSQL + " AS version,",
     "(scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + ") AS pending_scorecard,",
     "CASE WHEN o.lease_until>now() THEN CASE WHEN o.lease_token IS NULL THEN 'retrying' ELSE 'running' END END AS execution",
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
@@ -278,7 +282,37 @@ export async function readAgentMatch(db: Sql, jobId: string) {
   const pendingScorecard: boolean = row.pending_scorecard;
   const state = row.execution ?? (pendingScorecard ? "queued" : !scorecard.criteria.mustHaves.length && !scorecard.criteria.niceToHaves.length ? "needs_scorecard"
     : report && row.match_version === row.version ? "ready" : "queued");
-  return { jobId, scorecard, pendingScorecard, state, report, matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
+  let linkedInCount = 0;
+  let linkedInMatches: ReturnType<typeof assessSourcedProfile>[] | undefined;
+  if (candidateSourcingAvailable()) {
+    if (includeLinkedIn) {
+      const sourced = await db.query<SourcedProfile>(`
+        SELECT source_id,profile,assessment FROM candidate_sourcing_results
+        WHERE job_id=$1 ORDER BY updated_at DESC,source_id`, [jobId]);
+      linkedInCount = sourced.rows.length;
+      linkedInMatches = sourced.rows.map(candidate => assessSourcedProfile(candidate, scorecard.criteria))
+        .sort((a,b) => Number(b.assessment.recommended)-Number(a.assessment.recommended)
+          || b.assessment.coverage.supportedRequired-a.assessment.coverage.supportedRequired);
+    } else {
+      linkedInCount = (await db.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM candidate_sourcing_results WHERE job_id=$1", [jobId],
+      )).rows[0].count;
+    }
+  }
+  return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches,
+    matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
+}
+
+type SourcedProfile = { source_id: string; profile: CandidateProfile; assessment: { checks?: { criterion: string; priority: string }[] } };
+
+export function assessSourcedProfile(candidate: SourcedProfile, criteria: { mustHaves: string[]; niceToHaves: string[] }) {
+  const frenchRequired = candidate.assessment.checks?.some(check => check.priority === "must" && isFrenchRequirement(check.criterion));
+  const mustHaves = frenchRequired && !criteria.mustHaves.some(isFrenchRequirement)
+    ? [...criteria.mustHaves, frenchRequirement] : criteria.mustHaves;
+  const niceToHaves = frenchRequired ? criteria.niceToHaves.filter(criterion => !isFrenchRequirement(criterion)) : criteria.niceToHaves;
+  const { sourceUrl, name, headline, location, openToWork } = candidate.profile;
+  return { source_id: candidate.source_id, profile: { sourceUrl, name, headline, location, openToWork },
+    assessment: assessLinkedInCandidate(candidate.profile, { mustHaves, niceToHaves }) };
 }
 
 export async function automaticMatchOutput(db: Database, jobId: string) {

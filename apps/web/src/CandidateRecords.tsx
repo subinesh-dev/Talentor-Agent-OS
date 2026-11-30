@@ -779,8 +779,28 @@ function CandidateList({
   const [sourceTab, setSourceTab] = useState<"leads" | "pitch" | "talent">("talent");
   const [pitchCandidates, setPitchCandidates] = useState<PitchCandidate[]>(readPitchCandidates);
   const pitchedIds = useMemo(() => new Set(pitchCandidates.map((c) => c.id)), [pitchCandidates]);
+  const pitchedNames = useMemo(
+    () => new Set(pitchCandidates.map((c) => c.name.trim().toLowerCase()).filter(Boolean)),
+    [pitchCandidates],
+  );
+  const isPitchedRecord = (r: { id?: string; data?: Record<string, any> }) =>
+    (typeof r.id === "string" && pitchedIds.has(r.id)) ||
+    (typeof r.data?.id === "string" && pitchedIds.has(r.data.id)) ||
+    (typeof r.data?.sourceId === "string" && pitchedIds.has(r.data.sourceId)) ||
+    (typeof r.data?.name === "string" && pitchedNames.has(r.data.name.trim().toLowerCase()));
+  const isSavedRecord = (sourceId: string, name?: string) => {
+    const norm = (name ?? "").trim().toLowerCase();
+    return records.some((r) =>
+      r.kind === "candidate" && (
+        r.id === sourceId ||
+        r.data?.id === sourceId ||
+        r.data?.sourceId === sourceId ||
+        (norm && typeof r.data?.name === "string" && r.data.name.trim().toLowerCase() === norm)
+      ),
+    );
+  };
   const pitchRecords = useMemo(() => {
-    const fromPitch = pitchCandidates.map((c) => ({
+    return pitchCandidates.map((c) => ({
       id: c.id,
       kind: "candidate",
       data: {
@@ -791,12 +811,7 @@ function CandidateList({
         sourceUrl: c.profileUrl,
       } as Record<string, any>,
     }));
-    const seen = new Set(fromPitch.map((r) => r.id));
-    const fromSaved = (records as Array<{ id: string; kind: string; data: Record<string, any> }>).filter(
-      (r) => r.kind === "candidate" && !seen.has(r.id),
-    );
-    return [...fromPitch, ...fromSaved];
-  }, [pitchCandidates, records]);
+  }, [pitchCandidates]);
 
   function togglePitch(candidate: PitchCandidate) {
     setPitchCandidates((prev) => {
@@ -1085,106 +1100,42 @@ function CandidateList({
       </div>
       {indexStatus}
       {sourceTab === "leads" ? (
-        <>
-          <LinkedInCandidatesList
-            candidates={filteredLinkedIn.filter(({ stage }) => stage !== "confirmed")}
-            loaded={linkedInLoaded}
-            hasFilters={Boolean(search || skill.trim() || roleQuery.trim())}
-            pitchedIds={pitchedIds}
-            onPitch={togglePitch}
-            records={records}
-            onOpenMatch={onOpenMatch}
-          />
-          {shown.length > 0 && (
-            <ul className="workspace-record-list" aria-label="Lead candidates">
-              {shown.map(({ record, resume, name, role, filename, phone, email, skills, years }) => {
-                const expanded = expandedId === `lead-${record.id}`;
-                const resumeHref = resume ? apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`) : undefined;
-                return (
-                  <li
-                    key={`lead-${record.id}`}
-                    className="workspace-record-row candidate-record-row agent-result-row"
-                    role="button"
-                    tabIndex={0}
-                    aria-expanded={expanded}
-                    aria-label={(expanded ? "Hide details for " : "View details for ") + name}
-                    onClick={() => setExpandedId((prev) => (prev === `lead-${record.id}` ? "" : `lead-${record.id}`))}
-                    onKeyDown={(event) => {
-                      if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-                        event.preventDefault();
-                        setExpandedId((prev) => (prev === `lead-${record.id}` ? "" : `lead-${record.id}`));
-                      }
-                    }}
-                  >
-                    <div className="list-card-lead">
-                      <PersonInitialsAvatar name={name} sampleFile={filename} />
-                      <div className="workspace-record-copy">
-                        <strong>{name}</strong>
-                        {role && <small>{role}</small>}
-                        <small className="candidate-skills-line">{[...skills.slice(0, 2), skills.length > 2 ? `+${skills.length - 2} more` : "", years === undefined ? "" : years + "+ years"].filter(Boolean).join(" · ")}</small>
-                      </div>
-                    </div>
-                    {resumeHref ? (
-                      <a className="candidate-resume-link"
-                        href={resumeHref}
-                        target="_blank" rel="noreferrer"
-                        onClick={(event) => event.stopPropagation()}>
-                        <FileText size={18} aria-hidden="true" /> Resume Link
-                      </a>
-                    ) : <span className="muted">No résumé</span>}
-                    <div className="candidate-row-end">
-                      <ContactActions phone={phone} email={email} />
-                      <button
-                        type="button"
-                        className={pitchedIds.has(record.id) ? "secondary" : "primary"}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          togglePitch({
-                            id: record.id,
-                            name,
-                            role,
-                            skillsLine: [...skills.slice(0, 2), skills.length > 2 ? `+${skills.length - 2} more` : "", years === undefined ? "" : years + "+ years"].filter(Boolean).join(" · "),
-                            email,
-                            phone,
-                            profileUrl: resumeHref,
-                            sampleFile: filename,
-                            source: "drive",
-                          });
-                        }}
-                      >
-                        <CheckSquare size={15} aria-hidden="true" />{" "}
-                        {pitchedIds.has(record.id) ? "Pitched" : "Pitch"}
-                      </button>
-                      <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
-                    </div>
-                    {expanded && (
-                      <CandidateProfileDetails
-                        name={name}
-                        role={role}
-                        phone={phone}
-                        email={email}
-                        filename={filename}
-                        resumeUrl={resumeHref}
-                        record={record}
-                        records={records}
-                        isPitched={pitchedIds.has(record.id)}
-                        onOpenMatch={onOpenMatch}
-                      />
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+        <LinkedInCandidatesList
+          candidates={filteredLinkedIn.filter(({ source_id, stage, profile }) =>
+            stage !== "confirmed" &&
+            !pitchedIds.has(source_id) &&
+            !pitchedNames.has((profile?.name ?? "").trim().toLowerCase()) &&
+            !isSavedRecord(source_id, profile?.name),
           )}
-        </>
+          loaded={linkedInLoaded}
+          hasFilters={Boolean(search || skill.trim() || roleQuery.trim())}
+          pitchedIds={pitchedIds}
+          onPitch={togglePitch}
+          records={records}
+          onOpenMatch={onOpenMatch}
+        />
       ) : (
         <>
-          {showStageTabs && confirmedLinkedIn.length > 0 && (
-            <LinkedInCandidatesList candidates={confirmedLinkedIn} loaded={linkedInLoaded} hasFilters={hasFilters || Boolean(search)} records={records} onOpenMatch={onOpenMatch} />
+          {showStageTabs && confirmedLinkedIn.filter(({ source_id, profile }) =>
+            !pitchedIds.has(source_id) &&
+            !pitchedNames.has((profile?.name ?? "").trim().toLowerCase()) &&
+            !isSavedRecord(source_id, profile?.name),
+          ).length > 0 && (
+            <LinkedInCandidatesList
+              candidates={confirmedLinkedIn.filter(({ source_id, profile }) =>
+                !pitchedIds.has(source_id) &&
+                !pitchedNames.has((profile?.name ?? "").trim().toLowerCase()) &&
+                !isSavedRecord(source_id, profile?.name),
+              )}
+              loaded={linkedInLoaded}
+              hasFilters={hasFilters || Boolean(search)}
+              records={records}
+              onOpenMatch={onOpenMatch}
+            />
           )}
-          {(shown.length > 0 || localRows.length > 0) && (
+          {(shown.filter(({ record }) => !showStageTabs || !isPitchedRecord(record)).length > 0 || localRows.length > 0) && (
         <ul className="workspace-record-list" aria-label="Candidates">
-          {shown.map(({ record, resume, name, role, filename, phone, email, skills, years }) => {
+          {shown.filter(({ record }) => !showStageTabs || !isPitchedRecord(record)).map(({ record, resume, name, role, filename, phone, email, skills, years }) => {
             const expanded = expandedId === record.id;
             const resumeHref = resume ? apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`) : undefined;
             return (

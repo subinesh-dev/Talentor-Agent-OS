@@ -657,7 +657,7 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
   </section>;
 }
 
-function LinkedInEvidence({ checks }: { checks: Result["assessment"]["checks"] }) {
+export function LinkedInEvidence({ checks }: { checks: Result["assessment"]["checks"] }) {
   const withEvidence = checks.filter(check => check.verdict === "supported" || check.verdict === "partial");
   const missing = checks.filter(check => check.verdict !== "supported" && check.verdict !== "partial");
   const priorityLabel = { must: "Required", nice: "Preferred" };

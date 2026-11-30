@@ -16,6 +16,7 @@ import { ApiError, api, apiUrl } from "./api";
 import { PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
 import { mergePlacementRecords, setLocalPlacementPassed } from "./agent-placements";
 import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./CandidateAiSummary";
+import { LinkedInEvidence } from "./TalentSourcing";
 import { SkillTagsList } from "./CandidateRecords";
 import { JobDetails } from "./MatchRecords";
 import { jobBasicDetails, candidateNeedSummary } from "./DiscoveryMonitor";
@@ -78,12 +79,24 @@ type MatchReport = {
   recommendedCount?: number;
   needsReviewCount?: number;
 };
+type LinkedInMatch = {
+  source_id: string;
+  profile: { sourceUrl: string; name: string; headline: string; location?: string; openToWork?: boolean | null };
+  assessment: {
+    recommended: boolean;
+    coverage: { required: number; supportedRequired: number };
+    checks: Parameters<typeof LinkedInEvidence>[0]["checks"];
+  };
+};
 type AgentResponse = {
   jobId: string;
   state: "needs_scorecard" | "ready" | "queued" | "running" | "retrying";
   scorecard?: JobScorecard;
   report: MatchReport | null;
   matchedAt: string | null;
+  indexed?: number;
+  linkedInCount?: number;
+  linkedInMatches?: LinkedInMatch[];
 };
 const states = {
   needs_scorecard: "No criteria identified in this listing",
@@ -102,6 +115,8 @@ const resumeUrl = (candidate: Candidate) =>
   apiUrl("/resume-index/resumes/" + encodeURIComponent(candidate.resumeHash));
 
 type JobMatchStatus = {
+  linkedInCount?: number;
+  indexed?: number;
   state: AgentResponse["state"];
   count: number | null;
   needsReview: number | null;
@@ -148,6 +163,8 @@ function AgentMatchJobs({
                   id,
                   {
                     state: result.state,
+                    linkedInCount: result.linkedInCount,
+                    indexed: result.indexed,
                     count:
                       result.report?.recommendedCount ??
                       result.report?.matches.length ??
@@ -290,6 +307,7 @@ function AgentMatchJobs({
             const count = typeof status === "object" ? status.count : null;
             const needsReview = typeof status === "object" ? status.needsReview : null;
             const criteriaCount = typeof status === "object" ? status.criteriaCount : null;
+            const linkedInCount = typeof status === "object" ? status.linkedInCount ?? 0 : 0;
             const title = job.data.title || "Untitled job";
             return (
               <div
@@ -370,8 +388,12 @@ function AgentMatchJobs({
                         </span>
                       </span>
                     )}
+                    {linkedInCount > 0 && <span className="agent-metric-col">
+                      <small>LinkedIn profiles</small>
+                      <span className="agent-metric-value"><strong>{linkedInCount}</strong></span>
+                    </span>}
                     <span className="agent-metric-col">
-                      <small>Recommendations</small>
+                      <small>Résumé recommendations</small>
                       <span className="agent-metric-value">
                         <strong>{count === null ? "—" : count}</strong>
                         {count === 20 && <span>shown</span>}
@@ -1206,7 +1228,7 @@ function JobAgentReview({
       if (pending) return;
       pending = true;
       try {
-        const result: AgentResponse = await api(endpoint + "/agent-match");
+        const result: AgentResponse = await api(endpoint + "/agent-match?details=1");
         if (active) {
           setView(result);
           onScorecard(result.scorecard ?? null);
@@ -1269,6 +1291,27 @@ function JobAgentReview({
         <p className="error" role="status">
           {error}
         </p>
+      )}
+      {Boolean(view.linkedInMatches?.length) && (
+        <section className="agent-sourced-evidence" aria-label="LinkedIn profile evidence">
+          <h2>LinkedIn profile evidence</h2>
+          <ul className="workspace-record-list">
+            {view.linkedInMatches?.map(({ source_id, profile, assessment }) => (
+              <li className="workspace-record-row" key={source_id}>
+                <details>
+                  <summary>
+                    <strong>{profile.name}</strong>
+                    <span> · {assessment.coverage.supportedRequired}/{assessment.coverage.required} required criteria supported</span>
+                  </summary>
+                  {profile.headline && <p>{profile.headline}</p>}
+                  <p>{profile.openToWork === true ? "Open to work" : profile.openToWork === false ? "Not marked open to work" : "Availability unknown"}</p>
+                  <LinkedInEvidence checks={assessment.checks} />
+                  <a href={profile.sourceUrl} target="_blank" rel="noreferrer">Open LinkedIn profile</a>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {candidates.length ? (
         <ul className="workspace-record-list" aria-label="Candidate matches">
@@ -1572,9 +1615,9 @@ function JobAgentReview({
       ) : (
         <div className="empty agent-result-empty">
           <p>
-            {report
-              ? "No candidates met the evidence threshold for this job."
-              : "Candidates will appear after the agent completes a review."}
+            {view.indexed === 0 ? "No résumés are indexed in this workspace."
+              : report ? "No résumés met the evidence threshold for this job."
+              : "Résumé matches will appear after the agent completes a review."}
           </p>
         </div>
       )}

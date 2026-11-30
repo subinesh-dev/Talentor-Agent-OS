@@ -1308,3 +1308,8 @@ button.candidate-skill-tag.is-more-btn:hover {
     justify-self: start;
   }
 }
+ 
+.agent-sourced-evidence { display: grid; gap: 14px; margin-bottom: 18px; }
+.agent-sourced-evidence .workspace-record-row > details { width: 100%; }
+.agent-sourced-evidence summary { cursor: pointer; }
+.agent-sourced-evidence details > .agent-match-evidence { margin-block: 12px; }

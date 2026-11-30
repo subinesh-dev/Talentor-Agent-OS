@@ -1048,9 +1048,9 @@ export function createApp(
     res.json(await reviseMatchCriteria(job.title, input));
   });
   app.get("/api/jobs/:id/agent-match", async (req, res) => {
-    await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
-    const result = await readAgentMatch(db, req.params.id);
+    await ensureHostedJobOutputs(db);
+    const result = await readAgentMatch(db, req.params.id, req.query.details === "1");
     if (!result) return res.status(404).json({ error: "Confirmed job not found." });
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
