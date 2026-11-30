@@ -38,7 +38,9 @@ export async function discoveryMetrics(db: Database, now = new Date()) {
     db.query(inventory + " SELECT count(*) FILTER(WHERE stage='discovered')::int AS discovered,count(*) FILTER(WHERE stage='pending')::int AS pending,count(*) FILTER(WHERE stage='confirmed')::int AS confirmed FROM inventory"),
     db.query(inventory + " SELECT source,count(*)::int AS count FROM inventory GROUP BY source ORDER BY count DESC,source"),
   ]);
-  const trackingSince = new Date(tracking.rows[0].started_at).toISOString();
+  const trackingSince = tracking.rows[0]?.started_at
+    ? new Date(tracking.rows[0].started_at).toISOString()
+    : now.toISOString();
   const startedDay = trackingSince.slice(0,10);
   const jobCounts = new Map(jobs.rows.map(row => [row.day, Number(row.count)]));
   const requestCounts = new Map(requests.rows.map(row => [row.day, Number(row.count)]));

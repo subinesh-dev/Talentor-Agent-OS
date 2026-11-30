@@ -1,5 +1,7 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { scanJobDrive } from "./job-drive.js";
+import { processCandidateSearch } from "./candidate-sourcing.js";
+import { ensureHostedJobOutputs, matchConfirmedJob } from "./hosted-job-outputs.js";
 import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
@@ -1086,6 +1088,9 @@ export function startDiscoveryWorker(db: Database) {
     try {
       await discoveryTick(db);
       await scanJobDrive(db);
+      await processCandidateSearch(db);
+      await ensureHostedJobOutputs(db);
+      await matchConfirmedJob(db, randomUUID());
     } catch (e: any) {
       console.error("Discovery background tick error:", e?.message);
     } finally {

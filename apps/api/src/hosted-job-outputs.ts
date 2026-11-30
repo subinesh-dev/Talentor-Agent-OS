@@ -9,7 +9,26 @@ import { matchJobToResumes } from "./resume-index.js";
 import { activeHostedDriveFolder, activeHostedResumeHashes, scopedIndexedResumes } from "./hosted-drive-scope.js";
 import { generateMatchCriteria } from "./match-criteria.js";
 import { restoreEvidencePages, summarizeVerifiedMatch, verifyCandidate } from "./match-evidence-verifier.js";
-import { confirmedMatchJob, draftJobScorecard, currentScorecard, persistScorecard } from "./job-match-scorecard.js";
+import { confirmedMatchJob, draftJobScorecard, currentScorecard, initializeMatchScorecards, persistScorecard } from "./job-match-scorecard.js";
+import { initializeHostedResumeIndex } from "./hosted-resumes.js";
+import { initializeHostedDriveIntake } from "./hosted-drive.js";
+
+const hostedJobOutputsSetup = new WeakMap<Database, Promise<void>>();
+export function ensureHostedJobOutputs(db: Database) {
+  let setup = hostedJobOutputsSetup.get(db);
+  if (!setup) {
+    setup = initializeHostedResumeIndex(db)
+      .then(() => initializeHostedDriveIntake(db))
+      .then(() => initializeMatchScorecards(db))
+      .then(() => initializeHostedJobOutputs(db))
+      .catch((err) => {
+        hostedJobOutputsSetup.delete(db);
+        throw err;
+      });
+    hostedJobOutputsSetup.set(db, setup);
+  }
+  return setup;
+}
 
 const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || COALESCE(max(i.indexed_at)::text,'') || " +
   "CASE WHEN $1::text IS NULL THEN '' ELSE ':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) END AS version " +
@@ -27,13 +46,15 @@ const reviewedLimit = 20;
 
 export async function initializeHostedJobOutputs(db: Database) {
   await db.transaction(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock(724038)");
+    if (db.mode === "postgres") await tx.query("SELECT pg_advisory_xact_lock(724038)");
     await tx.query([
       "CREATE TABLE IF NOT EXISTS hosted_job_outputs (job_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, draft jsonb, matching jsonb, match_version text, matched_at timestamptz, lease_until timestamptz, lease_token text);",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS agent_match jsonb;",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS scorecard_source text;",
-      "ALTER TABLE hosted_job_outputs ENABLE ROW LEVEL SECURITY;",
-      "REVOKE ALL ON TABLE hosted_job_outputs FROM PUBLIC, anon, authenticated;",
+      ...(db.mode === "postgres" ? [
+        "ALTER TABLE hosted_job_outputs ENABLE ROW LEVEL SECURITY;",
+        "REVOKE ALL ON TABLE hosted_job_outputs FROM PUBLIC, anon, authenticated;",
+      ] : []),
     ].join("\n"));
     if (useRequiredCoverage()) {
       await tx.query(`

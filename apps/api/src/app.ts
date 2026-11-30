@@ -5,7 +5,7 @@ import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import { scanJobDrive } from "./job-drive.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
-import { automaticMatchOutput, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { automaticMatchOutput, ensureHostedJobOutputs, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
@@ -531,8 +531,8 @@ export function createApp(
       usage: usage.rows.filter((u) => !hiddenTasks.has(u.task_id)),
       connections: {
         resumeLibraryAvailable: typeof resumeIndex === "object" && !!resumeIndex.listCandidates,
-        automaticMatchingAvailable: agentServerEnabled(),
-        agentMatchAvailable: agentServerEnabled(),
+        automaticMatchingAvailable: true,
+        agentMatchAvailable: true,
         resumeVectorMatchAvailable: typeof resumeIndex === "object" && !!resumeIndex.matchJob,
         mindcaseReady: discoveryCapabilities().some(({ provider, ready }) => provider === "mindcase" && ready),
         workerConnectionRequired: process.env.VERCEL === "1" && !agentServerEnabled(),
@@ -1048,7 +1048,7 @@ export function createApp(
     res.json(await reviseMatchCriteria(job.title, input));
   });
   app.get("/api/jobs/:id/agent-match", async (req, res) => {
-    if (!agentServerEnabled()) return res.sendStatus(404);
+    await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const result = await readAgentMatch(db, req.params.id);
     if (!result) return res.status(404).json({ error: "Confirmed job not found." });
@@ -1056,13 +1056,13 @@ export function createApp(
     res.json(result);
   });
   app.post("/api/jobs/:id/agent-match/scorecard-refresh", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
-    if (!agentServerEnabled()) return res.sendStatus(404);
+    await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     await requestAgentScorecard(db, z.string().min(1).max(150).parse(req.params.id));
     res.status(202).json({ queued: true });
   });
   app.put("/api/jobs/:id/match-scorecard", async (req, res) => {
-    if (!agentServerEnabled()) return res.sendStatus(404);
+    await ensureHostedJobOutputs(db);
     const user = res.locals.user;
     requireRole(user.role, ["admin", "recruiter"]);
     res.json(await editJobScorecard(db, req.params.id, scorecardEdit.parse(req.body), user.id));
@@ -1071,7 +1071,7 @@ export function createApp(
   candidateSourcingRoutes(app, db);
   jobShortlistRoutes(app, db);
   app.put("/api/jobs/:id/agent-match/placement", async (req, res) => {
-    if (!agentServerEnabled()) return res.sendStatus(404);
+    await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const jobId = z.string().min(1).max(150).parse(req.params.id);
     const body = z
@@ -1143,7 +1143,7 @@ export function createApp(
     res.json({ ok: true, id: placementId, passed: body.passed });
   });
   app.get("/api/jobs/:id/automatic-matches", async (req, res) => {
-    if (!agentServerEnabled()) return res.sendStatus(404);
+    await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const output = await automaticMatchOutput(db, req.params.id);
     if (!output) return res.sendStatus(404);

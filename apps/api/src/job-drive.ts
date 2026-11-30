@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import { config } from "./config.js";
 import { audit, type Database } from "./db.js";
 import { accessToken, downloadDrivePdf, driveFiles, drivePageSchema, folderIdPattern } from "./hosted-drive.js";
 import { extractPdf } from "./resume-index.js";
@@ -12,16 +14,91 @@ export function configuredJobDrive() {
   return folder && credentials ? { folder, credentials, oauth: Boolean(oauth) } : null;
 }
 
+const geminiJobSchema = z.object({
+  title: z.string().trim().max(200),
+  company: z.string().trim().max(200),
+  location: z.string().trim().max(200),
+  employmentType: z.string().trim().max(100),
+  salary: z.string().trim().max(120),
+  contactName: z.string().trim().max(150),
+  level: z.string().trim().max(120),
+  experience: z.string().trim().max(300),
+  education: z.string().trim().max(300),
+  skills: z.array(z.string().trim().max(80)).max(25),
+}).strict();
+
 function jobFields(name: string, text: string) {
-  const label = (pattern: string) => text.match(new RegExp("^[ \t]*(?:" + pattern + ")[ \t]*:[ \t]*([^\\r\\n]+)", "im"))?.[1]?.trim();
+  const label = (pattern: string) =>
+    text.match(new RegExp("^[ \\t]*(?:" + pattern + ")[ \\t]*(?::[ \\t]*|[ \\t]*\\r?\\n[ \\t]*)([^\\r\\n]+)", "im"))?.[1]?.trim();
+  const sectionLine = (pattern: string) =>
+    text.match(new RegExp("^[ \\t]*(?:" + pattern + ")[ \\t]*\\r?\\n[ \\t]*(?:[•*-][ \\t]*)?([^\\r\\n]+)", "im"))?.[1]?.trim();
   const filename = name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 255);
   return {
     filename,
     title: (label("job title|position title|position|role title") || filename.replace(/\.pdf$/i, "") || "Job description").slice(0, 200),
-    company: label("company(?: name)?|employer")?.slice(0, 200) ?? "",
-    location: label("job location|location|work location")?.slice(0, 200) ?? "",
+    company: label("company(?: name)?|employer|organisation|organization")?.slice(0, 200) ?? "",
+    location: label("geographical location|job location|work location|location")?.slice(0, 200) ?? "",
+    employmentType: label("employment type|job type|work type|contract type")?.slice(0, 100) ?? "",
+    salary: label("salary|compensation|pay range|remuneration")?.slice(0, 120) ?? "",
+    contactName: label("reporting to|reports to|contact person|hiring manager")?.slice(0, 150) ?? "",
+    level: label("level|grade|band")?.slice(0, 120) ?? "",
+    experience: sectionLine("experience")?.slice(0, 300) ?? "",
+    education: sectionLine("education")?.slice(0, 300) ?? "",
+    skills: [] as string[],
     description: text,
   };
+}
+
+export async function extractJobFields(name: string, text: string, signal?: AbortSignal) {
+  const base = jobFields(name, text);
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key || !text.trim()) return base;
+  try {
+    const model = process.env.DISCOVERY_GEMINI_MODEL || config.model;
+    const { $schema: _s, ...jsonSchema } = z.toJSONSchema(geminiJobSchema);
+    const reqSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: reqSignal,
+        redirect: "error",
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{
+              text: "Extract structured job fields from the job description text. Use empty string '' or [] when a field is not stated. Do not invent facts. For contactName, use contact person, hiring manager, or reporting-to role if listed.",
+            }],
+          },
+          contents: [{ role: "user", parts: [{ text: text.slice(0, 12000) }] }],
+          generationConfig: {
+            maxOutputTokens: 1000,
+            responseMimeType: "application/json",
+            responseJsonSchema: jsonSchema,
+          },
+        }),
+      },
+    );
+    if (!response.ok) return base;
+    const payload = await response.json() as any;
+    const raw = payload?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text ?? "").join("") ?? "";
+    const parsed = geminiJobSchema.parse(JSON.parse(raw));
+    return {
+      ...base,
+      title: parsed.title || base.title,
+      company: parsed.company || base.company,
+      location: parsed.location || base.location,
+      employmentType: parsed.employmentType || base.employmentType,
+      salary: parsed.salary || base.salary,
+      contactName: parsed.contactName || base.contactName,
+      level: parsed.level || base.level,
+      experience: parsed.experience || base.experience,
+      education: parsed.education || base.education,
+      skills: parsed.skills.length ? parsed.skills : base.skills,
+    };
+  } catch {
+    return base;
+  }
 }
 
 export async function scanJobDrive(db: Database) {
@@ -83,7 +160,7 @@ export async function scanJobDrive(db: Database) {
         // Keep the source PDF available for a recruiter to assess manually.
       }
       deadline.throwIfAborted();
-      const fields = jobFields(file.name, description);
+      const fields = await extractJobFields(file.name, description, deadline);
       const fingerprint = "drive-pdf:" + createHash("sha256").update(bytes).digest("hex");
       const inserted = await db.transaction(async tx => {
         const validLease = await tx.query(

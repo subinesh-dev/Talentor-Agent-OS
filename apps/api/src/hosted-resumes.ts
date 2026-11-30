@@ -8,16 +8,21 @@ import { extractPdf, loadEmbedder, resumeChunks, runMatchEvidenceAgent, saveResu
 
 export async function initializeHostedResumeIndex(db: Database) {
   await db.transaction(async (tx) => {
-    await tx.query("SELECT pg_advisory_xact_lock(724036)");
+    if (db.mode === "postgres") {
+      await tx.query("SELECT pg_advisory_xact_lock(724036)");
+      await tx.query("CREATE EXTENSION IF NOT EXISTS vector");
+    }
     await tx.query([
       "CREATE TABLE IF NOT EXISTS indexed_resume (hash text PRIMARY KEY, file_name text NOT NULL, model text NOT NULL, candidate_name text, title text, email text, skills text, indexed_at timestamptz NOT NULL DEFAULT now());",
       "CREATE TABLE IF NOT EXISTS resume_chunk (resume_hash text NOT NULL REFERENCES indexed_resume(hash) ON DELETE CASCADE, ordinal int NOT NULL, page int NOT NULL, body text NOT NULL, embedding vector(384) NOT NULL, PRIMARY KEY (resume_hash, ordinal));",
       "CREATE INDEX IF NOT EXISTS resume_chunk_text_idx ON resume_chunk USING gin (to_tsvector('english', body));",
       "CREATE TABLE IF NOT EXISTS hosted_resume_ingest (resume_id text PRIMARY KEY REFERENCES private_resumes(id), resume_hash text UNIQUE, state text NOT NULL CHECK (state IN ('processing','indexed','unreadable')), lease_token text, lease_until timestamptz);",
-      "ALTER TABLE indexed_resume ENABLE ROW LEVEL SECURITY;",
-      "ALTER TABLE resume_chunk ENABLE ROW LEVEL SECURITY;",
-      "ALTER TABLE hosted_resume_ingest ENABLE ROW LEVEL SECURITY;",
-      "REVOKE ALL ON TABLE indexed_resume, resume_chunk, hosted_resume_ingest FROM PUBLIC, anon, authenticated;",
+      ...(db.mode === "postgres" ? [
+        "ALTER TABLE indexed_resume ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE resume_chunk ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE hosted_resume_ingest ENABLE ROW LEVEL SECURITY;",
+        "REVOKE ALL ON TABLE indexed_resume, resume_chunk, hosted_resume_ingest FROM PUBLIC, anon, authenticated;",
+      ] : []),
     ].join("\n"));
   });
 }
