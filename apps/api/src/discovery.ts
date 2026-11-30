@@ -1,4 +1,5 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
+import { scanJobDrive } from "./job-drive.js";
 import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
@@ -748,6 +749,7 @@ export async function performMantiksContact(
 
 export function discoveryRoutes(app: Express, db: Database) {
   app.get("/api/discovery/jobs", async(req,res)=>{ requireRole(res.locals.user.role,["admin","recruiter"]);res.json(await listDiscoveryJobs(db,req.query)); });
+  app.post("/api/discovery/drive-scan", async(_req,res)=>{ requireRole(res.locals.user.role,["admin","recruiter"]);res.json(await scanJobDrive(db)); });
   app.post("/api/discovery/jobs/:id/confirm",async(req,res)=>{
     requireRole(res.locals.user.role,["admin","recruiter"]);
     const confirmed = await db.transaction(async tx=>{
@@ -1083,6 +1085,7 @@ export function startDiscoveryWorker(db: Database) {
     running = true;
     try {
       await discoveryTick(db);
+      await scanJobDrive(db);
     } catch (e: any) {
       console.error("Discovery background tick error:", e?.message);
     } finally {

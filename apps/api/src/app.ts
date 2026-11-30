@@ -2,6 +2,7 @@ import {outreachRewriteRoutes} from "./outreach-rewrite.js";
 import { criteriaRevisionRequest, matchCriteria, reviseMatchCriteria } from "./match-criteria.js";
 import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
+import { scanJobDrive } from "./job-drive.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
 import { automaticMatchOutput, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
@@ -126,7 +127,8 @@ export function createApp(
     }
     let scanned = false;
     try {
-      scanned = !!(await discoveryTick(db));
+      const driveScan = await scanJobDrive(db);
+      scanned = !!(await discoveryTick(db)) || driveScan.imported > 0;
     } catch (e: any) {
       console.error("Cron discovery error:", e?.message);
     }

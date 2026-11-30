@@ -9,6 +9,7 @@ import { tickDiscoveryAuto } from "./discovery-auto.js";
 import { discoveryChatTick } from "./discovery-chat.js";
 import { discoveryTick } from "./discovery.js";
 import { discoveryOfficePhase } from "./discovery-spans.js";
+import { scanJobDrive } from "./job-drive.js";
 
 const requestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("scheduled") }).strict(),
@@ -79,7 +80,8 @@ export function buildJobDiscoveryGraph() {
     const db = await agentDatabase();
     await discoveryChatTick(db, undefined, undefined, undefined, config);
     await discoveryTick(db, undefined, false, 10, false, "system", undefined, config);
-    return { result: { queueChecked: true } };
+    const driveScan = await scanJobDrive(db);
+    return { result: { queueChecked: true, driveScan } };
   })
   .addConditionalEdges(START, (state) => requestSchema.parse(state.request).operation, {
     plan: "plan_with_gemini",
