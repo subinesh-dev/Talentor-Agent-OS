@@ -1,16 +1,35 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Express } from "express";
 import { z } from "zod";
 import { requireRole } from "./auth.js";
 import { agentServerEnabled } from "./config.js";
 import type { Database } from "./db.js";
-import { buildCandidateSearch, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
+import { buildCandidateSearch, frenchRequirement, isFrenchRequirement, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
 import { assessLinkedInCandidate } from "./candidate-sourcing-match.js";
 
-const enabled = () => agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
-export const linkedinCandidateSearchEnabled = () => enabled() && process.env.TALENTOR_LINKEDIN_SOURCING_DEV === "true";
+import { confirmedMatchJob, currentScorecard, draftJobScorecard, initializeMatchScorecards } from "./job-match-scorecard.js";
+
+export const hostedAutoSourcing = () => process.env.VERCEL_ENV === "production";
+const devSourcing = () => !hostedAutoSourcing() && agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
+const enabled = () => hostedAutoSourcing() || devSourcing();
+const autoSourcing = () => devSourcing() && process.env.TALENTOR_LINKEDIN_SOURCING_DEV === "true";
+export const linkedinCandidateSearchEnabled = () => hostedAutoSourcing() ? Boolean(process.env.MINDCASE_API_KEY) : autoSourcing();
 const validId = z.string().min(1).max(150);
 const stages = z.enum(["results", "review", "confirmed"]);
+
+const hostedSetup = new WeakMap<Database, Promise<void>>();
+
+export function initializeHostedCandidateSourcing(db: Database) {
+  let setup = hostedSetup.get(db);
+  if (!setup) {
+    setup = initializeMatchScorecards(db).then(() => initializeCandidateSourcing(db)).catch(error => {
+      hostedSetup.delete(db);
+      throw error;
+    });
+    hostedSetup.set(db, setup);
+  }
+  return setup;
+}
 
 export async function initializeCandidateSourcing(db: Database) {
   if (!enabled()) return;
@@ -45,11 +64,22 @@ export async function initializeCandidateSourcing(db: Database) {
       await tx.query(statement);
     }
     if (db.mode === "postgres") await tx.query("REVOKE ALL ON TABLE candidate_sourcing_runs,candidate_sourcing_results,talent_drive_stages FROM anon,authenticated");
+    if (hostedAutoSourcing()) {
+      await tx.query("ALTER TABLE candidate_sourcing_runs ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS pending_profiles jsonb");
+      await tx.query("ALTER TABLE candidate_sourcing_results ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT ''");
+      await tx.query("CREATE UNIQUE INDEX IF NOT EXISTS candidate_sourcing_search_key ON candidate_sourcing_runs(job_id,search_key) WHERE search_key<>''");
+      await tx.query("ALTER TABLE candidate_sourcing_runs DROP CONSTRAINT IF EXISTS candidate_sourcing_runs_job_id_scorecard_revision_key");
+      await tx.query("CREATE TABLE IF NOT EXISTS candidate_sourcing_settings (job_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, filters jsonb NOT NULL, enabled boolean NOT NULL, search_key text NOT NULL)");
+      await tx.query("CREATE TABLE IF NOT EXISTS candidate_sourcing_clock (id boolean PRIMARY KEY, minute timestamptz NOT NULL)");
+      await tx.query("ALTER TABLE candidate_sourcing_settings ENABLE ROW LEVEL SECURITY");
+      await tx.query("ALTER TABLE candidate_sourcing_clock ENABLE ROW LEVEL SECURITY");
+      await tx.query("REVOKE ALL ON TABLE candidate_sourcing_settings,candidate_sourcing_clock FROM PUBLIC" + (db.mode === "postgres" ? ",anon,authenticated" : ""));
+    }
   });
 }
 
 export async function enqueueCandidateSearches(db: Database) {
-  if (!linkedinCandidateSearchEnabled()) return 0;
+  if (!autoSourcing()) return 0;
   const jobs = (await db.query(`
     SELECT r.id,r.data,s.revision,s.criteria
     FROM records r JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards
@@ -65,7 +95,7 @@ export async function enqueueCandidateSearches(db: Database) {
   if (!job) return 0;
   const params = buildCandidateSearch(job.data, { criteria: job.criteria });
   const result = await db.query(
-    "INSERT INTO candidate_sourcing_runs(id,job_id,scorecard_revision,params,criteria,idempotency_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(job_id,scorecard_revision) DO NOTHING RETURNING id",
+    "INSERT INTO candidate_sourcing_runs(id,job_id,scorecard_revision,params,criteria,idempotency_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id",
     [randomUUID(), job.id, job.revision, JSON.stringify(params), JSON.stringify(job.criteria), randomUUID()],
   );
   return result.rows.length;
@@ -75,32 +105,47 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
   if (!linkedinCandidateSearchEnabled()) return false;
   const key = process.env.MINDCASE_API_KEY;
   if (!key) throw new Error("Mindcase API key is unavailable.");
+  const production = hostedAutoSourcing();
   const token = randomUUID();
   const run = await db.transaction(async tx => {
+    if (production) {
+      const tick = await tx.query("INSERT INTO candidate_sourcing_clock(id,minute) VALUES(true,date_trunc('minute',now())) ON CONFLICT(id) DO UPDATE SET minute=EXCLUDED.minute WHERE candidate_sourcing_clock.minute < EXCLUDED.minute RETURNING id");
+      if (!tick.rows.length) return null;
+    }
     const row = (await tx.query(`
       SELECT q.* FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id
-      WHERE q.status IN ('queued','waiting') AND (q.lease_until IS NULL OR q.lease_until<now())
-        AND r.data->>'vacancyConfirmed'='true'
-        AND q.scorecard_revision=(SELECT max(revision) FROM job_match_scorecards WHERE job_id=q.job_id)
+      WHERE (q.status IN ('queued','waiting','processing') OR (q.status='submitting' AND q.updated_at > now()-interval '23 hours'))
+        AND (q.lease_until IS NULL OR q.lease_until<now())
+        AND ${confirmedMatchJob}
+        ${production ? "AND EXISTS (SELECT 1 FROM candidate_sourcing_settings s WHERE s.job_id=q.job_id AND s.enabled AND s.search_key=q.search_key)" : ""}
+        ${production ? "" : "AND q.scorecard_revision=(SELECT max(revision) FROM job_match_scorecards WHERE job_id=q.job_id)"}
       ORDER BY q.created_at LIMIT 1 FOR UPDATE OF q SKIP LOCKED
     `)).rows[0];
     if (!row) return null;
-    await tx.query("UPDATE candidate_sourcing_runs SET status=CASE WHEN remote_id IS NULL THEN 'submitting' ELSE 'waiting' END,lease_token=$2,lease_until=now()+interval '2 minutes',updated_at=now() WHERE id=$1", [row.id,token]);
+    await tx.query("UPDATE candidate_sourcing_runs SET status=CASE WHEN status='processing' THEN status WHEN remote_id IS NULL THEN 'submitting' ELSE 'waiting' END,lease_token=$2,lease_until=now()+interval '2 minutes',updated_at=now() WHERE id=$1", [row.id,token]);
     return row;
   });
   if (!run) return false;
   const started = Date.now();
   try {
-    const endpoint = run.remote_id
-      ? "https://api.mindcase.co/v1/jobs/" + encodeURIComponent(run.remote_id) + "/results"
-      : "https://api.mindcase.co/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15";
-    const response = await fetcher(endpoint, {
-      method: run.remote_id ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(25000),
-      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "Idempotency-Key": run.idempotency_key },
-      ...(run.remote_id ? {} : { body: JSON.stringify({ params: run.params }) }),
-    });
-    if (!response.ok) throw new Error("Mindcase returned HTTP " + response.status);
-    const body = await response.json() as { job_id?: unknown; status?: unknown; data?: unknown; truncated?: unknown; row_count?: unknown };
+    let body: { job_id?: unknown; status?: unknown; data?: unknown; truncated?: unknown; row_count?: unknown };
+    let httpStatus: number | undefined;
+    if (production && Array.isArray(run.pending_profiles)) {
+      body = { status: "completed", data: run.pending_profiles };
+    } else {
+      const endpoint = run.remote_id
+        ? "https://api.mindcase.co/v1/jobs/" + encodeURIComponent(run.remote_id) + "/results"
+        : "https://api.mindcase.co/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15";
+      const response = await fetcher(endpoint, {
+        method: run.remote_id ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(25000),
+        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "Idempotency-Key": run.idempotency_key },
+        ...(run.remote_id ? {} : { body: JSON.stringify({ params: run.params }) }),
+      });
+      if (response.status === 402) throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
+      if (!response.ok) throw new Error("Mindcase returned HTTP " + response.status);
+      httpStatus = response.status;
+      body = await response.json();
+    }
     const remote = typeof body.job_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id) ? body.job_id : run.remote_id;
     if (body.status === "queued" || body.status === "running") {
       if (!remote) throw new Error("Mindcase did not return a run identifier.");
@@ -111,26 +156,37 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
     if (body.status === "failed" || body.status === "cancelled") throw new Error("Mindcase search " + body.status + ". Check the provider console.");
     if (body.status === "completed" && body.row_count === 0 && body.data == null) body.data = [];
     if (body.status !== "completed" || body.truncated || !Array.isArray(body.data)) throw new Error("Mindcase search did not return complete results.");
-    const rows = body.data;
-    let validProfiles = 0;
-    let openProfiles = 0;
+    const rows = body.data.slice(0,25);
+    const limit = production ? 10 : 25;
+    const remaining = production ? rows.slice(limit) : [];
+    let validProfiles = Number(run.diagnostics?.validProfiles ?? 0);
+    let openProfiles = Number(run.diagnostics?.openProfiles ?? 0);
     await db.transaction(async tx => {
       const owned = await tx.query("SELECT id FROM candidate_sourcing_runs WHERE id=$1 AND lease_token=$2 FOR UPDATE",[run.id,token]);
       if (!owned.rows.length) throw new Error("Candidate search lease expired.");
-      for (const raw of rows.slice(0,25)) {
+      for (const raw of rows.slice(0,limit)) {
         const profile = normalizeLinkedInCandidate(raw);
         if (!profile) continue;
         validProfiles++;
         if (profile.openToWork === true) openProfiles++;
         const assessment = assessLinkedInCandidate(profile,run.criteria);
         await tx.query(`
-          INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision)
-          VALUES($1,$2,$3,$4,$5)
+          INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision${production ? ",search_key" : ""})
+          VALUES($1,$2,$3,$4,$5${production ? ",$6" : ""})
           ON CONFLICT(job_id,source_id) DO UPDATE SET profile=EXCLUDED.profile,assessment=EXCLUDED.assessment,
-            scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now()
-        `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision]);
+            scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now()${production ? ",search_key=EXCLUDED.search_key" : ""}
+        `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision,...(production ? [run.search_key] : [])]);
       }
-      await tx.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status='completed',diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",[run.id,token,remote,JSON.stringify({method:run.remote_id ? "result check" : "new search",httpStatus:response.status,durationMs:Date.now()-started,returned:rows.length,validProfiles,openProfiles})]);
+      const diagnostics = JSON.stringify({method:httpStatus ? (run.remote_id ? "result check" : "new search") : run.diagnostics?.method,
+        httpStatus:httpStatus ?? run.diagnostics?.httpStatus, durationMs:Date.now()-started,
+        returned:run.diagnostics?.returned ?? rows.length,validProfiles,openProfiles});
+      if (production) {
+        await tx.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status=$5,diagnostics=$4,pending_profiles=$6,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,remote,diagnostics,remaining.length ? "processing" : "completed",remaining.length ? JSON.stringify(remaining) : null]);
+      } else {
+        await tx.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status='completed',diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,remote,diagnostics]);
+      }
     });
     return true;
   } catch (error) {
@@ -140,7 +196,48 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
   }
 }
 
+export const candidateSearchSettings = z.object({
+  enabled: z.boolean(),
+  title: z.string().trim().min(1).max(100),
+  location: z.string().trim().min(1).max(100),
+  french: z.boolean(),
+}).strict();
+
+export async function saveAutoCandidateSearch(db: Database, jobId: string, filters: z.infer<typeof candidateSearchSettings>) {
+  return db.transaction(async tx => {
+    const job = (await tx.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob + " FOR UPDATE", [jobId])).rows[0];
+    if (!job) throw Object.assign(new Error("Confirm this job before sourcing candidates."), { status: 409 });
+    const scorecard = await currentScorecard(tx, jobId) ?? draftJobScorecard(job.data);
+    const criteria = {
+      ...scorecard.criteria,
+      mustHaves: filters.french && !scorecard.criteria.mustHaves.some(isFrenchRequirement)
+        ? [...scorecard.criteria.mustHaves, frenchRequirement]
+        : scorecard.criteria.mustHaves,
+    };
+    const params = buildCandidateSearch({ title: filters.title }, { criteria }, filters.french, filters.location);
+    const searchKey = createHash("sha256").update(JSON.stringify({ params, criteria })).digest("hex");
+    const savedFilters = { title: filters.title, location: filters.location, french: filters.french };
+    await tx.query(`
+      INSERT INTO candidate_sourcing_settings(job_id,filters,enabled,search_key) VALUES($1,$2,$3,$4)
+      ON CONFLICT(job_id) DO UPDATE SET filters=EXCLUDED.filters,enabled=EXCLUDED.enabled,search_key=EXCLUDED.search_key`,
+      [jobId,JSON.stringify(savedFilters),filters.enabled,searchKey]);
+    if (filters.enabled) {
+      await tx.query("INSERT INTO candidate_sourcing_runs(id,job_id,scorecard_revision,params,criteria,idempotency_key,search_key) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING",
+        [randomUUID(),jobId,scorecard.revision,JSON.stringify(params),JSON.stringify(criteria),randomUUID(),searchKey]);
+    }
+    return { job_id: jobId, filters: savedFilters, enabled: filters.enabled, search_key: searchKey };
+  });
+}
+
 export function candidateSourcingRoutes(app: Express, db: Database) {
+  app.put("/api/talent-sourcing/jobs/:jobId/auto", async (req, res) => {
+    if (!hostedAutoSourcing()) return res.sendStatus(404);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const jobId = validId.parse(req.params.jobId);
+    const filters = candidateSearchSettings.parse(req.body);
+    if (filters.enabled && !linkedinCandidateSearchEnabled()) return res.status(409).json({ error: "Live LinkedIn searches are paused." });
+    return res.json(await saveAutoCandidateSearch(db,jobId,filters));
+  });
   app.get("/api/talent-sourcing", async (req,res) => {
     if (!enabled()) return res.sendStatus(404);
     requireRole(res.locals.user.role,["admin","recruiter"]);
@@ -163,14 +260,14 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       `, [pageSize + 1, (page - 1) * pageSize]);
       return res.json({ candidates: rows.slice(0, pageSize), nextLeadsPage: rows.length > pageSize ? page + 1 : null });
     }
-    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics,r.data->>'title' AS title,r.data->>'company' AS company
+    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics${hostedAutoSourcing() ? ',q.search_key' : ''},r.data->>'title' AS title,r.data->>'company' AS company
       FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id ORDER BY q.created_at DESC LIMIT 100`)).rows;
     const candidates = (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,
       (SELECT max(revision) FROM job_match_scorecards WHERE job_id=c.job_id) AS current_revision
       FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
       WHERE r.data->>'vacancyConfirmed'='true' ORDER BY c.updated_at DESC LIMIT 250`)).rows;
     const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
-    const drive = (await db.query(`
+    const drive = folder && devSourcing() ? (await db.query(`
       SELECT c.id,c.data->>'name' AS name,c.data->>'title' AS title,
         c.data->'skills' AS skills,c.data->>'summary' AS summary,
         r.id AS resume_id,r.data->>'filename' AS filename,
@@ -181,8 +278,11 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       WHERE c.kind='candidate' AND c.data->>'source'='private_drive'
         AND r.data->>'sourceDriveFolderId'=$1
       ORDER BY c.created_at DESC,c.id LIMIT 250
-    `,[folder])).rows;
-    res.json({runs,candidates,drive,linkedinSearchEnabled:linkedinCandidateSearchEnabled()});
+    `,[folder])).rows : [];
+    const autoSettings = hostedAutoSourcing()
+      ? (await db.query("SELECT job_id,filters,enabled,search_key FROM candidate_sourcing_settings")).rows
+      : [];
+    res.json({runs,candidates,drive,autoSettings,linkedinSearchEnabled:linkedinCandidateSearchEnabled(),autoSearchAvailable:hostedAutoSourcing()});
   });
   app.post("/api/talent-sourcing/:runId/retry", async (req,res) => {
     if (!enabled()) return res.sendStatus(404);

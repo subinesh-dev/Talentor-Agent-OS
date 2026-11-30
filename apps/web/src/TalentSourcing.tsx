@@ -8,9 +8,11 @@ import "./discovery-chat.css";
 import "./talent-sourcing.css";
 
 type JobRecord = { id: string; kind: string; data: { title?: string; company?: string; vacancyConfirmed?: boolean; removedByRecruiter?: boolean; retiredDiscoveryProvider?: boolean } };
-type Run = { id: string; job_id: string; title: string; company: string; status: string; error?: string; created_at: string; params: { currentJobTitles: string[]; locations: string[]; maxProfiles: number }; diagnostics?: { method?: string; httpStatus?: number; durationMs?: number; returned?: number; validProfiles?: number; openProfiles?: number } };
+type AutoFilters = { title: string; location: string; french: boolean };
+type AutoSettings = { job_id: string; filters: AutoFilters; enabled: boolean; search_key: string };
+type Run = { id: string; search_key?: string; job_id: string; title: string; company: string; status: string; error?: string; created_at: string; params: { currentJobTitles: string[]; locations: string[]; maxProfiles: number; searchQuery?: "French" }; diagnostics?: { method?: string; httpStatus?: number; durationMs?: number; returned?: number; validProfiles?: number; openProfiles?: number } };
 type Result = {
-  job_id: string; source_id: string; title: string; company: string;
+  job_id: string; search_key?: string; source_id: string; title: string; company: string;
   scorecard_revision: number; current_revision: number;
   profile: { name: string; headline: string; location: string; sourceUrl: string; skills: string[] };
   assessment: {
@@ -21,7 +23,7 @@ type Result = {
 };
 
 const statuses: Record<string, string> = {
-  queued: "Queued", submitting: "Starting", waiting: "Awaiting results",
+  queued: "Queued", processing: "Processing profiles", submitting: "Starting", waiting: "Awaiting results",
   completed: "Completed", failed: "Failed", working: "Working", idle: "Idle",
 };
 const verdicts: Record<string, string> = {
@@ -49,7 +51,7 @@ export function TalentSourcing({
   const [mode, setMode] = useState<(typeof intakeModes)[number]["id"] | null>(null);
   const [selectedJobId, setSelectedJobId] = useState("");
   const [showDetails, setShowDetails] = useState(false);
-  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean }>();
+  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[] }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
 
@@ -78,10 +80,16 @@ export function TalentSourcing({
 
   const activeJobId = selectedJobId || jobs[0]?.id || "";
   const selectedJob = jobs.find(job => job.id === activeJobId);
-  const candidates = data?.candidates.filter(candidate => candidate.job_id === activeJobId) ?? [];
+  const frenchEvidence = (candidate: Result) => candidate.assessment.checks.some(check =>
+    check.verdict === "supported" && check.references.some(reference => reference.section === "Languages"),
+  );
+  const settings = data?.autoSettings?.find(item => item.job_id === activeJobId);
+  const candidates = (data?.candidates.filter(candidate => candidate.job_id === activeJobId && (!settings || candidate.search_key === settings.search_key)) ?? [])
+    .sort((a, b) => Number(b.assessment.recommended) - Number(a.assessment.recommended)
+      || Number(frenchEvidence(b)) - Number(frenchEvidence(a)));
   const selectedRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
-  const latestRun = selectedRuns[0];
-  const isWorking = latestRun ? ["queued", "submitting", "waiting", "working"].includes(latestRun.status) : false;
+  const latestRun = settings ? selectedRuns.find(run => run.search_key === settings.search_key) : selectedRuns[0];
+  const isWorking = latestRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(latestRun.status) : false;
   const isCompleted = latestRun?.status === "completed";
   const isFailed = latestRun?.status === "failed";
 
@@ -214,6 +222,11 @@ export function TalentSourcing({
           Job details
         </button>
       </div>
+      {data?.autoSearchAvailable && selectedJob && (
+        <AutoIntakeSettings key={activeJobId + ":" + (settings?.search_key ?? "")}
+          job={selectedJob} settings={settings} available={Boolean(data.linkedinSearchEnabled)}
+          completed={isCompleted} onSaved={load} />
+      )}
 
       {showDetails && selectedJob && <JobDetails job={selectedJob} />}
 
@@ -310,6 +323,7 @@ export function TalentSourcing({
                   </div>
                   <pre>{JSON.stringify({
                     currentJobTitles: latestRun.params.currentJobTitles,
+                    searchQuery: latestRun.params.searchQuery,
                     locations: latestRun.params.locations,
                     maxProfiles: latestRun.params.maxProfiles,
                     ...(latestRun.diagnostics?.httpStatus ? {
@@ -359,6 +373,67 @@ export function TalentSourcing({
       </section>
     </div>
   );
+}
+
+function AutoIntakeSettings({ job, settings, available, completed, onSaved }: {
+  job: JobRecord;
+  settings?: AutoSettings;
+  available: boolean;
+  completed: boolean;
+  onSaved: () => Promise<void>;
+}) {
+  const [filters, setFilters] = useState<AutoFilters>(() => settings?.filters ?? {
+    title: (job.data.title ?? "").replace(/^JD[ _:-]+/i, "").replace(/\s+-\s+P\d+$/i, "").trim(),
+    location: "Singapore",
+    french: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const enabled = settings?.enabled ?? false;
+  const valid = Boolean(filters.title.trim() && filters.location.trim());
+
+  async function save(nextEnabled: boolean, nextFilters: AutoFilters) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await api("/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto", "PUT", {
+        ...nextFilters, enabled: nextEnabled,
+      });
+      await onSaved();
+      setMessage(nextEnabled ? "Auto intake is on." : "Auto intake is off.");
+    } catch (cause) { setMessage((cause as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <form className="panel intake-search-settings" onSubmit={event => {
+    event.preventDefault();
+    void save(enabled, filters);
+  }}>
+    <div className="section-heading">
+      <h2>Candidate search settings</h2>
+      <button type="button" className={enabled ? "primary" : "secondary"} role="switch" aria-label="Auto intake"
+        aria-checked={enabled} disabled={busy || (!enabled && (!valid || !available))}
+        onClick={() => void save(!enabled, enabled ? (settings?.filters ?? filters) : filters)}>
+        Auto {enabled ? "on" : "off"}
+      </button>
+    </div>
+    <div className="intake-search-fields">
+      <label>Current job title
+        <input value={filters.title} maxLength={100} required onChange={event => setFilters({ ...filters, title: event.target.value })} />
+      </label>
+      <label>Location
+        <input value={filters.location} maxLength={100} required onChange={event => setFilters({ ...filters, location: event.target.value })} />
+      </label>
+      <label className="intake-language-option">
+        <input type="checkbox" checked={filters.french} onChange={event => setFilters({ ...filters, french: event.target.checked })} />
+        Require French evidence
+      </label>
+      <button type="submit" className="secondary" disabled={busy || !valid || (enabled && !available)}>Save search settings</button>
+    </div>
+    <p className="muted">Includes all availability statuses. Each set of filters requests up to 25 profiles once. Intake assesses up to 10 per minute.</p>
+    {completed && <p className="muted">This search is complete. Change the filters to queue another search.</p>}
+    {message && <p role="status">{message}</p>}
+  </form>;
 }
 
 function LinkedInEvidence({ checks }: { checks: Result["assessment"]["checks"] }) {

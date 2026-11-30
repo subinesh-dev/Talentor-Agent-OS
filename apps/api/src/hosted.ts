@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { openDb, migrate } from "./db.js";
 import { bootstrap } from "./bootstrap.js";
 import { createApp } from "./app.js";
+import { hostedAutoSourcing, initializeHostedCandidateSourcing } from "./candidate-sourcing.js";
 import { config } from "./config.js";
 let app: ReturnType<typeof createApp> | undefined;
 let initializing: Promise<ReturnType<typeof createApp>> | undefined;
@@ -24,6 +25,9 @@ export async function hostedApi(req: IncomingMessage, res: ServerResponse) {
         try {
           await migrate(db);
           await bootstrap(db);
+          if (hostedAutoSourcing()) {
+            await initializeHostedCandidateSourcing(db);
+          }
           return createApp(db);
         } catch (e) {
           await db.close();

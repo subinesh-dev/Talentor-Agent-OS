@@ -1,5 +1,5 @@
 import { verifyCriterion } from "./match-evidence-verifier.js";
-import type { CandidateProfile } from "./candidate-sourcing-profile.js";
+import { isFrenchRequirement, type CandidateProfile } from "./candidate-sourcing-profile.js";
 
 type Scorecard = {
   mustHaves: string[];
@@ -16,6 +16,18 @@ export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Sc
     ...scorecard.mustHaves.map(criterion => ({ criterion, priority: "must" as const })),
     ...scorecard.niceToHaves.map(criterion => ({ criterion, priority: "nice" as const })),
   ].map(({ criterion, priority }) => {
+    if (isFrenchRequirement(criterion)) {
+      const french = profile.languages?.find(({ name }) => /^(?:french|français|francais)$/iu.test(name));
+      const level = french?.proficiency ?? "";
+      const limited = /\b(?:elementary|limited|beginner|basic)\b/i.test(level);
+      const verified = Boolean(french) && !limited;
+      return {
+        criterion, priority,
+        verdict: verified ? "supported" : limited ? "partial" : "not_found",
+        reason: verified ? "" : limited ? "The profile reports a limited level of French." : "French was not listed in the profile’s Languages section.",
+        references: french ? [{ section: "Languages", text: [french.name, level].filter(Boolean).join(" · "), url: profile.sourceUrl }] : [],
+      };
+    }
     const verified = verifyCriterion({ criterion, priority, status: "missing", evidence: null }, passages);
     const references = (verified.citations ?? (verified.evidence ? [verified.evidence] : []))
       .map(({ page, text }) => ({ section: sections[page - 1]?.section, text, url: profile.sourceUrl }))
@@ -30,7 +42,7 @@ export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Sc
   return {
     checks,
     coverage: { required: required.length, supportedRequired, preferred: preferred.length, supportedPreferred },
-    recommended: required.length > 0 && supportedRequired === required.length,
+    recommended: required.some(check => !isFrenchRequirement(check.criterion)) && supportedRequired === required.length,
     availability: profile.openToWork === true ? "open_to_work" : profile.openToWork === false ? "not_marked_open" : "unknown",
   };
 }

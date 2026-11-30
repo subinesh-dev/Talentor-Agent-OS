@@ -118,3 +118,9 @@
 .sourcing-match-toolbar button { display: inline-flex; gap: 6px; align-items: center; }
 .sourcing-match-toolbar select { flex: 1 1 220px; min-width: 0; }
 .sourcing-results-heading { margin-top: 22px; }
+
+.intake-search-settings { margin-block: 16px; }
+.intake-search-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.intake-search-fields label { display: grid; gap: 6px; }
+.intake-search-fields .intake-language-option { display: flex; align-items: center; min-height: 42px; }
+.intake-language-option input { width: auto; }
