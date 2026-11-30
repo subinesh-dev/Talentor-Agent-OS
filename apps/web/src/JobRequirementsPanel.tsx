@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, CircleNotch, PaperPlaneRight, Plus, Sparkle, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import "./agent-match.css";
@@ -62,11 +62,15 @@ export function JobRequirementsPanel({
   jobId,
   scorecard,
   onSaved,
+  hideAddInput = false,
+  targetingBar,
 }: {
   job: Job;
   jobId: string;
   scorecard: JobScorecard | null;
   onSaved: (updated: JobScorecard) => void;
+  hideAddInput?: boolean;
+  targetingBar?: ReactNode;
 }) {
   const [newText, setNewText] = useState("");
   const [newBucket, setNewBucket] = useState<"mustHaves" | "niceToHaves">(
@@ -282,6 +286,8 @@ export function JobRequirementsPanel({
       <p className="muted">
         {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
       </p>
+      {targetingBar}
+      {!hideAddInput && (
       <div className="agent-req-input-row">
         <input
           type="text"
@@ -321,6 +327,7 @@ export function JobRequirementsPanel({
           <Plus size={15} aria-hidden="true" /> Add
         </button>
       </div>
+      )}
       <small className="muted agent-req-hint">
         {remaining > 0
           ? `You can add ${remaining} more requirement${remaining === 1 ? "" : "s"} · Click any tag to edit`

@@ -139,8 +139,13 @@
 .intake-search-fields .intake-language-option { display: inline-flex; align-items: center; gap: 8px; height: 42px; min-height: 42px; margin: 0; white-space: nowrap; }
 .intake-language-option input { width: auto; margin: 0; }
 .intake-search-fields .intake-save-btn { grid-column: 1 / -1; justify-self: end; height: 42px; margin: 0; white-space: nowrap; }
-.intake-lang-wrap { position: relative; justify-self: start; align-self: end; }
-.intake-lang-btn { height: 42px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.intake-lang-wrap, .intake-target-wrap { position: relative; justify-self: start; align-self: end; }
+.intake-lang-btn, .intake-target-btn { height: 38px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: .85rem; }
+.intake-targeting-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.intake-target-menu { min-width: 220px; }
+.intake-target-custom { display: flex; gap: 6px; align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.intake-target-custom input { flex: 1 1 auto; min-width: 0; height: 32px; margin: 0; padding: 4px 8px; font-size: .82rem; }
+.intake-target-custom button { height: 32px; padding: 0 10px; margin: 0; font-size: .8rem; white-space: nowrap; }
 .intake-lang-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 170px; max-height: 240px; overflow-y: auto; display: grid; gap: 2px; padding: 6px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface, #fff); box-shadow: 0 10px 28px rgba(0,0,0,0.16); }
 .intake-lang-menu button { text-align: start; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; font-size: .875rem; }
 .intake-lang-menu button:hover, .intake-lang-menu button.is-selected { background: var(--accent-soft, rgba(59,130,246,0.14)); font-weight: 600; }

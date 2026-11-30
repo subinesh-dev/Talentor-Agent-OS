@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, CaretDown, ChatCircleText, Clock, ListBullets } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowRight, Briefcase, CaretDown, ChatCircleText, Clock, Globe, ListBullets, MapPin } from "@phosphor-icons/react";
 import { api } from "./api";
 import { DiscoveryChat } from "./DiscoveryChat";
 import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
@@ -444,6 +444,9 @@ function extractFromJd(job: JobRecord): AutoFilters {
   };
 }
 
+const LOCATION_PRESETS = ["Singapore", "Remote", "Malaysia", "India", "United States", "United Kingdom"] as const;
+const EXPERIENCE_PRESETS = ["Any", "1+ years", "3+ years", "5+ years", "7+ years", "10+ years"] as const;
+
 function AutoIntakeSettings({ job, settings, completed, onSaved }: {
   job: JobRecord;
   settings?: AutoSettings;
@@ -460,7 +463,9 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
     experience: settings?.filters?.experience || jdDefaults.experience,
     notes: settings?.filters?.notes || jdDefaults.notes,
   }));
-  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"location" | "experience" | "language" | null>(null);
+  const [customLocation, setCustomLocation] = useState(filters.location);
+  const [customExperience, setCustomExperience] = useState(filters.experience ?? "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
@@ -479,6 +484,7 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
   async function save(nextEnabled: boolean, nextFilters: AutoFilters) {
     setBusy(true);
     setMessage("");
+    setFilters(nextFilters);
     const lang = (nextFilters.language ?? "").trim();
     const isFrench = Boolean(nextFilters.french || /\bfrench\b/i.test(lang));
     try {
@@ -493,12 +499,167 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
         enabled: nextEnabled,
       });
       await onSaved();
-      setMessage(nextEnabled ? "Auto intake is on." : "Auto intake is off.");
+      setMessage(nextEnabled !== enabled ? (nextEnabled ? "Auto intake is on." : "Auto intake is off.") : "Search filters saved.");
     } catch (cause) { setMessage((cause as Error).message); }
     finally { setBusy(false); }
   }
 
   const activeLanguage = (filters.language ?? "").trim() || (filters.french ? "French" : "");
+  const activeExperience = (filters.experience ?? "").trim();
+
+  const targetingBar = (
+    <div className="intake-targeting-bar" role="group" aria-label="Candidate search filters">
+      <div className="intake-target-wrap">
+        <button
+          type="button"
+          className="secondary intake-target-btn"
+          aria-expanded={openMenu === "location"}
+          disabled={busy}
+          onClick={() => {
+            setCustomLocation(filters.location);
+            setOpenMenu(v => v === "location" ? null : "location");
+          }}
+        >
+          <MapPin size={14} aria-hidden="true" />
+          <span>Location: {filters.location || "Any"}</span>
+          <CaretDown size={13} aria-hidden="true" />
+        </button>
+        {openMenu === "location" && (
+          <div className="intake-lang-menu intake-target-menu" role="dialog" aria-label="Location filter">
+            {LOCATION_PRESETS.map(option => {
+              const selected = filters.location.trim().toLowerCase() === option.toLowerCase();
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  className={selected ? "is-selected" : ""}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void save(enabled, { ...filters, location: option });
+                  }}
+                >
+                  {option}
+                </button>
+              );
+            })}
+            <form
+              className="intake-target-custom"
+              onSubmit={event => {
+                event.preventDefault();
+                const value = customLocation.trim();
+                if (!value) return;
+                setOpenMenu(null);
+                void save(enabled, { ...filters, location: value });
+              }}
+            >
+              <input
+                type="text"
+                value={customLocation}
+                maxLength={100}
+                placeholder="Custom location…"
+                aria-label="Custom location"
+                onChange={event => setCustomLocation(event.target.value)}
+              />
+              <button type="submit" className="primary" disabled={!customLocation.trim()}>Apply</button>
+            </form>
+          </div>
+        )}
+      </div>
+
+      <div className="intake-target-wrap">
+        <button
+          type="button"
+          className={activeExperience ? "primary intake-target-btn" : "secondary intake-target-btn"}
+          aria-expanded={openMenu === "experience"}
+          disabled={busy}
+          onClick={() => {
+            setCustomExperience(activeExperience);
+            setOpenMenu(v => v === "experience" ? null : "experience");
+          }}
+        >
+          <Briefcase size={14} aria-hidden="true" />
+          <span>Experience: {activeExperience || "Any"}</span>
+          <CaretDown size={13} aria-hidden="true" />
+        </button>
+        {openMenu === "experience" && (
+          <div className="intake-lang-menu intake-target-menu" role="dialog" aria-label="Experience filter">
+            {EXPERIENCE_PRESETS.map(option => {
+              const value = option === "Any" ? "" : option;
+              const selected = activeExperience.toLowerCase() === value.toLowerCase();
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  className={selected ? "is-selected" : ""}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void save(enabled, { ...filters, experience: value });
+                  }}
+                >
+                  {option}
+                </button>
+              );
+            })}
+            <form
+              className="intake-target-custom"
+              onSubmit={event => {
+                event.preventDefault();
+                setOpenMenu(null);
+                void save(enabled, { ...filters, experience: customExperience.trim() });
+              }}
+            >
+              <input
+                type="text"
+                value={customExperience}
+                maxLength={100}
+                placeholder="e.g. 5+ years, Senior"
+                aria-label="Custom experience"
+                onChange={event => setCustomExperience(event.target.value)}
+              />
+              <button type="submit" className="primary">Apply</button>
+            </form>
+          </div>
+        )}
+      </div>
+
+      <div className="intake-lang-wrap">
+        <button
+          type="button"
+          className={activeLanguage ? "primary intake-lang-btn" : "secondary intake-lang-btn"}
+          aria-expanded={openMenu === "language"}
+          disabled={busy}
+          onClick={() => setOpenMenu(v => v === "language" ? null : "language")}
+        >
+          <Globe size={14} aria-hidden="true" />
+          <span>Lang: {activeLanguage || "Any"}</span>
+          <CaretDown size={13} aria-hidden="true" />
+        </button>
+        {openMenu === "language" && (
+          <div className="intake-lang-menu" role="menu" aria-label="Candidate language">
+            {LANGUAGE_OPTIONS.map(option => {
+              const value = option === "Any" ? "" : option;
+              const selected = activeLanguage.toLowerCase() === value.toLowerCase();
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className={selected ? "is-selected" : ""}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    void save(enabled, { ...filters, language: value, french: value.toLowerCase() === "french" });
+                  }}
+                >
+                  {option}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   return <section className="panel intake-search-settings" aria-label="Auto intake controls">
     <div className="section-heading">
@@ -519,67 +680,21 @@ function AutoIntakeSettings({ job, settings, completed, onSaved }: {
         <CaretDown size={15} aria-hidden="true" />
       </summary>
       {scorecardError ? <p role="alert">{scorecardError}</p> : (
-        <JobRequirementsPanel job={job} jobId={jobId} scorecard={scorecard} onSaved={updated => {
-          setScorecard(updated);
-          void onSaved();
-        }} />
+        <JobRequirementsPanel
+          job={job}
+          jobId={jobId}
+          scorecard={scorecard}
+          hideAddInput
+          targetingBar={targetingBar}
+          onSaved={updated => {
+            setScorecard(updated);
+            void onSaved();
+          }}
+        />
       )}
     </details>
 
-    <details className="intake-preferences-dropdown">
-      <summary>
-        <span>LinkedIn targeting</span>
-        <CaretDown size={15} aria-hidden="true" />
-      </summary>
-      <form className="intake-search-fields" onSubmit={event => {
-        event.preventDefault();
-        void save(enabled, filters);
-      }}>
-        <label>Target job title
-          <input value={filters.title} maxLength={100} required onChange={event => setFilters({ ...filters, title: event.target.value })} />
-        </label>
-        <label>Location
-          <input value={filters.location} maxLength={100} required onChange={event => setFilters({ ...filters, location: event.target.value })} />
-        </label>
-        <div className="intake-lang-wrap">
-          <button
-            type="button"
-            className={activeLanguage ? "primary intake-lang-btn" : "secondary intake-lang-btn"}
-            aria-expanded={langMenuOpen}
-            onClick={() => setLangMenuOpen(v => !v)}
-          >
-            <span>Lang: {activeLanguage || "Any"}</span>
-            <CaretDown size={14} aria-hidden="true" />
-          </button>
-          {langMenuOpen && (
-            <div className="intake-lang-menu" role="menu" aria-label="Candidate language">
-              {LANGUAGE_OPTIONS.map(option => {
-                const value = option === "Any" ? "" : option;
-                const selected = activeLanguage.toLowerCase() === value.toLowerCase();
-                return (
-                  <button
-                    key={option}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    className={selected ? "is-selected" : ""}
-                    onClick={() => {
-                      setFilters({ ...filters, language: value, french: value.toLowerCase() === "french" });
-                      setLangMenuOpen(false);
-                    }}
-                  >
-                    {option}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        <button type="submit" className="secondary intake-save-btn" disabled={busy || !valid}>Save targeting</button>
-      </form>
-    </details>
-
-    {completed && <p className="muted">This search is complete. Save targeting after editing criteria to queue a new search while Auto intake is on.</p>}
+    {completed && <p className="muted">This search is complete. Edit criteria or filters to queue a new search while Auto intake is on.</p>}
     {message && <p role="status">{message}</p>}
   </section>;
 }
