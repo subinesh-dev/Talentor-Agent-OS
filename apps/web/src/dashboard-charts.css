@@ -1,4 +1,5 @@
 .dashboard-charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; align-items:start; }
+.jobs-dashboard-charts > .chart-panel { grid-column:1 / -1; }
 .dashboard-charts > .error { grid-column:1 / -1; }
 .job-counts { grid-column:1 / -1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; }
 .job-count { margin:0; }

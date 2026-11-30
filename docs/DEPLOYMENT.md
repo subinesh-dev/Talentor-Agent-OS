@@ -55,3 +55,17 @@ Migration 008 adds a private SQL schedule, monitored employer boards and a separ
 The SQL queue persists enabled state, due times, a 120-second fenced claim and proposals across restarts. Source failures retry after 2 then 4 minutes; after three failures the normal scan cadence applies. Pausing stops new claims and discards results from an in-flight scan before staging. Rejected proposals remain deduplicated on future scans. Approval is an authenticated, atomic backend transaction; the original source URL cannot change. Only approval creates Recruitment job/client records. Contact verification, vacancy confirmation and service agreement remain separate steps; no communications are sent by discovery. The latest 100 pending proposals are displayed; reviewing them reveals older pending items.
 
 **Hosting:** Vercel request functions do not run this continuous polling worker. Run `npm run worker` on an authorised persistent host (or locally while developing), with DATABASE_MODE=postgres and the same private DATABASE_URL as the API. Keep exactly one worker deployment for normal throughput; fenced leases protect overlap/restart claims. Local `npm run dev` also starts the worker unless WORKER_ENABLED=false. For a separate worker set WORKER_ENABLED=false on the persistent API process, but leave it unset on the worker. The dashboard reports a recent worker heartbeat from SQL without AI calls. Browser polling only refreshes status and never executes scans. Turning ON with an offline worker does not run jobs. This feature requires an always-running host before it can collect around the clock; no new hosting, billing, cron or deployment was enabled by these changes.
+
+## Job description PDF intake
+
+Set `TALENTOR_JOB_DRIVE_FOLDER_ID` to a dedicated Drive folder. Give a Google
+service account viewer access to the folder and set its JSON as the sensitive,
+server-only `TALENTOR_JOB_DRIVE_SERVICE_ACCOUNT_JSON` variable. Alternatively,
+configure `TALENTOR_JOB_DRIVE_OAUTH_JSON` with offline Drive read-only consent.
+Use Vercel's Production environment for the live folder and redeploy after
+changing its configuration. The existing authenticated discovery cron checks
+the folder each minute and resumes pagination across runs.
+
+New PDFs create reviewable Leads with a Google Drive source link. Identical
+files are deduplicated, recruiter edits are preserved, and image-only documents
+require manual review. The scan uses no Mindcase calls.

@@ -4,19 +4,19 @@ import type { Database, Sql } from "./db.js";
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { extractMetadata, extractPdf, resumePhone } from "./resume-index.js";
 
-const driveFiles = "https://www.googleapis.com/drive/v3/files";
+export const driveFiles = "https://www.googleapis.com/drive/v3/files";
 const tokenEndpoint = "https://oauth2.googleapis.com/token";
-const maxBytes = 3 * 1024 * 1024;
-const folderIdPattern = /^[\w-]{10,128}$/;
+const maxDrivePdfBytes = 3 * 1024 * 1024;
+export const folderIdPattern = /^[\w-]{10,128}$/;
 const credentialsSchema = z.object({ client_email: z.email(), private_key: z.string().min(100) });
 const oauthSchema = z.object({ client_id: z.string().endsWith(".apps.googleusercontent.com"), client_secret: z.string().min(1), refresh_token: z.string().min(1) });
-const pageSchema = z.object({
+export const drivePageSchema = z.object({
   nextPageToken: z.string().optional(),
   files: z.array(z.object({
     id: z.string().regex(folderIdPattern), name: z.string(), size: z.string().optional(), md5Checksum: z.string().optional(),
   })).default([]),
 });
-let cachedToken: { value: string; expiresAt: number } | undefined;
+let cachedToken: { credentialHash: string; value: string; expiresAt: number } | undefined;
 
 export async function initializeHostedDriveIntake(db: Database) {
   await db.transaction(async (tx) => {
@@ -49,17 +49,18 @@ function serviceAccountGrant(credentialsJson: string) {
   return new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: claims + "." + signature });
 }
 
-async function accessToken(credentialsJson: string, oauth: boolean) {
-  if (cachedToken && cachedToken.expiresAt > Date.now() + 60000) return cachedToken.value;
+export async function accessToken(credentialsJson: string, oauth: boolean, signal = AbortSignal.timeout(15000)) {
+  const credentialHash = createHash("sha256").update(String(oauth)).update(credentialsJson).digest("hex");
+  if (cachedToken?.credentialHash === credentialHash && cachedToken.expiresAt > Date.now() + 60000) return cachedToken.value;
   const body = oauth
     ? new URLSearchParams({ grant_type: "refresh_token", ...oauthSchema.parse(JSON.parse(credentialsJson)) })
     : serviceAccountGrant(credentialsJson);
   const response = await fetch(tokenEndpoint, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(15000), body,
+    method: "POST", redirect: "error", signal, body,
   });
   if (!response.ok) throw new Error("Drive authorization failed");
   const token = z.object({ access_token: z.string(), expires_in: z.number() }).parse(await response.json());
-  cachedToken = { value: token.access_token, expiresAt: Date.now() + 1000 * token.expires_in };
+  cachedToken = { credentialHash, value: token.access_token, expiresAt: Date.now() + 1000 * token.expires_in };
   return token.access_token;
 }
 
@@ -73,17 +74,20 @@ async function refreshDriveFolder(db: Sql, fileId: string, revision: string, fol
   );
 }
 
-async function importFile(db: Database, folder: string, token: string, file: z.infer<typeof pageSchema>["files"][number]) {
-  const size = Number(file.size);
-  const revision = file.md5Checksum;
-  if (!Number.isInteger(size) || size <= 0 || size > maxBytes || !revision || !/^[a-f0-9]{32}$/i.test(revision)) return;
-  if ((await db.query("SELECT 1 FROM hosted_drive_import WHERE file_id=$1 AND revision=$2", [file.id, revision])).rows.length) {
-    await refreshDriveFolder(db, file.id, revision, folder);
-    return;
-  }
+export type DrivePdfFile = z.infer<typeof drivePageSchema>["files"][number];
 
+function drivePdfRevision(file: DrivePdfFile) {
+  const size = Number(file.size);
+  return Number.isInteger(size) && size > 0 && size <= maxDrivePdfBytes &&
+    /^[a-f0-9]{32}$/i.test(file.md5Checksum ?? "") ? file.md5Checksum : undefined;
+}
+
+export async function downloadDrivePdf(token: string, file: DrivePdfFile, signal = AbortSignal.timeout(15000)) {
+  const revision = drivePdfRevision(file);
+  if (!revision) return;
+  const size = Number(file.size);
   const response = await fetch(driveFiles + "/" + encodeURIComponent(file.id) + "?alt=media&supportsAllDrives=true", {
-    headers: { authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(15000),
+    headers: { authorization: "Bearer " + token }, redirect: "error", signal,
   });
   if (!response.ok || !response.body) throw new Error("Drive file download failed");
   const chunks: Uint8Array[] = [];
@@ -101,7 +105,20 @@ async function importFile(db: Database, folder: string, token: string, file: z.i
   }
   const bytes = Buffer.concat(chunks);
   if (bytes.length !== size || bytes.subarray(0, 5).toString() !== "%PDF-" ||
-      createHash("md5").update(bytes).digest("hex") !== revision) return;
+      createHash("md5").update(bytes).digest("hex") !== revision.toLowerCase()) return;
+  return bytes;
+}
+
+async function importFile(db: Database, folder: string, token: string, file: DrivePdfFile) {
+  const revision = drivePdfRevision(file);
+  if (!revision) return;
+  if ((await db.query("SELECT 1 FROM hosted_drive_import WHERE file_id=$1 AND revision=$2", [file.id, revision])).rows.length) {
+    await refreshDriveFolder(db, file.id, revision, folder);
+    return;
+  }
+  const bytes = await downloadDrivePdf(token, file);
+  if (!bytes) return;
+  const size = bytes.length;
   const filename = file.name.replace(/[\\/\x00-\x1f]/g, "_").slice(0, 255);
   let text = "";
   try {
@@ -180,7 +197,7 @@ export async function scanHostedDrive(db: Database): Promise<DriveScanResult> {
       return { status: "cursor_reset", filesChecked };
     }
     if (!response.ok) throw new Error("Drive listing failed");
-    const page = pageSchema.parse(await response.json());
+    const page = drivePageSchema.parse(await response.json());
     for (const file of page.files) {
       await importFile(db, folder, token, file);
       filesChecked++;

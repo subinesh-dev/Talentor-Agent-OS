@@ -74,7 +74,7 @@ export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics |
     return () => { active = false; clearInterval(timer); };
   }, []);
   if (!metrics) return <section className="panel" role={error ? "alert" : "status"}>{error || "Loading discovery activity…"}</section>;
-  return <div className="dashboard-charts">
+  return <div className="dashboard-charts jobs-dashboard-charts">
     {error && <p className="error" role="alert">{error}</p>}
     <DashboardMetrics label="Job counts" metrics={[
         {label:"Leads", value:metrics.counts.discovered, detail:"Fetched jobs for review", Icon:Briefcase},
@@ -87,7 +87,6 @@ export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics |
       </div><div className="vacancy-stages">{Object.entries({ Leads: metrics.counts.discovered, Pitch: metrics.counts.pending, Jobs: metrics.counts.confirmed })
         .map(([stage, count]) => <div key={stage} className="workflow-meter"><span>{stage}</span><strong>{count}</strong><meter min={0} max={Math.max(1,metrics.counts.discovered+metrics.counts.pending+metrics.counts.confirmed)} value={count} aria-label={stage} /></div>)}</div>
     </section>
-    <ActivityChart id="jobs" valueLabel="new jobs" title="Mindcase jobs" description="Current saved jobs found in this period, across all stages. Deleted and rejected jobs are excluded." points={metrics.days.map(({day, jobs}) => ({day, value: jobs}))} color="#17191c" />
-    <ActivityChart id="requests" valueLabel="source requests" unavailableMessage="Days before tracking began are unavailable." title="Mindcase API requests" description="Recorded HTTP requests to Mindcase, including result checks and failed attempts. These are not billable run counts." points={metrics.days.map(({day, requests}) => ({day, value: requests}))} color="#507bd0" />
+    <ActivityChart id="jobs" valueLabel="new jobs" title="Jobs added" description="Current saved jobs found in this period, across all stages. Deleted and rejected jobs are excluded." points={metrics.days.map(({day, jobs}) => ({day, value: jobs}))} color="#17191c" />
   </div>;
 }

@@ -104,6 +104,7 @@ export async function migrate(db: Database) {
       "023_discovery_execution_backend",
       "024_discovery_auto",
       "025_mindcase_only",
+      "033_job_drive_scan",
     ]) {
       if (
         !(await tx.query("SELECT name FROM migrations WHERE name=$1", [name]))

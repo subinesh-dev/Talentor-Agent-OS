@@ -26,6 +26,7 @@ export type JobHistoryRecord = {
 };
 
 const sources: Record<string, string> = {
+  drive: "Google Drive",
   mindcase: "Mindcase",
   greenhouse: "Greenhouse",
   lever: "Lever",

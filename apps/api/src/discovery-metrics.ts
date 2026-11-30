@@ -13,7 +13,7 @@ export async function recordSourceRequest(db: Database, provider: Input["provide
 export async function discoveryMetrics(db: Database, now = new Date()) {
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   const start = new Date(end.getTime() - 14 * 86400000);
-  // The chart and stage cards use the same current, deduplicated Mindcase inventory.
+  // The chart and stage cards use the same current, deduplicated job inventory.
   const inventory = `WITH inventory AS (
     SELECT r.id, COALESCE(p.retrieved_at,r.created_at) AS found_at,
       COALESCE(NULLIF(r.data->>'source',''),NULLIF(s.provider_config->>'source',''),'Unspecified') AS source,
@@ -21,13 +21,13 @@ export async function discoveryMetrics(db: Database, now = new Date()) {
            WHEN r.data->>'workflowStage'='verification' THEN 'pending' ELSE 'discovered' END AS stage
     FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
     LEFT JOIN discovery_sources s ON s.id=p.source_id
-    WHERE r.kind='job' AND COALESCE(r.data->>'provider',s.provider)='mindcase'
+    WHERE r.kind='job'
       AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
       AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
     UNION ALL
     SELECT p.id,p.retrieved_at,COALESCE(NULLIF(p.data->>'source',''),NULLIF(s.provider_config->>'source',''),'Unspecified'),'discovered' FROM discovery_proposals p
     JOIN discovery_sources s ON s.id=p.source_id
-    WHERE s.provider='mindcase' AND p.status='pending'
+    WHERE s.provider IN ('mindcase','greenhouse','lever','ashby') AND p.status='pending'
       AND NOT EXISTS(SELECT 1 FROM records r WHERE r.kind='job'
         AND (r.id=p.record_id OR r.fingerprint=p.fingerprint OR r.data->>'discoveryProposalId'=p.id))
   )`;

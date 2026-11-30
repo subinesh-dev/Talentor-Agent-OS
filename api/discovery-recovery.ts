@@ -3,10 +3,22 @@ import type {IncomingMessage,ServerResponse} from "node:http";
 import {queueDatabase} from "../apps/api/src/queue-runtime.js";
 import {recoverDiscoveryQueue,cloudQueueEnabled} from "../apps/api/src/discovery-queue.js";
 import {tickDiscoveryAuto} from "../apps/api/src/discovery-auto.js";
+import {configuredJobDrive,scanJobDrive} from "../apps/api/src/job-drive.js";
 export default async function recovery(req:IncomingMessage,res:ServerResponse){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
  const expected=process.env.CRON_SECRET?'Bearer '+process.env.CRON_SECRET:'';const provided=req.headers.authorization||'';
  if(req.method!=='GET'||!expected||Buffer.byteLength(expected)!==Buffer.byteLength(provided)||!timingSafeEqual(Buffer.from(expected),Buffer.from(provided))){res.statusCode=401;res.end(JSON.stringify({error:'Unauthorized'}));return;}
- if(!cloudQueueEnabled()){res.statusCode=503;res.end(JSON.stringify({error:'Cloud discovery is disabled'}));return;}
- try{const db=await queueDatabase();await tickDiscoveryAuto(db);res.end(JSON.stringify(await recoverDiscoveryQueue(db)))}catch{res.statusCode=503;res.end(JSON.stringify({error:'Queue recovery unavailable'}))}
+ const queueEnabled=cloudQueueEnabled();
+ const driveConfigured=Boolean(configuredJobDrive());
+ if(!queueEnabled&&!driveConfigured){res.statusCode=503;res.end(JSON.stringify({error:'Discovery is disabled'}));return;}
+ try {
+   const db=await queueDatabase();
+   const [drive,queue]=await Promise.allSettled([
+     driveConfigured ? scanJobDrive(db) : Promise.resolve({status:"not_configured"}),
+     queueEnabled ? (async()=>{await tickDiscoveryAuto(db);return recoverDiscoveryQueue(db)})() : Promise.resolve({}),
+   ]);
+   const jobDrive=drive.status==='fulfilled' ? drive.value : {status:"failed"};
+   if(queue.status==='rejected'||jobDrive.status==='failed') res.statusCode=503;
+   res.end(JSON.stringify({...(queue.status==='fulfilled'?queue.value:{error:"Queue recovery unavailable"}),jobDrive}));
+ }catch{res.statusCode=503;res.end(JSON.stringify({error:'Discovery recovery unavailable'}))}
 }
