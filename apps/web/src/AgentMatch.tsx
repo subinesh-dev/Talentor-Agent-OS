@@ -436,11 +436,13 @@ export function AgentMatch({
   records,
   available,
   initialJobId,
+  onSelectJob,
   onRefresh,
 }: {
   records: Array<{ id: string; kind: string; data: Record<string, any> }>;
   available: boolean;
   initialJobId?: string;
+  onSelectJob: (jobId?: string) => void;
   onRefresh?: () => Promise<void>;
 }) {
   const jobs = records.filter(
@@ -450,7 +452,6 @@ export function AgentMatch({
       !record.data.removedByRecruiter &&
       !record.data.retiredDiscoveryProvider,
   );
-  const [selection, setSelection] = useState(initialJobId ?? "");
   const [details, setDetails] = useState(false);
   const [showRequirements, setShowRequirements] = useState(false);
   const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
@@ -458,13 +459,11 @@ export function AgentMatch({
   const [stuck, setStuck] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!initialJobId) return;
-    setSelection(initialJobId);
     setDetails(false);
     setShowRequirements(false);
     setScorecard(null);
   }, [initialJobId]);
-  const job = jobs.find(({ id }) => id === selection);
+  const job = jobs.find(({ id }) => id === initialJobId);
   useEffect(() => {
     if (!job) {
       setStuck(false);
@@ -504,12 +503,7 @@ export function AgentMatch({
         <AgentMatchJobs
           jobs={jobs}
           available={available}
-          onOpen={(id) => {
-            setSelection(id);
-            setDetails(false);
-            setShowRequirements(false);
-            setScorecard(null);
-          }}
+          onOpen={onSelectJob}
         />
       ) : (
         <>
@@ -518,7 +512,7 @@ export function AgentMatch({
             <button
               type="button"
               className="secondary agent-jobs-back"
-              onClick={() => setSelection("")}
+              onClick={() => onSelectJob()}
             >
               <ArrowLeft size={16} aria-hidden="true" /> Jobs
             </button>
@@ -532,12 +526,7 @@ export function AgentMatch({
                     <select
                       id="agent-match-job"
                       value={job.id}
-                      onChange={(event) => {
-                        setSelection(event.target.value);
-                        setDetails(false);
-                        setShowRequirements(false);
-                        setScorecard(null);
-                      }}
+                      onChange={(event) => onSelectJob(event.target.value)}
                     >
                       {jobs.map(({ id, data }) => (
                         <option key={id} value={id}>

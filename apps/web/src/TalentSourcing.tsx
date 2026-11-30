@@ -5,6 +5,7 @@ import { DiscoveryChat } from "./DiscoveryChat";
 import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
 import { JobDetails } from "./MatchRecords";
 import { LinkedInCandidatesList } from "./CandidateRecords";
+import type { SearchMode } from "./workspace-routes";
 import "./discovery-chat.css";
 import "./talent-sourcing.css";
 
@@ -65,15 +66,18 @@ export function TalentSourcing({
   records,
   saved,
   onResults,
+  mode,
+  onModeChange,
 }: {
   records: JobRecord[];
   saved?: () => Promise<void>;
   onResults?: () => void;
+  mode: SearchMode | null;
+  onModeChange: (mode: SearchMode | null) => void;
 }) {
   const jobs = records.filter(({ kind, data }) =>
     kind === "job" && data.vacancyConfirmed && !data.removedByRecruiter && !data.retiredDiscoveryProvider
   );
-  const [mode, setMode] = useState<(typeof intakeModes)[number]["id"] | null>(null);
   const [selectedJobId, setSelectedJobId] = useState("");
   const [showDetails, setShowDetails] = useState(false);
   const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[] }>();
@@ -137,8 +141,8 @@ export function TalentSourcing({
         saved={saved ?? (async () => {})}
         records={records as any}
         onResults={onResults ?? (() => {})}
-        initialMode={mode}
-        onBack={() => setMode(null)}
+        routedMode={mode}
+        onModeChange={onModeChange}
         scope="intake"
       />
     );
@@ -154,7 +158,7 @@ export function TalentSourcing({
               key={id}
               type="button"
               className="discovery-mode-card"
-              onClick={() => setMode(id)}
+              onClick={() => onModeChange(id)}
             >
               <span className="discovery-mode-card-top">
                 <Icon size={28} aria-hidden="true" />
@@ -220,7 +224,7 @@ export function TalentSourcing({
             className="discovery-header-icon-btn"
             aria-label="Back to options"
             title="Back to options"
-            onClick={() => setMode(null)}
+            onClick={() => onModeChange(null)}
           >
             <ArrowLeft size={18} aria-hidden="true" />
           </button>

@@ -59,6 +59,7 @@ import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboar
 import { LoadingLanding } from "./LoadingLanding";
 import { WorkspaceDashboard } from "./WorkspaceDashboard";
 import { AgentOffice, type Agent, type Task, type Activity } from "./AgentOffice";
+import { matchJobPath, readWorkspaceRoute, searchPath, talentStagePath, workspacePath, type Workflow } from "./workspace-routes";
 import "@fontsource/dm-sans/400.css";
 import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
@@ -73,7 +74,6 @@ const workflowInfo = {
   match: { label: "Match", summary: "Review confirmed jobs, candidates, saved matches, and placements." },
   candidates: { label: "Talent", summary: "Monitor candidate intake, résumés, and recruitment posts." },
 } as const;
-type Workflow = keyof typeof workflowInfo;
 type Workspace = {
   records: (Row & { id: string; kind: string; data: Row })[];
   tasks: (Row & Task)[];
@@ -281,10 +281,8 @@ function App() {
     [introComplete, setIntroComplete] = useState(false),
     [initialMetrics, setInitialMetrics] = useState<Metrics | null>(null),
     [data, setData] = useState<Workspace | null>(null),
-    [page, setPage] = useState("Dashboard"),
-    [officeOpen, setOfficeOpen] = useState(false),
+    [pathname, setPathname] = useState(() => window.location.pathname),
     [initialOfficeAgent, setInitialOfficeAgent] = useState<string | null>(null),
-    [workflow, setWorkflow] = useState<Workflow>("jobs"),
     [collapsed, setCollapsed] = useState(false),
     [jobsPageCount, setJobsPageCount] = useState<number | null>(null),
     [matchDataOpen, setMatchDataOpen] = useState(false),
@@ -293,13 +291,23 @@ function App() {
     [notice, setNotice] = useState(""),
     [modal, setModal] = useState(""),
     [selected, setSelected] = useState<Row | null>(null),
-    [tab, setTab] = useState("Discovered jobs"),
-    [matchEntryJobId, setMatchEntryJobId] = useState<string>(),
     [filter, setFilter] = useState(""),
     [taskFilter, setTaskFilter] = useState("all"),
-    [queueView, setQueueView] = useState("records"),
     [busy, setBusy] = useState(false),
     [settingsOpen, setSettingsOpen] = useState(false);
+  const { workflow, page, tab, queueView, office: officeOpen, mode, talentStage, matchJobId: matchEntryJobId } = readWorkspaceRoute(pathname);
+  useEffect(() => {
+    const restoreRoute = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", restoreRoute);
+    return () => window.removeEventListener("popstate", restoreRoute);
+  }, []);
+  useEffect(() => {
+    setDrawer(false);
+    setFilter("");
+    setSelected(null);
+    setModal("");
+    setSettingsOpen(false);
+  }, [pathname]);
   React.useLayoutEffect(() => {
     if (workflow === "candidates") {
       window.scrollTo({ top: 0, behavior: "instant" });
@@ -523,21 +531,21 @@ function App() {
       setBusy(false);
     }
   };
-  const go = (p: string, jobId?: string) => {
-    setMatchEntryJobId(
-      p === "Suggested matches" || p === "Agent’s Match" ? jobId : undefined,
-    );
-    const recordTabs = ["Discovered jobs","In verification","Pending jobs","Confirmed jobs","Clients","Candidates","Resumes","Placements","Suggested matches","Agent’s Match"];
-    if (recordTabs.includes(p)) { setPage("Recruitment"); setQueueView("records"); setTab(p); }
-    else if (p === "Tasks" || p === "Approvals" || p === "Work Queue") { setQueueView(p === "Approvals" ? "reviews" : "tasks"); setPage("Recruitment"); }
-    else { if (p === "Recruitment") setQueueView("records"); setPage(p); }
-    setDrawer(false); setFilter(""); setSelected(null);
+  const navigate = (path: string, state: Record<string, unknown> | null = null) => {
+    if (path === window.location.pathname) {
+      setDrawer(false);
+      return;
+    }
+    window.history.pushState(state, "", path);
+    setPathname(path);
   };
-  const chooseWorkflow = (next: Workflow) => {
-    setWorkflow(next);
-    setQueueView("records");
-    go("Dashboard");
+  const go = (name: string, jobId?: string) => {
+    const job = jobId ? data?.records.find(record => record.kind === "job" && record.id === jobId) : undefined;
+    if (name === "Agent’s Match" && jobId) return navigate(matchJobPath(jobId, job?.data.title));
+    const path = workspacePath(workflow, name);
+    navigate(name === "Suggested matches" && jobId ? path + "/" + encodeURIComponent(jobId) : path);
   };
+  const chooseWorkflow = (next: Workflow) => navigate(workspacePath(next, "Dashboard"));
   const isJobStageTab = (name: string) =>
     name === "Discovered jobs" || name === "In verification" || name === "Pending jobs" || name === "Confirmed jobs";
   const navLabel = (name: string) => name.startsWith("Talent ") ? name.slice(7) :
@@ -581,7 +589,10 @@ function App() {
     return <LoadingLanding error={!!error} message={error || "Loading recruitment records…"} onRetry={error ? connectWorkspace : undefined} />;
   if (officeOpen)
     return <main className="agent-office-page">
-      <AgentOffice initialAgent={initialOfficeAgent} onBack={() => { setOfficeOpen(false); setInitialOfficeAgent(null); }} />
+      <AgentOffice initialAgent={initialOfficeAgent} onBack={() => {
+        if (window.history.state?.fromWorkspace) window.history.back();
+        else go("Dashboard");
+      }} />
     </main>;
   const jobs = data.records.filter((r) => r.kind === "job"),
     pending = data.approvals.filter((a) => a.status === "pending");
@@ -671,8 +682,9 @@ function App() {
         <div className="sidebar-brand-row">
         <a
           className="brand"
-          href="/"
+          href={workspacePath(workflow, "Dashboard")}
           onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
             e.preventDefault();
             go("Dashboard");
           }}
@@ -837,7 +849,7 @@ function App() {
                 onClick={() => {
                   setDrawer(false);
                   setInitialOfficeAgent(page === "Job posts" ? "drafting" : workflow === "match" ? "match" : workflow === "candidates" ? "intake" : "discovery");
-                  setOfficeOpen(true);
+                  navigate("/agents-office", { fromWorkspace: true });
                 }}
               >
                 <Robot size={20} aria-hidden="true" />
@@ -989,10 +1001,10 @@ function App() {
             )
           )}
           {page === "Job Discovery" && (
-            <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} />
+            <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} routedMode={mode} onModeChange={next => navigate(searchPath("/jobs/fetch", next))} />
           )}
           {workflow === "candidates" && page === "Talent Intake" && (
-            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} />
+            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} mode={mode} onModeChange={next => navigate(searchPath("/talent/intake", next))} />
           )}
           {page === "Job posts" && (
             <section className="panel separate-app-notice">
@@ -1115,10 +1127,7 @@ function App() {
                       role="tab"
                       aria-selected={isSelected}
                       className={isSelected ? "is-active" : ""}
-                      onClick={() => {
-                        setTab(stageTab);
-                        setFilter("");
-                      }}
+                      onClick={() => go(stageTab)}
                     >
                       {stageTitle}
                     </button>
@@ -1128,7 +1137,7 @@ function App() {
             ) : null;
             return (
             <>
-              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
+              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
                 <section className="panel separate-app-notice">
                   <p>We are going to build this as a separate application, so please wait.</p>
                   <button type="button" className="primary" onClick={() => go("Dashboard")}>
@@ -1172,10 +1181,7 @@ function App() {
                       <button
                         className={tab === t ? "selected" : ""}
                         key={t}
-                        onClick={() => {
-                          setTab(t);
-                          setFilter("");
-                        }}
+                        onClick={() => go(t)}
                       >
                         {pageLabel(t)}
                       </button>

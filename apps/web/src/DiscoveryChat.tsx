@@ -82,6 +82,8 @@ export type DiscoveryChatProps = {
   records: JobHistoryRecord[];
   onResults: () => void;
   initialMode?: "auto" | "chat" | "preloaded" | null;
+  routedMode?: "auto" | "chat" | "preloaded" | null;
+  onModeChange?: (mode: "auto" | "chat" | "preloaded" | null) => void;
   onBack?: () => void;
   scope?: "discovery" | "intake";
 };
@@ -333,7 +335,7 @@ function readIntakeRunIds(): Set<string> {
   }
 }
 
-export function DiscoveryChat({ api, saved, records, onResults, initialMode = null, onBack, scope = "discovery" }: DiscoveryChatProps) {
+export function DiscoveryChat({ api, saved, records, onResults, initialMode = null, routedMode, onModeChange, onBack, scope = "discovery" }: DiscoveryChatProps) {
   const promptStorageKey = scope === "intake" ? "talentor.intake.prompts" : "talentor.discovery.prompts";
   const [runs, setRuns] = useState<Run[]>([]),
     [capabilities, setCapabilities] = useState<Capability[]>([]),
@@ -341,7 +343,9 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
       configured: boolean;
       model: string;
     } | null>(null);
-  const [mode, setMode] = useState<(typeof discoveryModes)[number]["id"] | null>(initialMode);
+  const [localMode, setLocalMode] = useState<(typeof discoveryModes)[number]["id"] | null>(initialMode);
+  const mode = routedMode === undefined ? localMode : routedMode;
+  const setMode = onModeChange ?? setLocalMode;
   const [savingAuto, setSavingAuto] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const lastMode = useRef<typeof mode>(null);
