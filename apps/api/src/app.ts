@@ -839,6 +839,53 @@ export function createApp(
     });
     res.status(201).json({ id });
   });
+  app.patch("/api/users/:id/login", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin"]);
+    const i = z
+      .object({
+        email: z.email(),
+        password: z.string().min(14).max(200),
+      })
+      .strict()
+      .parse(req.body);
+    const email = i.email.toLowerCase();
+    await db.transaction(async (tx) => {
+      const target = (
+        await tx.query(
+          "SELECT id FROM users WHERE id=$1 AND password_hash<>'disabled' FOR UPDATE",
+          [req.params.id],
+        )
+      ).rows[0];
+      if (!target)
+        throw Object.assign(new Error("Active account not found"), {
+          status: 404,
+        });
+      if (
+        (
+          await tx.query("SELECT id FROM users WHERE email=$1 AND id<>$2", [
+            email,
+            target.id,
+          ])
+        ).rows.length
+      )
+        throw Object.assign(new Error("Email already registered"), {
+          status: 409,
+        });
+      await tx.query(
+        "UPDATE users SET email=$2,password_hash=$3 WHERE id=$1",
+        [target.id, email, hashPassword(i.password)],
+      );
+      await tx.query("DELETE FROM sessions WHERE user_id=$1", [target.id]);
+      await audit(
+        tx,
+        res.locals.user.id,
+        "user.login_updated",
+        target.id,
+        "Account login updated; active sessions revoked.",
+      );
+    });
+    res.json({ ok: true });
+  });
   app.post("/api/jobs/import", async (req, res) =>
     res.json(await importJob(db, req.body, res.locals.user.id)),
   );

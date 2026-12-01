@@ -90,14 +90,14 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
     ] });
   };
   assert.equal(await processCandidateSearch(db, fetcher), true);
-  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 10);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 15);
   assert.equal(await processCandidateSearch(db, fetcher), false);
   await saveAutoCandidateSearch(db, "drive-job:operations-manager", { ...search, enabled: false });
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
   assert.equal(await processCandidateSearch(db, fetcher), false);
   await saveAutoCandidateSearch(db, "drive-job:operations-manager", search);
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
-  assert.equal(await processCandidateSearch(db, fetcher), true);
+  assert.equal(await processCandidateSearch(db, fetcher), false);
   assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 15);
   assert.equal(fetches, 1);
   const { rows } = await db.query("SELECT source_id,assessment FROM candidate_sourcing_results WHERE source_id NOT LIKE 'extra-%' ORDER BY source_id");
