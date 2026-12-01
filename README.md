@@ -42,7 +42,7 @@ On first start, set up your administrator account in the dashboard using the one
 
 ## Hosted setup
 
-Vercel serves the frontend and same-origin API proxy. You must separately host the persistent backend, PostgreSQL and private resume storage. Set server-side `TALENTOR_BACKEND_ORIGIN` in Vercel and deploy from repository root. Leave `VITE_API_URL` unset. Full steps and diagnostics: [Deployment guide](docs/DEPLOYMENT.md). Your local account and records are not automatically copied to a hosted database.
+Vercel serves the frontend and same-origin API proxy. Host the persistent backend, PostgreSQL, Agent Server, and worker together on the selected cloud runtime; set server-side `TALENTOR_BACKEND_ORIGIN` in Vercel and leave `VITE_API_URL` unset. The unified Vercel + Instabox setup is documented in the [Deployment guide](docs/DEPLOYMENT.md). Your local account and records are not automatically copied to a hosted database.
 
 ## Recruitment workflow
 

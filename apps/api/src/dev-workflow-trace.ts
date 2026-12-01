@@ -1,6 +1,7 @@
 import type { RunnableConfig } from "@langchain/core/runnables";
 import { AsyncLocalStorageProviderSingleton } from "@langchain/core/singletons";
 import { LangChainTracer } from "@langchain/core/tracers/tracer_langchain";
+import { agentServerEnabled } from "./config.js";
 
 const projects = {
   // Registry display names were swapped to keep Coordinator on the existing server.
@@ -15,6 +16,7 @@ export function invokeDevWorkflow<Result>(
   options: Pick<RunnableConfig, "runName" | "runId" | "metadata">,
   invoke: (config: RunnableConfig) => Promise<Result>,
 ) {
+  if (agentServerEnabled()) return invoke(options);
   // Give each scheduled workflow its own trace instead of inheriting the server trace project.
   return AsyncLocalStorageProviderSingleton.getInstance().run(undefined, () => invoke({
     ...options,

@@ -33,7 +33,7 @@ async function runStep<T>(step: Step, run: () => Promise<T>) {
     const result = await run();
     return { steps: { [step]: "completed" as const }, result };
   } catch {
-    console.warn(`Talentor Coordinator could not complete ${step} in dev.`);
+    console.warn(`Talentor Coordinator could not complete ${step} in the hosted workflow.`);
     return { steps: { [step]: "failed" as const } };
   }
 }

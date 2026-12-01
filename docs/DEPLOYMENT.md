@@ -19,6 +19,16 @@ Require HTTPS. Verify `<backend origin>/api/health` returns JSON `{"ok":true}`. 
 
 Session cookies remain HTTP-only, Secure in production and SameSite=Strict. The proxy preserves Origin so the backend checks `APP_ORIGIN`; do not disable CSRF protection or add wildcard credentialed CORS. The proxy never retries a write with an uncertain outcome.
 
+## Unified Vercel and Instabox runtime
+
+For one hosted Talentor runtime, keep Vercel as the frontend and API proxy, and run the persistent Talentor API, LangGraph Agent Server, and SQL worker on the Instabox host. They must use the same private PostgreSQL database. Do not use the CLI's in-memory `langgraph dev` server for this runtime.
+
+On the Agent Server host, use `langgraph.production.json` and configure `TALENTOR_AGENT_SERVER=true`, `TALENTOR_BACKEND_PROXY_TOKEN` (a random secret of at least 32 characters), `DATABASE_MODE=postgres`, `DATABASE_URL`, `TALENTOR_AGENT_DATABASE_PROJECT`, `APP_ORIGIN=https://talentor-agent-os.vercel.app`, `COOKIE_SECURE=true`, `VERCEL_ENV=production`, `DISCOVERY_EXECUTION=langsmith`, `DISCOVERY_LANGSMITH_URL` (the Agent Server's HTTPS origin), and `LANGSMITH_API_KEY`. Keep provider credentials on this host. `TALENTOR_AGENT_DATABASE_PROJECT` must match the private Supabase project in `DATABASE_URL`.
+
+Run the LangGraph service and `npm run worker` as separate supervised, always-on processes on Instabox with the same database and provider configuration. The worker claims durable SQL jobs, runs scheduled discovery and candidate matching, and checks configured private Drive intake; the LangGraph server handles graph runs and Talentor API requests. The Vercel recovery cron returns a delegated status when `TALENTOR_BACKEND_ORIGIN` is set and `TALENTOR_HOSTED_API` is not `true`. Do not enable Vercel Queue for the same discovery runs while using the Instabox worker.
+
+In Vercel Production, unset `TALENTOR_HOSTED_API`, set `TALENTOR_BACKEND_ORIGIN` to the Agent Server's HTTPS origin, and set the same `TALENTOR_BACKEND_PROXY_TOKEN`. The Vercel proxy attaches this secret server-side; the browser never receives it. The Agent Server rejects `/api/*` calls without it. Keep the token out of URLs and logs. After both sides are configured, redeploy and verify the Vercel `/api/health`, login, a bounded discovery run, and a background task end-to-end.
+
 ## Public job sources
 
 Recruitment → Public job sources → select Greenhouse, Lever (global boards), or Ashby. Enter the identifier from the employer's public career page and its published company name. Import is manual, limited to 100 postings in one request, with Singapore-only locations and source URL deduplication. Ashby unlisted postings are excluded. A board identifier is not a global vacancy search. Contacts are not invented; the posting company remains unverified until reviewed. No AI calls or paid services are used.

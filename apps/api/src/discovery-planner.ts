@@ -270,7 +270,7 @@ export const planDiscovery: Planner = async (message, previous, trace) => {
   if (!hostedDiscoveryEnabled()) return planDiscoveryWithGemini(message, previous, trace);
   const currentMessage = validateSearchMessage(message);
   const previousPlan = planSchema.safeParse((previous as { plan?: unknown } | null)?.plan);
-  await trace("request", { execution: "langsmith" });
+  await trace("request", { execution: "agent_server" });
   const result = z.object({
     plan: planSchema,
     inputTokens: z.number().int().nonnegative().optional(),
@@ -280,7 +280,7 @@ export const planDiscovery: Planner = async (message, previous, trace) => {
     message: currentMessage,
     previous: previousPlan.success ? previousPlan.data.searches : null,
   }));
-  if (!result.success) throw Error("The LangSmith agent did not return a valid Gemini search plan.");
-  await trace("response", { execution: "langsmith", searches: result.data.plan.searches.length });
+  if (!result.success) throw Error("The Agent Server did not return a valid Gemini search plan.");
+  await trace("response", { execution: "agent_server", searches: result.data.plan.searches.length });
   return { ...result.data, plan: validateSearchPlan(result.data.plan, currentMessage) };
 };

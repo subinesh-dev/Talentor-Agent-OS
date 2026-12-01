@@ -1,0 +1,30 @@
+{
+  "node_version": "20",
+  "graphs": {
+    "job_discovery": "./apps/api/src/job-discovery-graph.ts:graph",
+    "candidate_intake": "./apps/api/src/candidate-intake-graph.ts:graph",
+    "job_post_drafting": "./apps/api/src/job-post-drafting-graph.ts:graph",
+    "match_evidence": "./apps/api/src/match-evidence-graph.ts:graph",
+    "talentor_coordinator": "./apps/api/src/agent-worker-graph.ts:graph"
+  },
+  "http": {
+    "app": "./apps/api/src/agent-server-http.ts:app",
+    "enable_custom_route_auth": false,
+    "logging_headers": {
+      "excludes": [
+        "cookie",
+        "authorization",
+        "x-api-key",
+        "x-talentor-backend-token"
+      ]
+    },
+    "configurable_headers": {
+      "excludes": [
+        "cookie",
+        "authorization",
+        "x-api-key",
+        "x-talentor-backend-token"
+      ]
+    }
+  }
+}

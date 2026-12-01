@@ -14,14 +14,16 @@
       "excludes": [
         "cookie",
         "authorization",
-        "x-api-key"
+        "x-api-key",
+        "x-talentor-backend-token"
       ]
     },
     "configurable_headers": {
       "excludes": [
         "cookie",
         "authorization",
-        "x-api-key"
+        "x-api-key",
+        "x-talentor-backend-token"
       ]
     }
   }

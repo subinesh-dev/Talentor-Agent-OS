@@ -181,20 +181,20 @@ const hostedResult = z.object({
 export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
   if (!hostedDiscoveryEnabled()) return fetchMindcaseJobsDirect(run, beforeRequest, trace);
   await beforeRequest?.();
-  await trace?.("request", { execution: "langsmith", jobsRequested: run.params.maxResults, operation: run.jobId ? "poll" : "submit" });
+  await trace?.("request", { execution: "agent_server", jobsRequested: run.params.maxResults, operation: run.jobId ? "poll" : "submit" });
   const { source, board, idempotencyKey, jobId, params, createdAt } = run;
   const response = hostedResult.safeParse(await runHostedDiscovery({
     operation: "search",
     run: { source, board, idempotencyKey, jobId, params, createdAt },
   }));
-  if (!response.success) throw new MindcaseError("Mindcase returned an invalid result from LangSmith.");
+  if (!response.success) throw new MindcaseError("Mindcase returned an invalid result from the Agent Server.");
   const hosted = response.data;
   if (hosted.jobId) {
     await run.checkpoint(hosted.jobId);
     run.jobId = hosted.jobId;
   }
   await trace?.("response", {
-    execution: "langsmith", status: hosted.error ?? "completed",
+    execution: "agent_server", status: hosted.error ?? "completed",
     jobsReturned: hosted.result?.diagnostics.rawReturned,
   });
   if (hosted.error === "pending" && run.jobId)

@@ -1,5 +1,7 @@
 # Job discovery on Vercel
 
+This guide describes the Vercel Queue execution option. For the unified Instabox API, Agent Server, and persistent worker runtime, follow the [deployment guide](DEPLOYMENT.md) instead and do not enable Vercel Queue for the same discovery runs.
+
 ## Supported sources
 
 Mindcase, Greenhouse, Lever and Ashby are the only active discovery sources. Gemini plans searches; it is not a job source. Requests for other providers are rejected by backend validation. Retired adapter tests are retained under apps/api/test/legacy as historical references, outside the active test glob.

@@ -476,7 +476,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
         model: process.env.DISCOVERY_GEMINI_MODEL || config.model,
       },
       workerRequired: process.env.VERCEL === "1" && !cloudQueueEnabled(),
-      execution: agentServerEnabled() ? "langsmith" : cloudQueueEnabled() ? "vercel_queue" : "local_worker",
+      execution: agentServerEnabled() ? "agent_server" : cloudQueueEnabled() ? "vercel_queue" : "local_worker",
       workerEnabled: cloudQueueEnabled() || process.env.WORKER_ENABLED !== "false",
     });
   });

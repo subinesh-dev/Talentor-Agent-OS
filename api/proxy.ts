@@ -2,6 +2,19 @@ import { hostedApi } from "../apps/api/src/hosted.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 // Same-origin API entry: either relay to a persistent backend or handle requests with external PostgreSQL.
 // Persistent workers never run inside this request function.
+export function backendProxyHeaders(
+  requestHeaders: IncomingMessage["headers"],
+  proxyToken = process.env.TALENTOR_BACKEND_PROXY_TOKEN,
+) {
+  const headers = new Headers();
+  for (const name of ["content-type", "cookie", "origin", "sec-fetch-site", "accept"]) {
+    const value = requestHeaders[name];
+    if (typeof value === "string") headers.set(name, value);
+  }
+  if (proxyToken) headers.set("x-talentor-backend-token", proxyToken);
+  return headers;
+}
+
 export default async function proxy(
   req: IncomingMessage & { body?: unknown },
   res: ServerResponse,
@@ -12,6 +25,9 @@ export default async function proxy(
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ error }));
   };
+  if (process.env.TALENTOR_HOSTED_API === "true" && process.env.TALENTOR_BACKEND_ORIGIN) {
+    return json(503, "Choose either TALENTOR_HOSTED_API or TALENTOR_BACKEND_ORIGIN, not both.");
+  }
   if (process.env.TALENTOR_HOSTED_API === "true") {
     const incoming = new URL(req.url || "", "https://proxy.invalid");
     const route = incoming.searchParams.get("route") || "";
@@ -59,17 +75,7 @@ export default async function proxy(
   incoming.searchParams.delete("route");
   const target = new URL("/api/" + route, origin);
   target.search = incoming.searchParams.toString();
-  const headers = new Headers();
-  for (const h of [
-    "content-type",
-    "cookie",
-    "origin",
-    "sec-fetch-site",
-    "accept",
-  ]) {
-    const v = req.headers[h];
-    if (typeof v === "string") headers.set(h, v);
-  }
+  const headers = backendProxyHeaders(req.headers);
   // The browser's actual origin is preserved for backend CSRF checks. Never retry a mutation.
   let body: Buffer | undefined;
   if (!["GET", "HEAD"].includes(req.method || "GET")) {

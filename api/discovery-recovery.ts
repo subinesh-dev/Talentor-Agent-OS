@@ -8,8 +8,12 @@ import { configuredResumeDrive, initializeHostedDriveIntake, scanHostedDrive } f
 import { hostedAutoSourcing, initializeHostedCandidateSourcing, linkedinCandidateSearchEnabled, processCandidateSearch } from "../apps/api/src/candidate-sourcing.js";
 export default async function recovery(req:IncomingMessage,res:ServerResponse){
  res.setHeader('Cache-Control','no-store');res.setHeader('Content-Type','application/json');
+ if(req.method!=='GET'){res.statusCode=405;res.end(JSON.stringify({error:'Method not allowed'}));return;}
+ if(process.env.TALENTOR_BACKEND_ORIGIN&&process.env.TALENTOR_HOSTED_API!=="true"){
+  res.statusCode=200;res.end(JSON.stringify({delegated:"persistent_backend"}));return;
+ }
  const expected=process.env.CRON_SECRET?'Bearer '+process.env.CRON_SECRET:'';const provided=req.headers.authorization||'';
- if(req.method!=='GET'||!expected||Buffer.byteLength(expected)!==Buffer.byteLength(provided)||!timingSafeEqual(Buffer.from(expected),Buffer.from(provided))){res.statusCode=401;res.end(JSON.stringify({error:'Unauthorized'}));return;}
+ if(!expected||Buffer.byteLength(expected)!==Buffer.byteLength(provided)||!timingSafeEqual(Buffer.from(expected),Buffer.from(provided))){res.statusCode=401;res.end(JSON.stringify({error:'Unauthorized'}));return;}
  const queueEnabled=cloudQueueEnabled();
  const driveConfigured=Boolean(configuredJobDrive());
  const resumeDriveConfigured=Boolean(configuredResumeDrive());
