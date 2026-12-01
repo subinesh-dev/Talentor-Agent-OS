@@ -176,7 +176,7 @@ type MatchedJobSummary = {
   status: "Matched" | "Shortlisted" | "Pitched";
 };
 
-function deriveMatchedJobs(
+export function deriveMatchedJobs(
   candidateId: string | undefined,
   name: string,
   skills: string[],

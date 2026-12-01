@@ -27,6 +27,7 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
 
   const profile = normalizeLinkedInCandidate({
     firstName: "Jamie", profileUrl: "https://www.linkedin.com/in/demo-match-profile", openToWork: false,
+    profilePicture: "https://media.example.test/profile.jpg",
     experience: [{ title: "Operations Manager", description: "Led inventory management across regional warehouses." }],
     skills: ["Inventory management", "Warehouse management systems (WMS)"],
     languages: [{ name: "French", proficiency: "Professional working proficiency" }],
@@ -61,6 +62,11 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
   assert.equal(linkedinCandidateSearchEnabled(), false);
   const details = await readAgentMatch(db, "job-1", true);
   assert.equal(details?.linkedInCount, 1);
+  assert.equal(details?.linkedInMatches?.[0].profile.photoUrl, "https://media.example.test/profile.jpg");
+  assert.deepEqual(details?.linkedInMatches?.[0].profile.skills, [
+    "Inventory management",
+    "Warehouse management systems (WMS)",
+  ]);
   assert.equal(details?.linkedInMatches?.[0].profile.openToWork, false);
   assert.equal(details?.linkedInMatches?.[0].assessment.recommended, true);
   assert.deepEqual(details?.linkedInMatches?.[0].assessment.checks.map(check => [check.criterion, check.priority, check.verdict]), [

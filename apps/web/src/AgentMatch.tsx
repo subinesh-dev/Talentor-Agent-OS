@@ -10,12 +10,12 @@ import {
   MagnifyingGlass,
 } from "@phosphor-icons/react";
 import { ApiError, api, apiUrl } from "./api";
-import { PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
+import { LinkedInIcon, PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
 import { mergePlacementRecords, setLocalPlacementPassed } from "./agent-placements";
 import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./CandidateAiSummary";
 import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
 import { LinkedInEvidence } from "./TalentSourcing";
-import { SkillTagsList } from "./CandidateRecords";
+import { deriveMatchedJobs, SkillTagsList } from "./CandidateRecords";
 import { JobDetailsDrawer } from "./MatchRecords";
 import { jobBasicDetails, candidateNeedSummary } from "./DiscoveryMonitor";
 import "./agent-match.css";
@@ -74,7 +74,7 @@ type MatchReport = {
 };
 type LinkedInMatch = {
   source_id: string;
-  profile: { sourceUrl: string; name: string; headline: string; location?: string; photoUrl?: string; openToWork?: boolean | null };
+  profile: { sourceUrl: string; name: string; headline: string; location?: string; photoUrl?: string; skills?: string[]; openToWork?: boolean | null };
   assessment: {
     recommended: boolean;
     coverage: Pick<Candidate["coverage"], "required" | "supportedRequired" | "preferred" | "supportedPreferred">;
@@ -622,6 +622,7 @@ export function AgentMatch({
                 jobId={job.id}
                 jobLabel={[job.data.title, job.data.company].filter(Boolean).join(" at ")}
                 reloadNonce={reloadNonce}
+                records={records}
                 passedResumes={passedResumes}
                 onRefresh={onRefresh}
                 onScorecard={setScorecard}
@@ -643,6 +644,7 @@ function JobAgentReview({
   jobId,
   jobLabel,
   reloadNonce,
+  records,
   passedResumes,
   onRefresh,
   onScorecard,
@@ -651,6 +653,7 @@ function JobAgentReview({
   jobId: string;
   jobLabel: string;
   reloadNonce: number;
+  records: Array<{ id: string; kind: string; data: Record<string, any> }>;
   passedResumes: Set<string>;
   onRefresh?: () => Promise<void>;
   onScorecard: (scorecard: JobScorecard | null) => void;
@@ -908,8 +911,66 @@ function JobAgentReview({
                   <div className="agent-sourced-body" id={evidenceId} hidden={!expanded}>
                     {expanded && (
                       <>
+                        <div className="candidate-profile-details candidate-details-structured has-resume">
+                          <div className="candidate-details-main">
+                            {profile.skills?.length ? (
+                              <section className="candidate-detail-section" aria-label="Skills and expertise">
+                                <span className="candidate-detail-label">Skills &amp; expertise</span>
+                                <SkillTagsList skills={profile.skills} />
+                              </section>
+                            ) : null}
+                            {profile.headline && (
+                              <section className="candidate-detail-section" aria-label="Candidate summary">
+                                <span className="candidate-detail-label">Candidate summary</span>
+                                <p className="agent-ai-summary-copy">{profile.headline}</p>
+                              </section>
+                            )}
+                            {(() => {
+                              const matchedJobs = deriveMatchedJobs(
+                                undefined,
+                                profile.name,
+                                profile.skills ?? [],
+                                records,
+                                false,
+                              );
+                              return (
+                                <section className="candidate-detail-section candidate-matched-jobs-section" aria-label="Matched jobs">
+                                  <span className="candidate-detail-label">Matched jobs</span>
+                                  {matchedJobs.length ? (
+                                    <ul className="candidate-matched-jobs-list">
+                                      {matchedJobs.map((matchedJob) => (
+                                        <li key={matchedJob.id}>
+                                          <div className="candidate-matched-job-copy">
+                                            <strong>{matchedJob.title}</strong>
+                                            {matchedJob.company && <span>{matchedJob.company}</span>}
+                                          </div>
+                                          <span className={"candidate-match-badge is-" + matchedJob.status.toLowerCase()}>{matchedJob.status}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="muted">No matched confirmed jobs yet.</p>
+                                  )}
+                                </section>
+                              );
+                            })()}
+                          </div>
+                          <div className="candidate-details-resume">
+                            <div className="candidate-profile-preview-box">
+                              <span className="candidate-detail-label">Profile preview</span>
+                              <div className="candidate-profile-preview-placeholder">
+                                <LinkedInIcon size={24} />
+                                <span>LinkedIn profile preview</span>
+                              </div>
+                              {profile.sourceUrl && (
+                                <a className="primary candidate-profile-preview-link" href={profile.sourceUrl} target="_blank" rel="noreferrer">
+                                  Open LinkedIn profile
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        </div>
                         <LinkedInEvidence checks={assessment.checks} />
-                        <a href={profile.sourceUrl} target="_blank" rel="noreferrer">Open LinkedIn profile</a>
                       </>
                     )}
                   </div>

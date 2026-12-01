@@ -315,8 +315,8 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
 type SourcedProfile = { source_id: string; profile: CandidateProfile };
 
 export function assessSourcedProfile(candidate: SourcedProfile, criteria: { mustHaves: string[]; niceToHaves: string[] }) {
-  const { sourceUrl, name, headline, location, openToWork } = candidate.profile;
-  return { source_id: candidate.source_id, profile: { sourceUrl, name, headline, location, openToWork },
+  const { sourceUrl, name, headline, location, photoUrl, skills, openToWork } = candidate.profile;
+  return { source_id: candidate.source_id, profile: { sourceUrl, name, headline, location, ...(photoUrl ? { photoUrl } : {}), skills, openToWork },
     assessment: assessLinkedInCandidate(candidate.profile, criteria) };
 }
 
