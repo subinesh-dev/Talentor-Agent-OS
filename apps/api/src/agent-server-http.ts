@@ -1,10 +1,10 @@
 import { createServer } from "node:http";
-import { timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Hono } from "hono";
 import { createApp } from "./app.js";
 import { agentDatabase } from "./agent-server-db.js";
+import { validBackendProxyToken } from "./backend-proxy-auth.js";
 import { hostedResumeIndex } from "./hosted-resumes.js";
 
 let listener: Promise<URL> | undefined;
@@ -37,10 +37,7 @@ app.use("/api/*", async (context, next) => {
     return context.json({ error: "Backend proxy authentication is not configured." }, 503);
   }
   const provided = context.req.header("x-talentor-backend-token") ?? "";
-  const expectedBytes = Buffer.from(expected);
-  const providedBytes = Buffer.from(provided);
-  if (expectedBytes.length !== providedBytes.length ||
-      !timingSafeEqual(expectedBytes, providedBytes)) {
+  if (!validBackendProxyToken(expected, provided)) {
     return context.json({ error: "Unauthorized" }, 401);
   }
   await next();

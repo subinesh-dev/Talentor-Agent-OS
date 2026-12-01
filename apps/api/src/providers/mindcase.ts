@@ -7,6 +7,7 @@ import { extractPublishedContacts } from "../contact-intelligence.js";
 import { detectAgencyRestrictions } from "../agency-restrictions.js";
 import { mindcaseRunStatuses, recordMindcaseCall } from "../mindcase-telemetry.js";
 import { hostedDiscoveryEnabled, runHostedDiscovery } from "../hosted-discovery.js";
+import { persistentBackendEnabled } from "../config.js";
 
 import {mindcaseRequest} from "./mindcase-sources.js";
 export type MindcaseRun = {
@@ -179,9 +180,11 @@ const hostedResult = z.object({
 });
 
 export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => Promise<void>, trace?: DiscoveryTrace) {
-  if (!hostedDiscoveryEnabled()) return fetchMindcaseJobsDirect(run, beforeRequest, trace);
+  if (!hostedDiscoveryEnabled() && !persistentBackendEnabled())
+    return fetchMindcaseJobsDirect(run, beforeRequest, trace);
   await beforeRequest?.();
-  await trace?.("request", { execution: "agent_server", jobsRequested: run.params.maxResults, operation: run.jobId ? "poll" : "submit" });
+  const execution = persistentBackendEnabled() ? "in_process_graph" : "agent_server";
+  await trace?.("request", { execution, jobsRequested: run.params.maxResults, operation: run.jobId ? "poll" : "submit" });
   const { source, board, idempotencyKey, jobId, params, createdAt } = run;
   const response = hostedResult.safeParse(await runHostedDiscovery({
     operation: "search",
@@ -194,7 +197,7 @@ export async function fetchMindcaseJobs(run: MindcaseRun, beforeRequest?: () => 
     run.jobId = hosted.jobId;
   }
   await trace?.("response", {
-    execution: "agent_server", status: hosted.error ?? "completed",
+    execution, status: hosted.error ?? "completed",
     jobsReturned: hosted.result?.diagnostics.rawReturned,
   });
   if (hosted.error === "pending" && run.jobId)

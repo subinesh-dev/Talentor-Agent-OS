@@ -5,6 +5,7 @@ import { startGeminiDiscoverySpan } from "./discovery-spans.js";
 
 import { config } from "./config.js";
 import { hostedDiscoveryConfigured, hostedDiscoveryEnabled, runHostedDiscovery } from "./hosted-discovery.js";
+import { persistentBackendEnabled } from "./config.js";
 import {
   tracedDiscoveryFetch,
   type DiscoveryTrace,
@@ -267,10 +268,12 @@ export async function planDiscoveryWithGemini(
 }
 
 export const planDiscovery: Planner = async (message, previous, trace) => {
-  if (!hostedDiscoveryEnabled()) return planDiscoveryWithGemini(message, previous, trace);
+  if (!hostedDiscoveryEnabled() && !persistentBackendEnabled())
+    return planDiscoveryWithGemini(message, previous, trace);
   const currentMessage = validateSearchMessage(message);
   const previousPlan = planSchema.safeParse((previous as { plan?: unknown } | null)?.plan);
-  await trace("request", { execution: "agent_server" });
+  const execution = persistentBackendEnabled() ? "in_process_graph" : "agent_server";
+  await trace("request", { execution });
   const result = z.object({
     plan: planSchema,
     inputTokens: z.number().int().nonnegative().optional(),
@@ -281,6 +284,6 @@ export const planDiscovery: Planner = async (message, previous, trace) => {
     previous: previousPlan.success ? previousPlan.data.searches : null,
   }));
   if (!result.success) throw Error("The Agent Server did not return a valid Gemini search plan.");
-  await trace("response", { execution: "agent_server", searches: result.data.plan.searches.length });
+  await trace("response", { execution, searches: result.data.plan.searches.length });
   return { ...result.data, plan: validateSearchPlan(result.data.plan, currentMessage) };
 };

@@ -12,7 +12,7 @@ const State = Annotation.Root({
 });
 
 export function buildMatchEvidenceGraph(
-  input?: { db: Database; jobId: string; confirmedAt: string },
+  input?: { db?: Database; jobId?: string; confirmedAt?: string },
 ) {
   return new StateGraph(State)
     .addNode("match_confirmed_job", async (_state, config) => {
@@ -22,7 +22,7 @@ export function buildMatchEvidenceGraph(
         outcome: result ? "completed" as const : "already_claimed_or_current" as const,
         matchesReviewed: result?.reviewed ?? 0,
         matchesSaved: result?.saved ?? 0,
-        ...(result && input ? {
+        ...(result && input?.confirmedAt ? {
           confirmationToStartMs: Math.max(0, result.claimedAt - Date.parse(input.confirmedAt)),
         } : {}),
       };

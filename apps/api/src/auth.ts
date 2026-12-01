@@ -6,7 +6,7 @@ import {
 } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import type { Database } from "./db.js";
-import { agentServerEnabled } from "./config.js";
+import { agentServerEnabled, persistentBackendEnabled } from "./config.js";
 export function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
   return salt + ":" + scryptSync(password, salt, 64).toString("hex");
@@ -26,7 +26,7 @@ export function requireRole(role: string, allowed: string[]) {
     throw Object.assign(new Error("Permission denied"), { status: 403 });
 }
 export function workspaceSignInRequired() {
-  if (agentServerEnabled() || process.env.VERCEL_ENV === "production") return true;
+  if (agentServerEnabled() || persistentBackendEnabled() || process.env.VERCEL_ENV === "production") return true;
   return process.env.NODE_ENV !== "production" && process.env.TALENTOR_LOCAL_REQUIRE_SIGN_IN === "true";
 }
 export function auth(db: Database) {

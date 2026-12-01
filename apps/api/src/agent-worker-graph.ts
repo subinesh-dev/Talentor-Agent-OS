@@ -6,6 +6,7 @@ import { buildJobPostDraftingGraph } from "./job-post-drafting-graph.js";
 import { buildMatchEvidenceGraph } from "./match-evidence-graph.js";
 import { invokeDevWorkflow } from "./dev-workflow-trace.js";
 import { tick } from "./workflow.js";
+import type { Database } from "./db.js";
 
 type Status = "completed" | "failed";
 type Step = "discovery" | "recruitment_queue" | "intake" | "drafting" | "match";
@@ -21,24 +22,26 @@ const State = Annotation.Root({
 });
 const metadata = { purpose: "talentor-coordinator-schedule" };
 
-// The Agent Server attaches checkpoints to exported Studio graphs. Each inline run
-// uses its own compiled graph and does not share the Studio thread's checkpointer.
-const discovery = buildJobDiscoveryGraph();
-const intake = buildCandidateIntakeGraph();
-const drafting = buildJobPostDraftingGraph();
-const match = buildMatchEvidenceGraph();
-
 async function runStep<T>(step: Step, run: () => Promise<T>) {
   try {
     const result = await run();
     return { steps: { [step]: "completed" as const }, result };
-  } catch {
-    console.warn(`Talentor Coordinator could not complete ${step} in the hosted workflow.`);
+  } catch (error) {
+    console.error(
+      `Talentor Coordinator could not complete ${step}:`,
+      error instanceof Error ? error.message : "Unknown error",
+    );
     return { steps: { [step]: "failed" as const } };
   }
 }
 
-export const graph = new StateGraph(State)
+export function buildAgentWorkerGraph(database?: Database) {
+  const discovery = buildJobDiscoveryGraph(database);
+  const intake = buildCandidateIntakeGraph(database);
+  const drafting = buildJobPostDraftingGraph(database);
+  const match = buildMatchEvidenceGraph({ db: database });
+
+  return new StateGraph(State)
   .addNode("run_job_discovery", async () => {
     const { steps } = await runStep("discovery", () =>
       invokeDevWorkflow("discovery", { runName: "Scheduled job discovery", metadata },
@@ -46,7 +49,8 @@ export const graph = new StateGraph(State)
     return { steps };
   })
   .addNode("process_recruitment_queue", async () => {
-    const { steps } = await runStep("recruitment_queue", async () => tick(await agentDatabase()));
+    const { steps } = await runStep("recruitment_queue", async () =>
+      tick(database ?? await agentDatabase()));
     return { steps };
   })
   .addNode("run_job_post_drafting", async () => {
@@ -82,3 +86,6 @@ export const graph = new StateGraph(State)
   .addEdge("run_match_backup", "report_cycle")
   .addEdge("report_cycle", END)
   .compile();
+}
+
+export const graph = buildAgentWorkerGraph();

@@ -1,4 +1,5 @@
-import { agentServerEnabled } from "./config.js";
+import { agentServerEnabled, persistentBackendEnabled } from "./config.js";
+import type { Database } from "./db.js";
 
 function localDevelopmentEnabled() {
   return process.argv.includes("--local-dev") && !process.env.VERCEL &&
@@ -17,7 +18,7 @@ function discoveryServerOrigin() {
 }
 
 export function hostedDiscoveryEnabled() {
-  return process.env.DISCOVERY_EXECUTION === "langsmith" &&
+  return !persistentBackendEnabled() && process.env.DISCOVERY_EXECUTION === "langsmith" &&
     (localDevelopmentEnabled() || agentServerEnabled());
 }
 
@@ -26,7 +27,20 @@ export function hostedDiscoveryConfigured() {
     !!process.env.LANGSMITH_API_KEY?.trim();
 }
 
-export async function runHostedDiscovery(input: Record<string, unknown>, graph: "job_discovery" | "job_post_drafting" = "job_discovery") {
+export async function runHostedDiscovery(
+  input: Record<string, unknown>,
+  graph: "job_discovery" | "job_post_drafting" = "job_discovery",
+  db?: Database,
+) {
+  if (persistentBackendEnabled()) {
+    if (graph === "job_discovery") {
+      const { buildJobDiscoveryGraph } = await import("./job-discovery-graph.js");
+      return (await buildJobDiscoveryGraph(db).invoke({ request: input })).result;
+    }
+    const { buildJobPostDraftingGraph } = await import("./job-post-drafting-graph.js");
+    if (!db) throw Error("The local job-post drafting graph requires the persistent database connection.");
+    return (await buildJobPostDraftingGraph(db).invoke({ request: input })).result;
+  }
   const key = process.env.LANGSMITH_API_KEY?.trim();
   const origin = discoveryServerOrigin();
   if (!hostedDiscoveryEnabled())

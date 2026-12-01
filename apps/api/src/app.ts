@@ -25,7 +25,8 @@ import { auth, tokenHash, verifyPassword, requireRole, workspaceSignInRequired }
 import { agentOfficeActivityRoutes } from "./agent-office-activity.js";
 import { pitchMailRoutes, pitchRecordLookup } from "./pitch-mail.js";
 import { audit, type Database } from "./db.js";
-import { agentServerEnabled, config } from "./config.js";
+import { agentServerEnabled, config, persistentBackendEnabled } from "./config.js";
+import { validBackendProxyToken } from "./backend-proxy-auth.js";
 import { jobSheetMirrorStatus } from "./sheets-job-mirror.js";
 import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -91,6 +92,15 @@ export function createApp(
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
+  app.use("/api", (req, res, next) => {
+    if (!persistentBackendEnabled()) return next();
+    const expected = process.env.TALENTOR_BACKEND_PROXY_TOKEN?.trim();
+    if (!expected || Buffer.byteLength(expected) < 32)
+      return res.status(503).json({ error: "Backend proxy authentication is not configured." });
+    if (!validBackendProxyToken(expected, req.header("x-talentor-backend-token") ?? ""))
+      return res.status(401).json({ error: "Unauthorized" });
+    next();
+  });
   app.use(express.json({ limit: "2mb" }));
   app.use("/api", (req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
@@ -137,7 +147,7 @@ export function createApp(
   app.get("/api/setup", async (_req, res) =>
     res.json({
       tokenLocation:
-        process.env.VERCEL === "1" || agentServerEnabled() ? "backend_environment" : "local_file",
+        process.env.VERCEL === "1" || agentServerEnabled() || persistentBackendEnabled() ? "backend_environment" : "local_file",
       required: !(
         await db.query(
           "SELECT id FROM users WHERE password_hash <> 'disabled' LIMIT 1",
@@ -158,10 +168,10 @@ export function createApp(
         })
         .parse(req.body);
       let expected = (
-        process.env.VERCEL === "1" || agentServerEnabled() ? process.env.SETUP_TOKEN || "" : ""
+        process.env.VERCEL === "1" || agentServerEnabled() || persistentBackendEnabled() ? process.env.SETUP_TOKEN || "" : ""
       ).trim();
       try {
-        if (process.env.VERCEL !== "1" && !agentServerEnabled())
+        if (process.env.VERCEL !== "1" && !agentServerEnabled() && !persistentBackendEnabled())
           expected = (
             await readFile(path.join(config.dataDir, "setup-token.txt"), "utf8")
           ).trim();
@@ -231,7 +241,7 @@ export function createApp(
       res.cookie("talentor_session", token, {
         httpOnly: true,
         sameSite: "strict",
-        secure: process.env.COOKIE_SECURE === "true" || agentServerEnabled(),
+        secure: process.env.COOKIE_SECURE === "true" || agentServerEnabled() || persistentBackendEnabled(),
         maxAge: 12 * 60 * 60 * 1000,
         path: "/",
       });
@@ -252,7 +262,7 @@ export function createApp(
       await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 days')",[tokenHash(token),id]);
       await audit(tx,id,"visitor.opened","workspace","Passwordless visitor session created");
     });
-    res.cookie("talentor_session",token,{httpOnly:true,sameSite:"strict",secure:process.env.COOKIE_SECURE==="true"||process.env.VERCEL==="1",maxAge:30*24*60*60*1000,path:"/"});
+    res.cookie("talentor_session",token,{httpOnly:true,sameSite:"strict",secure:process.env.COOKIE_SECURE==="true"||process.env.VERCEL==="1"||persistentBackendEnabled(),maxAge:30*24*60*60*1000,path:"/"});
     res.status(201).json({id,name:"Visitor",role:"recruiter"});
   });
   // Primary intake is public only for confirmed jobs with a service agreement. PII is never relabelled synthetic.

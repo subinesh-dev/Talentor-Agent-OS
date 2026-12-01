@@ -6,7 +6,7 @@ import {audit,type Database} from "./db.js";
 import {config} from "./config.js";
 import {validateSearchMessage} from "./discovery-planner.js";
 import {hostedDiscoveryEnabled,runHostedDiscovery} from "./hosted-discovery.js";
-import {agentServerEnabled} from "./config.js";
+import {agentServerEnabled,persistentBackendEnabled} from "./config.js";
 import {buildReviewOutreach, reviewDraftRequest, reviewOutreachJob} from "./review-outreach-drafts.js";
 import {invokeDevWorkflow} from "./dev-workflow-trace.js";
 import {buildJobPostDraftingGraph} from "./job-post-drafting-graph.js";
@@ -16,7 +16,8 @@ let drafting: ReturnType<typeof buildJobPostDraftingGraph> | undefined;
 async function runDraftingRequest(db: Database, request: z.infer<typeof reviewDraftRequest>) {
  if (agentServerEnabled()) return invokeDevWorkflow("drafting", {runName:"Review outreach draft"},
   async (trace) => (await (drafting ??= buildJobPostDraftingGraph()).invoke({request},trace)).result);
- if (hostedDiscoveryEnabled()) return runHostedDiscovery(request,"job_post_drafting");
+ if (hostedDiscoveryEnabled() || persistentBackendEnabled())
+  return runHostedDiscovery(request,"job_post_drafting",db);
  return request.operation === "outreach_draft" ? buildReviewOutreach(db,request.jobId) : rewriteOutreach(db,request);
 }
 

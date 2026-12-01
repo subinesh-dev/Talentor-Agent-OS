@@ -6,7 +6,18 @@ export const root =
     ? process.cwd()
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 dotenv.config({ path: path.join(root, ".env"), quiet: true });
-export const agentServerEnabled = () => process.env.TALENTOR_AGENT_SERVER === "true";
+export function persistentBackendEnabled() {
+  if (process.env.TALENTOR_PERSISTENT_BACKEND !== "true") return false;
+  if (process.env.VERCEL === "1")
+    throw new Error("The persistent Talentor backend cannot run in Vercel Functions.");
+  if (process.env.DATABASE_MODE !== "postgres")
+    throw new Error("The persistent Talentor backend requires DATABASE_MODE=postgres.");
+  if (Buffer.byteLength(process.env.TALENTOR_BACKEND_PROXY_TOKEN?.trim() ?? "") < 32)
+    throw new Error("The persistent Talentor backend requires a proxy token of at least 32 characters.");
+  return true;
+}
+export const agentServerEnabled = () =>
+  process.env.TALENTOR_AGENT_SERVER === "true" && !persistentBackendEnabled();
 export const config = {
   port: Number(process.env.PORT || 4100),
   mode: process.env.DATABASE_MODE || "embedded",

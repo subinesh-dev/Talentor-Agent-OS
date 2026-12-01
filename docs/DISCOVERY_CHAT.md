@@ -1,6 +1,6 @@
 # Job discovery on Vercel
 
-This guide describes the Vercel Queue execution option. For the unified Instabox API, Agent Server, and persistent worker runtime, follow the [deployment guide](DEPLOYMENT.md) instead and do not enable Vercel Queue for the same discovery runs.
+This guide describes the Vercel Queue execution option. For the persistent Instabox API and SQL worker, follow the [deployment guide](DEPLOYMENT.md) instead and do not enable Vercel Queue for the same discovery runs. The Instabox runtime invokes the compiled graph code in-process; it does not require a LangSmith-hosted Agent Server.
 
 ## Supported sources
 

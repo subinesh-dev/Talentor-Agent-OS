@@ -75,7 +75,10 @@ export default async function proxy(
   incoming.searchParams.delete("route");
   const target = new URL("/api/" + route, origin);
   target.search = incoming.searchParams.toString();
-  const headers = backendProxyHeaders(req.headers);
+  const proxyToken = process.env.TALENTOR_BACKEND_PROXY_TOKEN?.trim();
+  if (!proxyToken || Buffer.byteLength(proxyToken) < 32)
+    return json(503, "Backend proxy authentication is not configured.");
+  const headers = backendProxyHeaders(req.headers, proxyToken);
   // The browser's actual origin is preserved for backend CSRF checks. Never retry a mutation.
   let body: Buffer | undefined;
   if (!["GET", "HEAD"].includes(req.method || "GET")) {

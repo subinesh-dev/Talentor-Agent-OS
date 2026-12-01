@@ -16,7 +16,9 @@ export function invokeDevWorkflow<Result>(
   options: Pick<RunnableConfig, "runName" | "runId" | "metadata">,
   invoke: (config: RunnableConfig) => Promise<Result>,
 ) {
-  if (agentServerEnabled()) return invoke(options);
+  const tracingKey = process.env.LANGSMITH_API_KEY || process.env.LANGCHAIN_API_KEY;
+  if (agentServerEnabled() || process.env.TALENTOR_LANGSMITH_TRACING !== "true" || !tracingKey)
+    return invoke(options);
   // Give each scheduled workflow its own trace instead of inheriting the server trace project.
   return AsyncLocalStorageProviderSingleton.getInstance().run(undefined, () => invoke({
     ...options,

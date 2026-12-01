@@ -2,7 +2,7 @@ import { ensureDiscoverySources } from "./discovery.js";
 import { randomBytes } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { agentServerEnabled, config } from "./config.js";
+import { agentServerEnabled, config, persistentBackendEnabled } from "./config.js";
 import { audit, type Database } from "./db.js";
 
 // Operational startup never creates recruitment fixtures or demonstration accounts.
@@ -120,7 +120,7 @@ export async function bootstrap(db: Database) {
       )
     ).rows.length
   ) {
-    if (process.env.VERCEL === "1" || agentServerEnabled()) return;
+    if (process.env.VERCEL === "1" || agentServerEnabled() || persistentBackendEnabled()) return;
     const file = path.join(config.dataDir, "setup-token.txt");
     try {
       await readFile(file, "utf8");

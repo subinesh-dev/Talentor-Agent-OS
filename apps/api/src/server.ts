@@ -1,23 +1,22 @@
 import { startDiscoveryWorker } from "./discovery.js";
 import { openDb, migrate } from "./db.js";
 import { bootstrap } from "./bootstrap.js";
-import { config } from "./config.js";
+import { config, persistentBackendEnabled } from "./config.js";
 import { startDiscoveryChatWorker } from "./discovery-chat.js";
 import { createApp } from "./app.js";
 import { startWorker } from "./workflow.js";
 import { startDevJobSheetMirror } from "./sheets-job-mirror.js";
+const persistentBackend = persistentBackendEnabled();
 const db = await openDb();
 await migrate(db);
 await bootstrap(db);
 const stopSheetMirror = startDevJobSheetMirror(db);
+const workerEnabled = process.env.WORKER_ENABLED !== "false" && !persistentBackend;
 const stopChat =
-  process.env.WORKER_ENABLED === "false"
-    ? () => {}
-    : startDiscoveryChatWorker(db);
+  workerEnabled ? startDiscoveryChatWorker(db) : () => {};
 const stopDiscovery =
-  process.env.WORKER_ENABLED === "false" ? () => {} : startDiscoveryWorker(db);
-const stop =
-  process.env.WORKER_ENABLED === "false" ? () => {} : startWorker(db);
+  workerEnabled ? startDiscoveryWorker(db) : () => {};
+const stop = workerEnabled ? startWorker(db) : () => {};
 const resumeIndex =
   process.argv.includes("--local-dev") &&
   !process.env.VERCEL &&

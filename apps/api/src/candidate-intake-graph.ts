@@ -4,6 +4,7 @@ import { agentDatabase } from "./agent-server-db.js";
 import { scanHostedDrive, type DriveScanResult } from "./hosted-drive.js";
 import { indexHostedResume } from "./hosted-resumes.js";
 import { prepareCandidateIntakeProfiles } from "./candidate-intake-profile.js";
+import type { Database } from "./db.js";
 
 const State = Annotation.Root({
   driveScan: Annotation<DriveScanResult>(),
@@ -12,13 +13,13 @@ const State = Annotation.Root({
   profilesPrepared: Annotation<number>(),
 });
 
-export function buildCandidateIntakeGraph() {
+export function buildCandidateIntakeGraph(database?: Database) {
   return new StateGraph(State)
   .addNode("scan_private_drive", async () => ({
-    driveScan: await scanHostedDrive(await agentDatabase()),
+    driveScan: await scanHostedDrive(database ?? await agentDatabase()),
   }))
   .addNode("index_resumes", async (_state, config) => {
-    const db = await agentDatabase();
+    const db = database ?? await agentDatabase();
     let resumesIndexed = 0;
     let resumesUnreadable = 0;
     for (let attempted = 0; attempted < 4; attempted++) {
@@ -32,11 +33,11 @@ export function buildCandidateIntakeGraph() {
   .addEdge(START, "scan_private_drive")
   .addEdge("scan_private_drive", "index_resumes")
   .addNode("prepare_candidate_profiles", async () => ({
-    profilesPrepared: await prepareCandidateIntakeProfiles(await agentDatabase()),
+    profilesPrepared: await prepareCandidateIntakeProfiles(database ?? await agentDatabase()),
   }))
   .addEdge("index_resumes", "prepare_candidate_profiles")
   .addNode("source_candidates", async () => {
-    const db = await agentDatabase();
+    const db = database ?? await agentDatabase();
     await enqueueCandidateSearches(db);
     await processCandidateSearch(db);
     return {};

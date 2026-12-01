@@ -10,6 +10,7 @@ import { discoveryChatTick } from "./discovery-chat.js";
 import { discoveryTick } from "./discovery.js";
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { scanJobDrive } from "./job-drive.js";
+import type { Database } from "./db.js";
 
 const requestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("scheduled") }).strict(),
@@ -68,16 +69,16 @@ async function search(state: typeof State.State, config: RunnableConfig) {
   }
 }
 
-export function buildJobDiscoveryGraph() {
+export function buildJobDiscoveryGraph(database?: Database) {
   return new StateGraph(State)
   .addNode("plan_with_gemini", plan)
   .addNode("search_mindcase", search)
   .addNode("queue_due_searches", async () => {
-    await tickDiscoveryAuto(await agentDatabase());
+    await tickDiscoveryAuto(database ?? await agentDatabase());
     return {};
   })
   .addNode("process_queued_searches", async (_state, config) => {
-    const db = await agentDatabase();
+    const db = database ?? await agentDatabase();
     await discoveryChatTick(db, undefined, undefined, undefined, config);
     await discoveryTick(db, undefined, false, 10, false, "system", undefined, config);
     const driveScan = await scanJobDrive(db);
