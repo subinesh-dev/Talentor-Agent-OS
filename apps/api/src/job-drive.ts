@@ -25,6 +25,7 @@ const geminiJobSchema = z.object({
   experience: z.string().trim().max(300),
   education: z.string().trim().max(300),
   skills: z.array(z.string().trim().max(80)).max(25),
+  summary: z.string().trim().max(700),
 }).strict();
 
 function jobFields(name: string, text: string) {
@@ -45,6 +46,7 @@ function jobFields(name: string, text: string) {
     experience: sectionLine("experience")?.slice(0, 300) ?? "",
     education: sectionLine("education")?.slice(0, 300) ?? "",
     skills: [] as string[],
+    summary: "",
     description: text,
   };
 }
@@ -67,12 +69,12 @@ export async function extractJobFields(name: string, text: string, signal?: Abor
         body: JSON.stringify({
           systemInstruction: {
             parts: [{
-              text: "Extract structured job fields from the job description text. Use empty string '' or [] when a field is not stated. Do not invent facts. For contactName, use contact person, hiring manager, or reporting-to role if listed.",
+              text: "Extract structured job fields from the job description text. Use empty string '' or [] when a field is not stated. Do not invent facts. For contactName, use contact person, hiring manager, or reporting-to role if listed. For summary, write one concise 2-3 sentence paragraph summarizing what kind of candidate (background, experience, and core capabilities) the recruiter is searching for.",
             }],
           },
           contents: [{ role: "user", parts: [{ text: text.slice(0, 12000) }] }],
           generationConfig: {
-            maxOutputTokens: 1000,
+            maxOutputTokens: 2048,
             responseMimeType: "application/json",
             responseJsonSchema: jsonSchema,
           },
@@ -81,7 +83,9 @@ export async function extractJobFields(name: string, text: string, signal?: Abor
     );
     if (!response.ok) return base;
     const payload = await response.json() as any;
-    const raw = payload?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text ?? "").join("") ?? "";
+    const raw = (payload?.candidates?.[0]?.content?.parts ?? [])
+      .filter((p: any) => !p?.thought)
+      .map((p: any) => p?.text ?? "").join("");
     const parsed = geminiJobSchema.parse(JSON.parse(raw));
     return {
       ...base,
@@ -95,10 +99,111 @@ export async function extractJobFields(name: string, text: string, signal?: Abor
       experience: parsed.experience || base.experience,
       education: parsed.education || base.education,
       skills: parsed.skills.length ? parsed.skills : base.skills,
+      summary: parsed.summary || base.summary,
     };
   } catch {
     return base;
   }
+}
+
+export async function summarizeJobCandidateNeed(job: {
+  title?: string;
+  description?: string;
+  requirements?: unknown;
+}): Promise<string> {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  const title = typeof job.title === "string" ? job.title.trim() : "";
+  const description = typeof job.description === "string" ? job.description.trim() : "";
+  const reqs = Array.isArray(job.requirements)
+    ? job.requirements.filter((r): r is string => typeof r === "string" && r.trim().length > 0).slice(0, 12)
+    : [];
+  if (!key || (!description && !reqs.length)) return "";
+  try {
+    const primaryModel = process.env.DISCOVERY_GEMINI_MODEL || process.env.GEMINI_MODEL || config.model;
+    const fallbackModel = "gemini-2.5-flash-lite";
+    const requestBody = JSON.stringify({
+      systemInstruction: {
+        parts: [{
+          text: "Write one concise 2-3 sentence paragraph summarizing what kind of candidate (background, experience, and key skills) the recruiter is searching for based on the job listing. Skip company marketing boilerplate and do not invent requirements.",
+        }],
+      },
+      contents: [{
+        role: "user",
+        parts: [{
+          text: JSON.stringify({
+            title: title.slice(0, 200),
+            requirements: reqs,
+            description: description.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 6000),
+          }),
+        }],
+      }],
+      generationConfig: {
+        maxOutputTokens: 2048,
+        responseMimeType: "application/json",
+        responseJsonSchema: {
+          type: "object",
+          properties: { summary: { type: "string" } },
+          required: ["summary"],
+        },
+      },
+    });
+    const callModel = (modelName: string) =>
+      fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+          signal: AbortSignal.timeout(12000),
+          redirect: "error",
+          body: requestBody,
+        },
+      );
+    let response = await callModel(primaryModel);
+    if (!response.ok && (response.status === 429 || response.status === 404) && primaryModel !== fallbackModel) {
+      response = await callModel(fallbackModel);
+    }
+    if (!response.ok) return "";
+    const payload = await response.json() as any;
+    const raw = (payload?.candidates?.[0]?.content?.parts ?? [])
+      .filter((p: any) => !p?.thought)
+      .map((p: any) => p?.text ?? "").join("").trim();
+    const parsed = z.object({ summary: z.string().trim().max(700) }).safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data.summary : "";
+  } catch {
+    return "";
+  }
+}
+
+export async function backfillMissingJobSummaries(db: Database, limit = 10) {
+  if (!process.env.GEMINI_API_KEY?.trim()) return 0;
+  let updated = 0;
+  const proposalRows = (await db.query(
+    "SELECT id, data FROM discovery_proposals WHERE COALESCE(data->>'summary','')='' AND (COALESCE(data->>'description','')<>'' OR jsonb_array_length(COALESCE(data->'requirements','[]'::jsonb))>0) LIMIT $1",
+    [limit],
+  )).rows;
+  for (const row of proposalRows) {
+    const summary = await summarizeJobCandidateNeed(row.data ?? {});
+    if (!summary) continue;
+    await db.query(
+      "UPDATE discovery_proposals SET data = data || jsonb_build_object('summary', $2::text) WHERE id=$1",
+      [row.id, summary],
+    );
+    updated++;
+  }
+  const jobRows = (await db.query(
+    "SELECT id, data FROM records WHERE kind='job' AND COALESCE(data->>'summary','')='' AND (COALESCE(data->>'description','')<>'' OR jsonb_array_length(COALESCE(data->'requirements','[]'::jsonb))>0) LIMIT $1",
+    [limit],
+  )).rows;
+  for (const row of jobRows) {
+    const summary = await summarizeJobCandidateNeed(row.data ?? {});
+    if (!summary) continue;
+    await db.query(
+      "UPDATE records SET data = data || jsonb_build_object('summary', $2::text) WHERE id=$1",
+      [row.id, summary],
+    );
+    updated++;
+  }
+  return updated;
 }
 
 export async function scanJobDrive(db: Database) {

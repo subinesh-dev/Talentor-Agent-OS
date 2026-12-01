@@ -1,5 +1,5 @@
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowClockwise,
   ArrowLeft,
@@ -16,7 +16,7 @@ import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./Candidat
 import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
 import { LinkedInEvidence } from "./TalentSourcing";
 import { SkillTagsList } from "./CandidateRecords";
-import { JobDetails } from "./MatchRecords";
+import { JobDetailsDrawer } from "./MatchRecords";
 import { jobBasicDetails, candidateNeedSummary } from "./DiscoveryMonitor";
 import "./agent-match.css";
 
@@ -74,7 +74,7 @@ type MatchReport = {
 };
 type LinkedInMatch = {
   source_id: string;
-  profile: { sourceUrl: string; name: string; headline: string; location?: string; openToWork?: boolean | null };
+  profile: { sourceUrl: string; name: string; headline: string; location?: string; photoUrl?: string; openToWork?: boolean | null };
   assessment: {
     recommended: boolean;
     coverage: Pick<Candidate["coverage"], "required" | "supportedRequired" | "preferred" | "supportedPreferred">;
@@ -454,6 +454,7 @@ export function AgentMatch({
       !record.data.retiredDiscoveryProvider,
   );
   const [details, setDetails] = useState(false);
+  const closeJobDetails = useCallback(() => setDetails(false), []);
   const [showRequirements, setShowRequirements] = useState(false);
   const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -602,13 +603,11 @@ export function AgentMatch({
                   </section>
                 )}
                 {details && (
-                  <section
+                  <JobDetailsDrawer
+                    job={job}
+                    onClose={closeJobDetails}
                     id="agent-match-job-details"
-                    className="match-job-detail-panel"
-                    aria-label="Selected job details"
-                  >
-                    <JobDetails job={job} />
-                  </section>
+                  />
                 )}
               </>
             ) : (
@@ -664,9 +663,12 @@ function JobAgentReview({
   const [togglingHash, setTogglingHash] = useState("");
   const endpoint = "/jobs/" + encodeURIComponent(jobId);
 
-  async function handleTogglePlacement(candidate: Candidate, nextPassed: boolean) {
-    setTogglingHash(candidate.resumeHash);
-    setPlacementOverrides((prev) => ({ ...prev, [candidate.resumeHash]: nextPassed }));
+  async function handleTogglePlacement(
+    target: { key: string; candidateName: string; fileName?: string; cvScore: number | null },
+    nextPassed: boolean,
+  ) {
+    setTogglingHash(target.key);
+    setPlacementOverrides((prev) => ({ ...prev, [target.key]: nextPassed }));
     setError("");
     const placementMeta = {
       jobId,
@@ -676,24 +678,24 @@ function JobAgentReview({
       jobTitle: job.data.title ?? "",
       company: job.data.company ?? "",
       location: job.data.location ?? "",
-      resumeHash: candidate.resumeHash,
-      candidateName: candidate.candidateName,
-      fileName: candidate.fileName,
-      cvScore: candidate.cvScore ?? null,
+      resumeHash: target.key,
+      candidateName: target.candidateName,
+      fileName: target.fileName ?? "",
+      cvScore: target.cvScore ?? null,
     };
     try {
       await api(endpoint + "/agent-match/placement", "PUT", {
-        resumeHash: candidate.resumeHash,
-        candidateName: candidate.candidateName,
-        fileName: candidate.fileName,
-        cvScore: candidate.cvScore ?? null,
+        resumeHash: target.key,
+        candidateName: target.candidateName,
+        fileName: target.fileName ?? "",
+        cvScore: target.cvScore ?? null,
         passed: nextPassed,
       });
       setLocalPlacementPassed(placementMeta, false);
       await onRefresh?.();
       setPlacementOverrides((prev) => {
         const next = { ...prev };
-        delete next[candidate.resumeHash];
+        delete next[target.key];
         return next;
       });
     } catch (cause) {
@@ -705,13 +707,13 @@ function JobAgentReview({
         setLocalPlacementPassed(placementMeta, nextPassed);
         setPlacementOverrides((prev) => {
           const next = { ...prev };
-          delete next[candidate.resumeHash];
+          delete next[target.key];
           return next;
         });
       } else {
         setPlacementOverrides((prev) => {
           const next = { ...prev };
-          delete next[candidate.resumeHash];
+          delete next[target.key];
           return next;
         });
         setError(
@@ -784,6 +786,21 @@ function JobAgentReview({
   const matches = report?.matches ?? [];
   const hasRecommendationGroups = report?.recommendedCount !== undefined;
   const candidates = [...matches, ...(report?.needsReview ?? [])];
+  const computeLinkedInScore = (checks: LinkedInMatch["assessment"]["checks"]) => {
+    const totalWeight = checks.reduce((sum, c) => sum + (c.priority === "must" ? 2 : 1), 0);
+    if (!totalWeight) return null;
+    const weighted = checks.reduce((sum, c) => {
+      const pts = c.verdict === "supported" ? 10 : c.verdict === "partial" ? 6 : 0;
+      return sum + pts * (c.priority === "must" ? 2 : 1);
+    }, 0);
+    return Math.round((10 * weighted) / totalWeight) / 10;
+  };
+  const linkedInMatches = [...(view.linkedInMatches ?? [])].sort((a, b) =>
+    Number(b.assessment.recommended) - Number(a.assessment.recommended)
+    || (computeLinkedInScore(b.assessment.checks) ?? 0) - (computeLinkedInScore(a.assessment.checks) ?? 0)
+    || b.assessment.coverage.supportedRequired - a.assessment.coverage.supportedRequired
+    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred
+  );
 
   return (
     <section
@@ -795,11 +812,11 @@ function JobAgentReview({
           {error}
         </p>
       )}
-      {Boolean(view.linkedInMatches?.length) && (
+      {Boolean(linkedInMatches.length) && (
         <section className="agent-sourced-evidence" aria-label="LinkedIn profile evidence">
           <h2>LinkedIn profile evidence</h2>
           <ul className="workspace-record-list">
-            {view.linkedInMatches?.map(({ source_id, profile, assessment }) => {
+            {linkedInMatches.map(({ source_id, profile, assessment }) => {
               const rowId = "linkedin:" + source_id;
               const expanded = candidateId === rowId;
               const evidenceId = "match-linkedin-evidence-" + encodeURIComponent(source_id);
@@ -807,18 +824,28 @@ function JobAgentReview({
               const availability = profile.openToWork === true
                 ? "Open to work"
                 : profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
+              const overallScore = computeLinkedInScore(assessment.checks);
+              const placementKey = "linkedin:" + source_id;
+              const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
               return (
                 <li className="workspace-record-row confirmed-record-row agent-result-row" key={source_id}>
-                  <button
-                    type="button"
+                  <div
                     className="agent-sourced-trigger"
+                    role="button"
+                    tabIndex={0}
                     aria-expanded={expanded}
                     aria-controls={evidenceId}
                     aria-label={(expanded ? "Hide evidence for " : "View evidence for ") + profile.name}
                     onClick={() => setCandidateId(expanded ? "" : rowId)}
+                    onKeyDown={(e) => {
+                      if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        setCandidateId(expanded ? "" : rowId);
+                      }
+                    }}
                   >
                     <span className="list-card-lead">
-                      <PersonInitialsAvatar name={profile.name} />
+                      <PersonInitialsAvatar name={profile.name} photoUrl={profile.photoUrl} />
                       <span className="workspace-record-copy">
                         <span className="agent-candidate-title-row">
                           <strong>{profile.name}</strong>
@@ -832,14 +859,52 @@ function JobAgentReview({
                       </span>
                     </span>
                     <span className="workspace-record-actions agent-result-actions">
-                      {(required > 0 || preferred > 0) && (
+                      {(required > 0 || preferred > 0 || overallScore != null) && (
                         <span className="agent-row-metrics">
                           <EvidenceCoverage coverage={assessment.coverage} />
+                          {overallScore != null && (
+                            <span
+                              className="agent-metric-col"
+                              aria-label={"Overall Score " + overallScore.toFixed(1) + " out of 10"}
+                              title="Overall Score. Required criteria count twice as much as preferred criteria."
+                            >
+                              <small>Overall Score</small>
+                              <span className="agent-metric-value">
+                                <strong>{overallScore.toFixed(1)}</strong>
+                                <span>/ 10</span>
+                              </span>
+                            </span>
+                          )}
                         </span>
                       )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={isPassed}
+                        aria-label={`${profile.name}: ${isPassed ? "Passed" : "Waiting"}. Click to mark as ${isPassed ? "Waiting" : "Passed"}`}
+                        className={"agent-status-toggle" + (isPassed ? " is-passed" : "")}
+                        disabled={togglingHash === placementKey}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleTogglePlacement(
+                            {
+                              key: placementKey,
+                              candidateName: profile.name,
+                              fileName: profile.sourceUrl,
+                              cvScore: overallScore,
+                            },
+                            !isPassed,
+                          );
+                        }}
+                      >
+                        <span className="agent-status-track" aria-hidden="true">
+                          <span className="agent-status-thumb" />
+                        </span>
+                        <span>{isPassed ? "Passed" : "Waiting"}</span>
+                      </button>
                       <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
                     </span>
-                  </button>
+                  </div>
                   <div className="agent-sourced-body" id={evidenceId} hidden={!expanded}>
                     {expanded && (
                       <>
@@ -944,13 +1009,13 @@ function JobAgentReview({
                       <span
                         className="agent-metric-col"
                         aria-label={
-                          "CV evidence score " +
+                          "Overall Score " +
                           candidate.cvScore.toFixed(1) +
                           " out of 10"
                         }
-                        title="CV evidence score. Required criteria count twice as much as preferred criteria."
+                        title="Overall Score. Required criteria count twice as much as preferred criteria."
                       >
-                        <small>CV evidence</small>
+                        <small>Overall Score</small>
                         <span className="agent-metric-value">
                           <strong>{candidate.cvScore.toFixed(1)}</strong>
                           <span>/ 10</span>
@@ -967,7 +1032,15 @@ function JobAgentReview({
                     disabled={togglingHash === candidate.resumeHash}
                     onClick={(e) => {
                       e.stopPropagation();
-                      void handleTogglePlacement(candidate, !isPassed);
+                      void handleTogglePlacement(
+                        {
+                          key: candidate.resumeHash,
+                          candidateName: candidate.candidateName,
+                          fileName: candidate.fileName,
+                          cvScore: candidate.cvScore ?? null,
+                        },
+                        !isPassed,
+                      );
                     }}
                   >
                     <span className="agent-status-track" aria-hidden="true">

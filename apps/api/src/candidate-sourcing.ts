@@ -7,13 +7,16 @@ import type { Database } from "./db.js";
 import { buildCandidateSearch, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
 import { assessLinkedInCandidate, compareLinkedInAssessments } from "./candidate-sourcing-match.js";
 
-import { confirmedMatchJob, currentScorecard, draftJobScorecard, initializeMatchScorecards } from "./job-match-scorecard.js";
+import { confirmedMatchJob, currentScorecard, draftJobScorecard, editJobScorecard, initializeMatchScorecards } from "./job-match-scorecard.js";
+import { matchCriteria } from "./match-criteria.js";
 
 export const hostedAutoSourcing = () => process.env.VERCEL_ENV === "production";
 const devSourcing = () => !hostedAutoSourcing() && agentServerEnabled() && process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
 export const candidateSourcingAvailable = () => hostedAutoSourcing() || devSourcing();
 const autoSourcing = () => devSourcing() && process.env.TALENTOR_LINKEDIN_SOURCING_DEV === "true";
-export const linkedinCandidateSearchEnabled = () => Boolean(process.env.MINDCASE_API_KEY) && (hostedAutoSourcing() || autoSourcing());
+export const linkedinCandidateSearchEnabled = () =>
+  Boolean(process.env.MINDCASE_API_KEY) &&
+  (hostedAutoSourcing() || process.env.TALENTOR_LINKEDIN_SOURCING_DEV !== "false");
 const validId = z.string().min(1).max(150);
 const stages = z.enum(["results", "review", "confirmed"]);
 
@@ -100,6 +103,47 @@ export async function enqueueCandidateSearches(db: Database) {
   return result.rows.length;
 }
 
+export function formatMindcaseHttpError(status: number, responseText: string, headerRequestId?: string | null) {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(responseText);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+  const root = payload && typeof payload === "object" ? payload as Record<string, unknown> : undefined;
+  const providerError = root?.error && typeof root.error === "object"
+    ? root.error as Record<string, unknown>
+    : undefined;
+  const message = typeof providerError?.message === "string" ? providerError.message.trim() : "";
+  const details = providerError?.details && typeof providerError.details === "object"
+    ? providerError.details as Record<string, unknown>
+    : undefined;
+  const errorEntries = Array.isArray(details?.errors)
+    ? details.errors
+    : details?.errors && typeof details.errors === "object"
+      ? Object.entries(details.errors as Record<string, unknown>).map(([field, detail]) =>
+          detail && typeof detail === "object"
+            ? { field, ...(detail as Record<string, unknown>) }
+            : { field, message: detail })
+      : [];
+  const errors = errorEntries.map(entry => {
+    if (typeof entry === "string") return entry.trim();
+    if (!entry || typeof entry !== "object") return "";
+    const item = entry as Record<string, unknown>;
+    const field = typeof item.field === "string" ? item.field.trim() : "";
+    const detail = typeof item.message === "string" ? item.message.trim() : "";
+    return [field, detail].filter(Boolean).join(": ");
+  }).filter(Boolean);
+  const detail = errors.length ? errors.join("; ") : message;
+  const requestId = headerRequestId?.trim() ||
+    (typeof providerError?.request_id === "string" ? providerError.request_id.trim() : "");
+  const prefix = "Mindcase returned HTTP " + status;
+  const requestReference = requestId ? " (request ID " + requestId.slice(0, 64) + ")" : "";
+  const detailPrefix = detail ? ": " : "";
+  const boundedDetail = detail.slice(0, Math.max(0, 200 - prefix.length - detailPrefix.length - requestReference.length));
+  return (prefix + detailPrefix + boundedDetail + requestReference).slice(0, 200);
+}
+
 export async function processCandidateSearch(db: Database, fetcher: typeof fetch = fetch) {
   if (!linkedinCandidateSearchEnabled()) return false;
   const key = process.env.MINDCASE_API_KEY;
@@ -129,9 +173,9 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
   });
   if (!run) return false;
   const started = Date.now();
+  let httpStatus: number | undefined;
   try {
     let body: { job_id?: unknown; status?: unknown; data?: unknown; truncated?: unknown; row_count?: unknown };
-    let httpStatus: number | undefined;
     if (Array.isArray(run.pending_profiles)) {
       body = { status: "completed", data: run.pending_profiles };
     } else {
@@ -143,10 +187,11 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "Idempotency-Key": run.idempotency_key },
         ...(run.remote_id ? {} : { body: JSON.stringify({ params: run.params }) }),
       });
-      if (response.status === 402) throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
-      if (!response.ok) throw new Error("Mindcase returned HTTP " + response.status);
       httpStatus = response.status;
-      body = await response.json();
+      const responseText = await response.text();
+      if (response.status === 402) throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
+      if (!response.ok) throw new Error(formatMindcaseHttpError(response.status, responseText, response.headers.get("x-request-id")));
+      body = JSON.parse(responseText);
     }
     const remote = typeof body.job_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id) ? body.job_id : run.remote_id;
     if (body.status === "queued" || body.status === "running") {
@@ -187,8 +232,13 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
     });
     return true;
   } catch (error) {
-    await db.query("UPDATE candidate_sourcing_runs SET status='failed',error=$3,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
-      [run.id,token,error instanceof Error ? error.message.slice(0,200) : "Candidate search failed."]);
+    const diagnostics = JSON.stringify({
+      ...(run.diagnostics ?? {}),
+      ...(httpStatus ? { method: run.remote_id ? "result check" : "new search", httpStatus } : {}),
+      durationMs: Date.now() - started,
+    });
+    await db.query("UPDATE candidate_sourcing_runs SET status='failed',error=$3,diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+      [run.id,token,error instanceof Error ? error.message.slice(0,200) : "Candidate search failed.",diagnostics]);
     throw error;
   }
 }
@@ -196,80 +246,209 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
 export const candidateSearchSettings = z.object({
   enabled: z.boolean(),
   title: z.string().trim().min(1).max(100),
-  location: z.string().trim().min(1).max(100),
+  searchQuery: z.string().trim().max(4000).optional().default(""),
+  location: z.string().trim().max(100).optional().default(""),
   french: z.boolean().optional().default(false),
   language: z.string().trim().max(60).optional().default(""),
   skills: z.string().trim().max(300).optional().default(""),
-  experience: z.string().trim().max(100).optional().default(""),
-  notes: z.string().trim().max(400).optional().default(""),
+  experience: z.string().trim().max(200).optional().default(""),
+  notes: z.string().trim().max(1500).optional().default(""),
 }).strict();
 
 const autoChatRequestSchema = z.object({
-  message: z.string().trim().min(1).max(1000),
-  currentFilters: candidateSearchSettings.omit({ enabled: true }).optional(),
+  message: z.string().trim().min(1).max(4000),
+  currentFilters: candidateSearchSettings.omit({ enabled: true, location: true, searchQuery: true })
+    .extend({
+      location: z.string().trim().max(100).optional(),
+      searchQuery: z.string().trim().max(4000).optional(),
+    }).optional(),
 }).strict();
 
 const autoChatResponseSchema = z.object({
-  reply: z.string().trim().min(1).max(600),
+  reply: z.string().trim().min(1).max(800),
   enabled: z.boolean().nullable().optional(),
   title: z.string().trim().min(1).max(100),
-  location: z.string().trim().min(1).max(100),
+  searchQuery: z.string().trim().max(4000),
+  location: z.string().trim().max(100),
   french: z.boolean(),
   language: z.string().trim().max(60),
   skills: z.string().trim().max(300),
-  experience: z.string().trim().max(100),
-  notes: z.string().trim().max(400),
+  experience: z.string().trim().max(200),
+  notes: z.string().trim().max(1500),
+  criteria: matchCriteria,
 }).strict();
+
+function normalizeCriteria(raw: unknown, fallback: z.infer<typeof matchCriteria>) {
+  const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const seen = new Set<string>();
+  const cleanBucket = (arr: unknown, maxRemain: number) => {
+    const out: string[] = [];
+    if (!Array.isArray(arr)) return out;
+    for (const item of arr) {
+      if (out.length >= maxRemain) break;
+      if (typeof item !== "string") continue;
+      const text = item.trim().slice(0, 350).trim();
+      if (!text || !/\p{L}/u.test(text)) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(text);
+    }
+    return out;
+  };
+  const mustHaves = cleanBucket(input.mustHaves, 12);
+  const niceToHaves = cleanBucket(input.niceToHaves, 12 - mustHaves.length);
+  if (!Array.isArray(input.mustHaves) && !Array.isArray(input.niceToHaves)) {
+    return fallback;
+  }
+  return { mustHaves, niceToHaves };
+}
+
+const autoChatResponseJsonSchema = {
+  type: "object",
+  properties: {
+    reply: { type: "string" },
+    enabled: { type: "boolean", nullable: true },
+    title: { type: "string" },
+    searchQuery: { type: "string" },
+    location: { type: "string" },
+    french: { type: "boolean" },
+    language: { type: "string" },
+    skills: { type: "string" },
+    experience: { type: "string" },
+    notes: { type: "string" },
+    criteria: {
+      type: "object",
+      properties: {
+        mustHaves: { type: "array", items: { type: "string" } },
+        niceToHaves: { type: "array", items: { type: "string" } },
+      },
+      required: ["mustHaves", "niceToHaves"],
+    },
+  },
+  required: ["reply", "title", "searchQuery", "location", "french", "language", "skills", "experience", "notes", "criteria"],
+};
 
 async function planAutoPreferencesWithGemini(
   message: string,
   job: { title?: string; company?: string; location?: string; description?: string },
   current: z.infer<typeof candidateSearchSettings>,
+  currentCriteria: z.infer<typeof matchCriteria>,
 ) {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw Object.assign(new Error("GEMINI_API_KEY is not configured on the backend."), { status: 503 });
-  const model = process.env.DISCOVERY_GEMINI_MODEL || config.model;
-  const { $schema: _s, ...jsonSchema } = z.toJSONSchema(autoChatResponseSchema);
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      signal: AbortSignal.timeout(25000),
-      redirect: "error",
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{
-            text: "You update candidate search preferences for a recruitment auto-sourcing job. Return JSON matching the schema. Preserve existing fields from currentFilters unless the user asks to change, add, or clear them. Set enabled only if the user explicitly asks to turn auto intake on or off; otherwise null. Keep reply concise (1-2 sentences) summarizing what changed.",
-          }],
-        },
-        contents: [{
-          role: "user",
-          parts: [{
-            text: JSON.stringify({
-              job: {
-                title: job.title ?? "",
-                company: job.company ?? "",
-                location: job.location ?? "",
-                description: (job.description ?? "").slice(0, 1200),
-              },
-              currentFilters: current,
-              instruction: message,
-            }),
-          }],
-        }],
-        generationConfig: {
-          maxOutputTokens: 800,
-          responseMimeType: "application/json",
-          responseJsonSchema: jsonSchema,
-        },
-      }),
+  const primaryModel = process.env.DISCOVERY_GEMINI_MODEL || process.env.GEMINI_MODEL || config.model;
+  const fallbackModel = "gemini-2.5-flash";
+  const requestBody = JSON.stringify({
+    systemInstruction: {
+      parts: [{
+        text: "You refine recruitment search preferences and job qualification criteria for candidate auto-intake. Return JSON matching the schema. Preserve existing fields in currentFilters and currentCriteria unless the user asks to change them. Keep searchQuery concise: the role plus a small number of role-specific domain terms from the job and criteria; never copy the full job description. Keep up to 12 distinct total mustHaves and niceToHaves without duplicates or personal/protected traits. Keep each field concise: experience within 100 chars, language within 60 chars, notes (search focus) within 1200 chars, reply within 1-2 sentences. Sync french boolean true when French language is required. Set enabled only if the user explicitly asks to turn auto intake on or off; otherwise null.",
+      }],
     },
-  );
-  if (!response.ok) throw Object.assign(new Error("AI preference update failed."), { status: 502 });
-  const payload = await response.json() as any;
-  const text = payload?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text ?? "").join("") ?? "";
-  return autoChatResponseSchema.parse(JSON.parse(text));
+    contents: [{
+      role: "user",
+      parts: [{
+        text: JSON.stringify({
+          job: {
+            title: job.title ?? "",
+            company: job.company ?? "",
+            location: job.location ?? "",
+            description: (job.description ?? "").slice(0, 1200),
+          },
+          currentFilters: current,
+          currentCriteria,
+          instruction: message,
+        }),
+      }],
+    }],
+    generationConfig: {
+      maxOutputTokens: 8192,
+      responseMimeType: "application/json",
+      responseJsonSchema: autoChatResponseJsonSchema,
+    },
+  });
+  const callModel = (modelName: string) =>
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: AbortSignal.timeout(45000),
+        redirect: "error",
+        body: requestBody,
+      },
+    ).catch(() => { throw Object.assign(new Error("Gemini could not be reached. Search preferences are unchanged."), { status: 503 }); });
+
+  let response = await callModel(primaryModel);
+  if (!response.ok && (response.status === 500 || response.status === 503)) {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    response = await callModel(primaryModel);
+  } else if (!response.ok && (response.status === 400 || response.status === 404) && primaryModel !== fallbackModel) {
+    response = await callModel(fallbackModel);
+  }
+  const payload = await response.json().catch(() => null) as any;
+  if (!response.ok) {
+    const detail = typeof payload?.error?.message === "string" ? payload.error.message.trim() : "";
+    throw Object.assign(
+      new Error(
+        response.status === 429
+          ? "Gemini is rate limited. Try again shortly."
+          : detail
+            ? `AI preference update failed: ${detail.slice(0, 160)}`
+            : "AI preference update failed.",
+      ),
+      { status: response.status === 429 ? 429 : 502 },
+    );
+  }
+  const candidate = payload?.candidates?.[0];
+  const rawText = (candidate?.content?.parts ?? [])
+    .filter((part: { thought?: boolean }) => !part?.thought)
+    .map((p: any) => p?.text ?? "").join("").trim();
+  const stripped = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  let raw: any;
+  try {
+    raw = JSON.parse(stripped);
+  } catch {
+    const start = stripped.indexOf("{");
+    const end = stripped.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try { raw = JSON.parse(stripped.slice(start, end + 1)); } catch {}
+    }
+  }
+  if (!raw || typeof raw !== "object") {
+    console.warn("Auto chat Gemini invalid JSON:", candidate?.finishReason, rawText.slice(0, 240));
+    throw Object.assign(new Error("AI returned an invalid response. Search preferences are unchanged."), { status: 502 });
+  }
+  const str = (value: unknown, fallback: string, max: number) =>
+    (typeof value === "string" && value.trim() ? value.trim() : fallback).slice(0, max).trim();
+  const optStr = (value: unknown, fallback: string, max: number) =>
+    (typeof value === "string" ? value.trim() : fallback).slice(0, max).trim();
+  const language = optStr(raw.language, current.language ?? "", 60);
+  const french = typeof raw.french === "boolean"
+    ? (raw.french || /\bfrench\b/i.test(language))
+    : Boolean(current.french || /\bfrench\b/i.test(language));
+  const normalized = {
+    reply: str(raw.reply, "Updated search preferences and requirements.", 800),
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : null,
+    title: str(raw.title, current.title, 100),
+    searchQuery: optStr(raw.searchQuery, current.searchQuery ?? "", 4000),
+    location: str(raw.location, current.location, 100),
+    french,
+    language,
+    skills: optStr(raw.skills, current.skills ?? "", 300),
+    experience: optStr(raw.experience, current.experience ?? "", 200),
+    notes: optStr(raw.notes, current.notes ?? "", 1500),
+    criteria: normalizeCriteria(raw.criteria, currentCriteria),
+  };
+  const parsed = autoChatResponseSchema.safeParse(normalized);
+  if (!parsed.success) {
+    console.warn("Auto chat Gemini schema mismatch:", parsed.error.issues);
+    throw Object.assign(new Error("AI returned an unusable update. Search preferences are unchanged."), { status: 502 });
+  }
+  return parsed.data;
 }
 
 export async function saveAutoCandidateSearch(db: Database, jobId: string, filters: z.infer<typeof candidateSearchSettings>) {
@@ -280,9 +459,18 @@ export async function saveAutoCandidateSearch(db: Database, jobId: string, filte
     const requireFrench = Boolean(filters.french || /\bfrench\b/i.test(language));
     const scorecard = await currentScorecard(tx, jobId) ?? draftJobScorecard(job.data);
     const { criteria } = scorecard;
-    const params = buildCandidateSearch({ title: filters.title }, { criteria }, requireFrench, filters.location);
+    const params = buildCandidateSearch(
+      { ...job.data, title: filters.title, language },
+      { criteria },
+      {
+        location: filters.location,
+        languages: [language],
+        ...(filters.searchQuery.trim() ? { searchQuery: filters.searchQuery.trim() } : {}),
+      },
+    );
     const savedFilters = {
       title: filters.title,
+      searchQuery: filters.searchQuery,
       location: filters.location,
       french: requireFrench,
       language,
@@ -310,10 +498,11 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     const jobId = validId.parse(req.params.jobId);
     const filters = candidateSearchSettings.parse(req.body);
     const saved = await saveAutoCandidateSearch(db,jobId,filters);
-    if (filters.enabled && linkedinCandidateSearchEnabled()) {
+    const searchEnabled = linkedinCandidateSearchEnabled();
+    if (filters.enabled && searchEnabled) {
       void processCandidateSearch(db).catch((err) => console.warn("Candidate search trigger failed:", err?.message));
     }
-    return res.json(saved);
+    return res.json({ ...saved, linkedinSearchEnabled: searchEnabled, runQueued: Boolean(filters.enabled && searchEnabled) });
   });
   app.post("/api/talent-sourcing/jobs/:jobId/auto/chat", async (req, res) => {
     await initializeHostedCandidateSourcing(db);
@@ -323,20 +512,35 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     const jobRow = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
     if (!jobRow) throw Object.assign(new Error("Confirm this job before sourcing candidates."), { status: 409 });
     const existingRow = (await db.query("SELECT filters, enabled FROM candidate_sourcing_settings WHERE job_id=$1", [jobId])).rows[0];
+    const rawLocation = typeof jobRow.data?.location === "string" ? jobRow.data.location.trim() : "";
     const baseFilters = candidateSearchSettings.parse({
       enabled: existingRow?.enabled ?? false,
       title: currentFilters?.title || existingRow?.filters?.title || String(jobRow.data?.title ?? "Candidate").replace(/^JD[ _:-]+/i, "").replace(/\s+-\s+P\d+$/i, "").trim() || "Candidate",
-      location: currentFilters?.location || existingRow?.filters?.location || "Singapore",
+      searchQuery: currentFilters?.searchQuery ?? existingRow?.filters?.searchQuery ?? "",
+      location: currentFilters?.location ?? existingRow?.filters?.location ?? (/^varies\b/i.test(rawLocation) ? "" : rawLocation),
       french: currentFilters?.french ?? existingRow?.filters?.french ?? false,
       language: currentFilters?.language ?? existingRow?.filters?.language ?? "",
       skills: currentFilters?.skills ?? existingRow?.filters?.skills ?? "",
       experience: currentFilters?.experience ?? existingRow?.filters?.experience ?? "",
       notes: currentFilters?.notes ?? existingRow?.filters?.notes ?? "",
     });
-    const planned = await planAutoPreferencesWithGemini(message, jobRow.data ?? {}, baseFilters);
+    const existingScorecard = await currentScorecard(db, jobId) ?? draftJobScorecard(jobRow.data ?? {});
+    const planned = await planAutoPreferencesWithGemini(message, jobRow.data ?? {}, baseFilters, existingScorecard.criteria);
+    const criteriaChanged =
+      JSON.stringify(planned.criteria.mustHaves) !== JSON.stringify(existingScorecard.criteria.mustHaves) ||
+      JSON.stringify(planned.criteria.niceToHaves) !== JSON.stringify(existingScorecard.criteria.niceToHaves);
+    const updatedScorecard = criteriaChanged
+      ? await editJobScorecard(
+          db,
+          jobId,
+          { revision: existingScorecard.revision, criteria: planned.criteria },
+          String(res.locals.user?.id ?? "recruiter"),
+        )
+      : existingScorecard;
     const saved = await saveAutoCandidateSearch(db, jobId, {
       enabled: planned.enabled ?? baseFilters.enabled,
       title: planned.title,
+      searchQuery: planned.searchQuery,
       location: planned.location,
       french: planned.french,
       language: planned.language,
@@ -344,11 +548,15 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       experience: planned.experience,
       notes: planned.notes,
     });
-    return res.json({ reply: planned.reply, settings: saved });
+    if (saved.enabled && linkedinCandidateSearchEnabled()) {
+      void processCandidateSearch(db).catch((err) => console.warn("Candidate search trigger failed:", err?.message));
+    }
+    return res.json({ reply: planned.reply, settings: saved, scorecard: updatedScorecard });
   });
   app.get("/api/talent-sourcing", async (req,res) => {
     await initializeHostedCandidateSourcing(db);
     requireRole(res.locals.user.role,["admin","recruiter"]);
+    res.setHeader("Cache-Control", "no-store");
     if (req.query.leadsPage !== undefined) {
       const page = z.coerce.number().int().min(1).max(10000).parse(req.query.leadsPage);
       const pageSize = 100;

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, CircleNotch, PaperPlaneRight, Plus, Sparkle, X } from "@phosphor-icons/react";
+import { Check, CircleNotch, PaperPlaneRight, Sparkle, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import "./agent-match.css";
 
@@ -22,7 +22,7 @@ function formatCriteriaPhrase(items: string[], limit = 3) {
   return `${clean.slice(0, limit).join(", ")}, plus ${extra} more`;
 }
 
-function buildSearchSummary(
+export function buildSearchSummary(
   job: Job,
   scorecard: JobScorecard,
   focus: string,
@@ -51,7 +51,7 @@ function buildSearchSummary(
   return summary;
 }
 
-type SearchChatMessage = {
+export type SearchChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -62,20 +62,16 @@ export function JobRequirementsPanel({
   jobId,
   scorecard,
   onSaved,
-  hideAddInput = false,
   targetingBar,
+  searchFocus = "",
 }: {
   job: Job;
   jobId: string;
   scorecard: JobScorecard | null;
   onSaved: (updated: JobScorecard) => void;
-  hideAddInput?: boolean;
   targetingBar?: ReactNode;
+  searchFocus?: string;
 }) {
-  const [newText, setNewText] = useState("");
-  const [newBucket, setNewBucket] = useState<"mustHaves" | "niceToHaves">(
-    "mustHaves",
-  );
   const [editing, setEditing] = useState<{
     bucket: "mustHaves" | "niceToHaves";
     index: number;
@@ -84,17 +80,11 @@ export function JobRequirementsPanel({
   const [editBucket, setEditBucket] = useState<"mustHaves" | "niceToHaves">("mustHaves");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [searchFocus, setSearchFocus] = useState("");
-  const [chatPrompt, setChatPrompt] = useState("");
-  const [chatMessages, setChatMessages] = useState<SearchChatMessage[]>([]);
-  const [chatBusy, setChatBusy] = useState(false);
-  const [chatError, setChatError] = useState("");
 
   useEffect(() => {
-    setSearchFocus("");
-    setChatPrompt("");
-    setChatMessages([]);
-    setChatError("");
+    setEditing(null);
+    setDraft("");
+    setError("");
   }, [jobId]);
 
   if (!scorecard) {
@@ -146,29 +136,6 @@ export function JobRequirementsPanel({
     }
   };
 
-  const handleAdd = async () => {
-    if (saving) return;
-    const trimmed = newText.trim();
-    if (!trimmed) return;
-    if (remaining <= 0) {
-      setError("Maximum 12 requirements reached.");
-      return;
-    }
-    if (
-      items.some((item) => item.text.toLowerCase() === trimmed.toLowerCase())
-    ) {
-      setError("That requirement is already listed.");
-      return;
-    }
-    const nextMust = [...scorecard.criteria.mustHaves];
-    const nextNice = [...scorecard.criteria.niceToHaves];
-    if (newBucket === "mustHaves") nextMust.push(trimmed);
-    else nextNice.push(trimmed);
-    if (await saveCriteria(nextMust, nextNice)) {
-      setNewText("");
-    }
-  };
-
   const handleSaveEdit = async () => {
     if (!editing || saving) return;
     const trimmed = draft.trim();
@@ -217,66 +184,6 @@ export function JobRequirementsPanel({
     await saveCriteria(nextMust, nextNice);
   };
 
-  const handleChatSend = async () => {
-    const prompt = chatPrompt.trim();
-    if (!prompt || chatBusy || saving) return;
-    setChatBusy(true);
-    setChatError("");
-    try {
-      const result: {
-        criteria?: { mustHaves?: string[]; niceToHaves?: string[] };
-        focus?: string;
-        message?: string;
-      } = await api("/matches/revise-criteria", "POST", {
-        jobId,
-        prompt,
-        criteria: scorecard.criteria,
-        focus: searchFocus,
-      });
-      const nextMust = Array.isArray(result.criteria?.mustHaves)
-        ? result.criteria.mustHaves
-        : scorecard.criteria.mustHaves;
-      const nextNice = Array.isArray(result.criteria?.niceToHaves)
-        ? result.criteria.niceToHaves
-        : scorecard.criteria.niceToHaves;
-      const criteriaChanged =
-        JSON.stringify(nextMust) !== JSON.stringify(scorecard.criteria.mustHaves) ||
-        JSON.stringify(nextNice) !== JSON.stringify(scorecard.criteria.niceToHaves);
-      if (criteriaChanged) {
-        const updated: JobScorecard = await api(
-          "/jobs/" + encodeURIComponent(jobId) + "/match-scorecard",
-          "PUT",
-          {
-            revision: scorecard.revision,
-            criteria: { mustHaves: nextMust, niceToHaves: nextNice },
-          },
-        );
-        onSaved(updated);
-      }
-      if (typeof result.focus === "string") {
-        setSearchFocus(result.focus);
-      }
-      const reply =
-        typeof result.message === "string" && result.message.trim()
-          ? result.message.trim()
-          : "Updated search criteria.";
-      setChatMessages((prev) => [
-        ...prev,
-        { id: `${Date.now()}-u`, role: "user", text: prompt },
-        { id: `${Date.now()}-a`, role: "assistant", text: reply },
-      ]);
-      setChatPrompt("");
-    } catch (cause) {
-      setChatError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not update search criteria with AI.",
-      );
-    } finally {
-      setChatBusy(false);
-    }
-  };
-
   return (
     <div className="agent-req-panel">
       <div className="agent-search-summary">
@@ -287,47 +194,6 @@ export function JobRequirementsPanel({
         {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
       </p>
       {targetingBar}
-      {!hideAddInput && (
-      <div className="agent-req-input-row">
-        <input
-          type="text"
-          value={newText}
-          maxLength={350}
-          disabled={saving || remaining <= 0}
-          placeholder="Requirement (ex: Python programming)"
-          aria-label="Add requirement"
-          onChange={(event) => {
-            setError("");
-            setNewText(event.target.value);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void handleAdd();
-            }
-          }}
-        />
-        <select
-          aria-label="Requirement priority"
-          value={newBucket}
-          disabled={saving || remaining <= 0}
-          onChange={(event) =>
-            setNewBucket(event.target.value as "mustHaves" | "niceToHaves")
-          }
-        >
-          <option value="mustHaves">Required</option>
-          <option value="niceToHaves">Preferred</option>
-        </select>
-        <button
-          type="button"
-          className="primary"
-          disabled={saving || remaining <= 0 || !newText.trim()}
-          onClick={() => void handleAdd()}
-        >
-          <Plus size={15} aria-hidden="true" /> Add
-        </button>
-      </div>
-      )}
       <small className="muted agent-req-hint">
         {remaining > 0
           ? `You can add ${remaining} more requirement${remaining === 1 ? "" : "s"} · Click any tag to edit`
@@ -446,73 +312,155 @@ export function JobRequirementsPanel({
           })}
         </div>
       ) : (
-        <p className="muted">No requirements added yet. Add one above.</p>
+        <p className="muted">No requirements added yet. Use the AI assistant to define requirements.</p>
       )}
-      <div className="agent-search-chat" aria-label="AI search assistant">
-        <div className="agent-search-chat-head">
-          <Sparkle size={15} weight="fill" aria-hidden="true" />
-          <span>Refine search with AI</span>
-        </div>
-        {chatMessages.length > 0 ? (
-          <div className="agent-search-chat-messages" role="log" aria-live="polite">
-            {chatMessages.map((msg) => (
-              <div
-                key={msg.id}
-                className={"agent-search-chat-bubble is-" + msg.role}
-              >
-                {msg.text}
-              </div>
-            ))}
+    </div>
+  );
+}
+
+export function RefineSearchDrawer({
+  open,
+  onClose,
+  jobTitle,
+  searchSummary,
+  messages,
+  busy,
+  error,
+  onClearError,
+  onSend,
+}: {
+  open: boolean;
+  onClose: () => void;
+  jobTitle: string;
+  searchSummary: string;
+  messages: SearchChatMessage[];
+  busy: boolean;
+  error: string;
+  onClearError: () => void;
+  onSend: (prompt: string) => Promise<boolean> | boolean;
+}) {
+  const [prompt, setPrompt] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const submit = async () => {
+    const trimmed = prompt.trim();
+    if (!trimmed || busy) return;
+    const ok = await onSend(trimmed);
+    if (ok) setPrompt("");
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <section
+        className="modal intake-ai-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Refine search with AI"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div className="intake-ai-drawer-title">
+            <Sparkle size={18} weight="fill" aria-hidden="true" />
+            <div>
+              <h2>Refine search with AI</h2>
+              {jobTitle && <span className="muted intake-ai-drawer-subtitle">{jobTitle}</span>}
+            </div>
           </div>
-        ) : (
-          <p className="muted agent-search-chat-empty">
-            Chat with the AI to add, remove, or switch required and preferred points, or adjust how candidates are searched.
-          </p>
-        )}
-        {chatError && (
-          <p className="error" role="alert">
-            {chatError}
-          </p>
-        )}
+          <div className="modal-header-actions">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close AI search assistant"
+              title="Close"
+              onClick={onClose}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <div className="intake-ai-drawer-body">
+          {searchSummary && (
+            <div className="intake-ai-drawer-summary">
+              <span className="agent-search-section-label">Saved search configuration</span>
+              <p>{searchSummary}</p>
+            </div>
+          )}
+
+          {messages.length > 0 ? (
+            <div className="intake-ai-drawer-messages" role="log" aria-live="polite">
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={"intake-ai-drawer-bubble is-" + msg.role}
+                >
+                  {msg.text}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="muted intake-ai-drawer-empty">
+              Chat with the AI to update Location, Experience, Language, Required or Preferred points, and search focus. Changes are saved automatically for Auto intake.
+            </p>
+          )}
+
+          {error && (
+            <p className="error intake-ai-drawer-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+
         <form
-          className="agent-search-chat-composer"
+          className="intake-ai-drawer-footer"
           onSubmit={(event) => {
             event.preventDefault();
-            void handleChatSend();
+            void submit();
           }}
         >
           <textarea
-            rows={2}
-            maxLength={600}
-            disabled={chatBusy || saving}
-            aria-label="Ask AI to adjust search requirements and preferred skills"
-            placeholder="e.g. Make Docker preferred instead of required, and add RAG pipeline experience…"
-            value={chatPrompt}
+            rows={4}
+            maxLength={4000}
+            disabled={busy}
+            autoFocus
+            aria-label="Ask AI to adjust search requirements and preferences"
+            placeholder="e.g. Change Location to Malaysia, require French, or add RAG pipeline experience…"
+            value={prompt}
             onChange={(event) => {
-              setChatError("");
-              setChatPrompt(event.target.value);
+              onClearError();
+              setPrompt(event.target.value);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                void handleChatSend();
+                void submit();
               }
             }}
           />
           <button
             type="submit"
             className="primary agent-search-chat-send"
-            disabled={chatBusy || saving || !chatPrompt.trim()}
+            disabled={busy || !prompt.trim()}
           >
-            {chatBusy ? (
+            {busy ? (
               <CircleNotch size={15} className="agent-chat-spin" aria-hidden="true" />
             ) : (
               <PaperPlaneRight size={15} weight="fill" aria-hidden="true" />
             )}
-            <span>{chatBusy ? "Updating…" : "Send"}</span>
+            <span>{busy ? "Saving…" : "Send"}</span>
           </button>
         </form>
-      </div>
+      </section>
     </div>
   );
 }

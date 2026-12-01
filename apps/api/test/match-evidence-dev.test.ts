@@ -5,11 +5,11 @@ import { readAgentMatch } from "../src/hosted-job-outputs.js";
 import { linkedinCandidateSearchEnabled } from "../src/candidate-sourcing.js";
 import { normalizeLinkedInCandidate } from "../src/candidate-sourcing-profile.js";
 
-test("dev Match Evidence shows LinkedIn evidence with an empty résumé index and paid sourcing paused", async (t) => {
+test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable", async (t) => {
   const env = {
     VERCEL_ENV: undefined,
-    TALENTOR_AGENT_SERVER: "true",
-    TALENTOR_IMMEDIATE_MATCH_DEV: "true",
+    TALENTOR_AGENT_SERVER: undefined,
+    TALENTOR_IMMEDIATE_MATCH_DEV: undefined,
     TALENTOR_LINKEDIN_SOURCING_DEV: "false",
     MINDCASE_API_KEY: "test-only",
   };
@@ -27,6 +27,8 @@ test("dev Match Evidence shows LinkedIn evidence with an empty résumé index an
 
   const profile = normalizeLinkedInCandidate({
     firstName: "Jamie", profileUrl: "https://www.linkedin.com/in/demo-match-profile", openToWork: false,
+    experience: [{ title: "Operations Manager", description: "Led inventory management across regional warehouses." }],
+    skills: ["Inventory management", "Warehouse management systems (WMS)"],
     languages: [{ name: "French", proficiency: "Professional working proficiency" }],
   });
   assert.ok(profile);
@@ -39,25 +41,33 @@ test("dev Match Evidence shows LinkedIn evidence with an empty résumé index an
         agent_match: null, match_version: null, pending_scorecard: false,
       }];
       else if (sql.includes("FROM job_match_scorecards")) rows = [{
-        revision: 1, criteria: { mustHaves: ["Inventory management"], niceToHaves: ["French language proficiency"] }, origin: "recruiter",
+        revision: 1, criteria: {
+          mustHaves: ["Inventory management"],
+          niceToHaves: ["French language proficiency", "Warehouse management systems (WMS)"],
+        }, origin: "recruiter",
       }];
       else if (sql.includes("SELECT count(*)::int AS count")) rows = [{ count: 1 }];
-      else if (sql.includes("FROM candidate_sourcing_results")) rows = [saved];
+      else if (sql.includes("FROM candidate_sourcing_results")) {
+        assert.match(sql, /DISTINCT ON \(c\.source_id\)/);
+        assert.match(sql, /r\.data->>'vacancyConfirmed'='true'/);
+        assert.doesNotMatch(sql, /WHERE job_id=\$1/);
+        rows = [saved];
+      }
       else throw Error("Unexpected database query");
       return { rows: rows as T[] };
     },
   };
 
   assert.equal(linkedinCandidateSearchEnabled(), false);
-  const summary = await readAgentMatch(db, "job-1");
-  assert.equal(summary?.indexed, 0);
-  assert.equal(summary?.linkedInCount, 1);
-  assert.equal(summary?.linkedInMatches, undefined);
   const details = await readAgentMatch(db, "job-1", true);
+  assert.equal(details?.linkedInCount, 1);
   assert.equal(details?.linkedInMatches?.[0].profile.openToWork, false);
-  assert.equal(details?.linkedInMatches?.[0].assessment.recommended, false);
+  assert.equal(details?.linkedInMatches?.[0].assessment.recommended, true);
   assert.deepEqual(details?.linkedInMatches?.[0].assessment.checks.map(check => [check.criterion, check.priority, check.verdict]), [
-    ["Inventory management", "must", "unassessable"],
+    ["Inventory management", "must", "supported"],
     ["French language proficiency", "nice", "supported"],
+    ["Warehouse management systems (WMS)", "nice", "partial"],
   ]);
+  assert.equal(details?.linkedInMatches?.[0].assessment.checks[0].references[0].section, "experience");
+  assert.equal(details?.linkedInMatches?.[0].assessment.checks[2].references[0].section, "Skills");
 });

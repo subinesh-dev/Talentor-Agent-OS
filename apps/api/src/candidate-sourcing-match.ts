@@ -47,11 +47,27 @@ export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Sc
   };
 }
 
+export function linkedInOverallScore(
+  assessment: Pick<ReturnType<typeof assessLinkedInCandidate>, "checks">,
+) {
+  const totalWeight = assessment.checks.reduce(
+    (sum, check) => sum + (check.priority === "must" ? 2 : 1),
+    0,
+  );
+  if (!totalWeight) return 0;
+  const weighted = assessment.checks.reduce((sum, check) => {
+    const pts = check.verdict === "supported" ? 10 : check.verdict === "partial" ? 6 : 0;
+    return sum + pts * (check.priority === "must" ? 2 : 1);
+  }, 0);
+  return Math.round((10 * weighted) / totalWeight) / 10;
+}
+
 export function compareLinkedInAssessments(
   a: { assessment: ReturnType<typeof assessLinkedInCandidate> },
   b: { assessment: ReturnType<typeof assessLinkedInCandidate> },
 ) {
   return Number(b.assessment.recommended) - Number(a.assessment.recommended)
+    || linkedInOverallScore(b.assessment) - linkedInOverallScore(a.assessment)
     || b.assessment.coverage.supportedRequired - a.assessment.coverage.supportedRequired
     || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred;
 }

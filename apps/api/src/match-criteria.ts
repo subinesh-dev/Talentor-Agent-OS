@@ -12,9 +12,9 @@ export const matchCriteria = z.object({
 
 export const criteriaRevisionRequest = z.object({
   jobId: z.string().trim().min(1).max(150),
-  prompt: z.string().trim().min(1).max(600),
+  prompt: z.string().trim().min(1).max(4000),
   criteria: matchCriteria,
-  focus: z.string().trim().max(600).default(""),
+  focus: z.string().trim().max(1500).default(""),
 }).strict();
 
 // Check only the strings intentionally supplied to Gemini. Resume and candidate
@@ -22,8 +22,8 @@ export const criteriaRevisionRequest = z.object({
 const privateData = /[^\s@]+@[^\s@]+\.[a-z]{2,}|(?:\+?\d[\s().-]*){9,}|https?:\/\/|AIza[\w-]+|mk_live_|bearer\s|(?:password|api[_ -]?key)\s*[:=]|\b(?:confidential|passport|nric)\b/i;
 const resultSchema = z.object({
   criteria: matchCriteria,
-  focus: z.string().trim().max(600),
-  message: z.string().trim().min(1).max(400),
+  focus: z.string().trim().max(1500),
+  message: z.string().trim().min(1).max(800),
 }).strict();
 
 function revisionError(message: string, status: number) {
@@ -63,41 +63,60 @@ export async function generateMatchCriteria(job: Record<string, unknown>) {
 async function requestGemini(instruction: string, payload: Record<string, unknown>) {
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw revisionError("Gemini is not configured for dev.", 503);
-  const model = process.env.GEMINI_MODEL || config.model;
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(30000),
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: instruction }] },
-        contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
-        generationConfig: {
-          maxOutputTokens: 2200,
-          responseMimeType: "application/json",
-          responseJsonSchema: {
-            type: "object",
-            properties: {
-              criteria: { type: "object", properties: {
-                mustHaves: { type: "array", items: { type: "string" } },
-                niceToHaves: { type: "array", items: { type: "string" } },
-              }, required: ["mustHaves", "niceToHaves"] },
-              focus: { type: "string" },
-              message: { type: "string" },
-            },
-            required: ["criteria", "focus", "message"],
-          },
+  const primaryModel = process.env.GEMINI_MODEL || config.model;
+  const fallbackModel = "gemini-2.5-flash";
+  const requestBody = JSON.stringify({
+    systemInstruction: { parts: [{ text: instruction }] },
+    contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
+    generationConfig: {
+      maxOutputTokens: 4096,
+      responseMimeType: "application/json",
+      responseJsonSchema: {
+        type: "object",
+        properties: {
+          criteria: { type: "object", properties: {
+            mustHaves: { type: "array", items: { type: "string" } },
+            niceToHaves: { type: "array", items: { type: "string" } },
+          }, required: ["mustHaves", "niceToHaves"] },
+          focus: { type: "string" },
+          message: { type: "string" },
         },
-      }),
+        required: ["criteria", "focus", "message"],
+      },
     },
-  ).catch(() => { throw revisionError("Gemini could not be reached. Your criteria are unchanged.", 503); });
-  if (!response.ok) throw revisionError(
-    response.status === 429 ? "Gemini is rate limited. Try again shortly." : "Gemini could not revise the criteria.",
-    response.status === 429 ? 429 : 502,
-  );
+  });
+  const callModel = (modelName: string) =>
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+      {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(30000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: requestBody,
+      },
+    ).catch(() => { throw revisionError("Gemini could not be reached. Your criteria are unchanged.", 503); });
+
+  let response = await callModel(primaryModel);
+  if (!response.ok && (response.status === 500 || response.status === 503)) {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    response = await callModel(primaryModel);
+  } else if (!response.ok && (response.status === 400 || response.status === 404) && primaryModel !== fallbackModel) {
+    response = await callModel(fallbackModel);
+  }
   const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = typeof body?.error?.message === "string" ? body.error.message.trim() : "";
+    console.warn("Gemini criteria revision HTTP", response.status, detail);
+    throw revisionError(
+      response.status === 429
+        ? "Gemini is rate limited. Try again shortly."
+        : detail
+          ? `Gemini could not revise the criteria: ${detail.slice(0, 160)}`
+          : "Gemini could not revise the criteria.",
+      response.status === 429 ? 429 : 502,
+    );
+  }
   const text = body?.candidates?.[0]?.content?.parts
     ?.filter((part: { thought?: boolean }) => !part.thought)
     .map((part: { text?: string }) => part.text ?? "").join("");

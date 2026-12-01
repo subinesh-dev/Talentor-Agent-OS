@@ -39,7 +39,6 @@ export function WorkspaceDashboard({
   const [linkedInLeads, setLinkedInLeads] = useState<Array<{ source_id: string; stage?: string; profile?: { name?: string } }>>([]);
 
   useEffect(() => {
-    if (isMatch) return;
     let active = true;
     void (async () => {
       try {
@@ -65,7 +64,7 @@ export function WorkspaceDashboard({
       }
     })();
     return () => { active = false; };
-  }, [isMatch]);
+  }, []);
 
   const pitchCandidates: Array<{ id?: string; name?: string }> = (() => {
     try {
@@ -103,17 +102,18 @@ export function WorkspaceDashboard({
   const placements = mergePlacementRecords(
     records.map((r, i) => ({ id: r.id ?? String(i), ...r })),
   );
-  const talentLeadsCount = apiLeadCount;
+  const talentLeadsCount = 0;
+  const talentSavedCount = candidates.length + apiLeadCount;
   const metrics = isMatch
     ? [
         { label: "Jobs", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
-        { label: "Talent", detail: "Saved candidate profiles", value: candidates.length, Icon: UsersThree },
+        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree },
         { label: "Placements", detail: "Recorded placements", value: placements.length, Icon: Briefcase },
       ]
     : [
         { label: "Leads", detail: "Sourced candidate leads", value: talentLeadsCount, Icon: UsersThree },
         { label: "Pitch", detail: "Awaiting candidate outreach", value: talentPitchCount, Icon: Clock },
-        { label: "Talent", detail: "Saved candidate profiles", value: candidates.length, Icon: CheckCircle },
+        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle },
       ];
   const charts = isMatch
     ? [
@@ -128,8 +128,8 @@ export function WorkspaceDashboard({
 
   const pipelineTitle = isMatch ? "Match pipeline" : "Talent pipeline";
   const pipelineStages = isMatch
-    ? { Jobs: confirmed, Talent: candidates.length, Placements: placements.length }
-    : { Leads: talentLeadsCount, Pitch: talentPitchCount, Talent: candidates.length };
+    ? { Jobs: confirmed, Talent: talentSavedCount, Placements: placements.length }
+    : { Leads: talentLeadsCount, Pitch: talentPitchCount, Talent: talentSavedCount };
   const pipelineMax = Math.max(1, Object.values(pipelineStages).reduce((sum, n) => sum + n, 0));
 
   return (

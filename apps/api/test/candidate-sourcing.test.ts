@@ -1,9 +1,37 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb, migrate } from "../src/db.js";
-import { enqueueCandidateSearches, initializeCandidateSourcing, processCandidateSearch, saveAutoCandidateSearch } from "../src/candidate-sourcing.js";
+import { candidateSearchSettings, enqueueCandidateSearches, formatMindcaseHttpError, initializeCandidateSourcing, processCandidateSearch, saveAutoCandidateSearch } from "../src/candidate-sourcing.js";
 
-test("production French search is manual, bounded, and retains all LinkedIn availability statuses", async (t) => {
+test("Mindcase HTTP errors retain validation fields and request IDs", () => {
+  const body = JSON.stringify({
+    error: {
+      code: "invalid_params",
+      message: "Invalid parameters",
+      request_id: "body-id",
+      details: { errors: [{ field: "searchQuery", message: "Use one domain or role keyword" }] },
+    },
+  });
+  assert.equal(
+    formatMindcaseHttpError(422, body, "header-id"),
+    "Mindcase returned HTTP 422: searchQuery: Use one domain or role keyword (request ID header-id)",
+  );
+  assert.equal(
+    formatMindcaseHttpError(422, JSON.stringify({
+      error: { message: "Invalid input", request_id: "body-id", details: { errors: { searchQuery: "Too many words" } } },
+    })),
+    "Mindcase returned HTTP 422: searchQuery: Too many words (request ID body-id)",
+  );
+  assert.equal(formatMindcaseHttpError(422, "not json"), "Mindcase returned HTTP 422");
+});
+
+test("candidate search settings allow a missing or variable location", () => {
+  const parsed = candidateSearchSettings.parse({ enabled: false, title: "Manager - Operations" });
+  assert.equal(parsed.location, "");
+  assert.equal(parsed.searchQuery, "");
+});
+
+test("production profile search is manual, bounded, and retains all LinkedIn availability statuses", async (t) => {
   const db = await openDb(true);
   t.after(() => db.close());
   await migrate(db);
@@ -21,7 +49,10 @@ test("production French search is manual, bounded, and retains all LinkedIn avai
   await db.query("INSERT INTO records(id,kind,data) VALUES($1,'job',$2)", [
     "drive-job:operations-manager", JSON.stringify({ title: "JD_Operations Manager - P3", vacancyConfirmed: false }),
   ]);
-  const search = { title: "Operations Manager", location: "Singapore", french: true, enabled: true };
+  const search = {
+    title: "Operations Manager", searchQuery: "operations visa processing",
+    location: "Singapore", french: true, enabled: true,
+  };
   assert.equal(await enqueueCandidateSearches(db), 0);
   await assert.rejects(saveAutoCandidateSearch(db, "drive-job:operations-manager", search), /Confirm this job/);
   await db.query("UPDATE records SET data=data || '{\"vacancyConfirmed\":true}'::jsonb WHERE id=$1", ["drive-job:operations-manager"]);
@@ -40,7 +71,12 @@ test("production French search is manual, bounded, and retains all LinkedIn avai
     fetches++;
     assert.equal(new URL(String(input)).hostname, "api.mindcase.co");
     assert.deepEqual(JSON.parse(String(init?.body)), { params: {
-      currentJobTitles: ["Operations Manager"], locations: ["Singapore"], searchQuery: "French", maxProfiles: 25,
+      searchQuery: "operations visa processing",
+      locations: ["Singapore"],
+      function: ["18"],
+      currentJobTitles: ["Operations Manager"],
+      profileLanguages: ["French"],
+      maxProfiles: 25,
     } });
     const profile = (name: string, openToWork: boolean | null, languages: unknown[]) => ({
       firstName: name, profileId: name, profileUrl: "https://www.linkedin.com/in/" + name,

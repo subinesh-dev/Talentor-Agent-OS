@@ -347,7 +347,7 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
   const mode = routedMode === undefined ? localMode : routedMode;
   const setMode = onModeChange ?? setLocalMode;
   const [savingAuto, setSavingAuto] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const heading = useRef<HTMLElement>(null);
   const lastMode = useRef<typeof mode>(null);
   const modeButtons = useRef<Partial<Record<NonNullable<typeof mode>, HTMLButtonElement>>>({});
   useEffect(() => {
@@ -546,7 +546,7 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
       setSavingAuto(false);
     }
   };
-  const ModeIcon = discoveryModes.find((option) => option.id === mode)?.icon ?? ChatCircleText;
+
 
   const providers = [
     "system",
@@ -583,58 +583,65 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
         </>
       ) : (
       <>
-      <section className="discovery-conversation" aria-labelledby="discovery-mode-heading">
-        <div className="discovery-conversation-header">
-          <div>
-            <ModeIcon size={21} aria-hidden="true" />
-            <h2 ref={heading} tabIndex={-1} id="discovery-mode-heading">Let’s find your next opportunity.</h2>
+      <section ref={heading} tabIndex={-1} className="discovery-conversation" aria-label="Discovery workspace">
+        {mode !== "auto" && (
+          <div className="discovery-conversation-header">
+            <div className="discovery-conversation-actions">
+              {mode === "chat" && runs.length > 1 && (
+                <button
+                  type="button"
+                  className={"discovery-header-icon-btn" + (expanded ? " is-active" : "")}
+                  aria-label={expanded ? "Show latest exchange" : "Show conversation history"}
+                  title={expanded ? "Show latest exchange" : "Show conversation history"}
+                  aria-expanded={expanded}
+                  aria-controls="discovery-transcript"
+                  onClick={() => setExpanded((value) => !value)}
+                >
+                  <ClockCounterClockwise size={18} aria-hidden="true" />
+                </button>
+              )}
+              {mode === "preloaded" && (
+                <button
+                  type="button"
+                  className={"discovery-header-icon-btn" + (editingPrompts ? " is-active" : "")}
+                  aria-label={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
+                  title={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
+                  aria-expanded={editingPrompts}
+                  onClick={() => {
+                    if (editingPrompts) {
+                      setEditingPrompts(false);
+                    } else {
+                      setPromptDrafts([...prompts]);
+                      setEditingPrompts(true);
+                    }
+                  }}
+                >
+                  <PencilSimple size={18} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                className="discovery-header-icon-btn"
+                aria-label="Back to options"
+                title="Back to options"
+                onClick={() => { setError(""); setEditingPrompts(false); if (onBack) onBack(); else setMode(null); }}
+              >
+                <ArrowLeft size={18} aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <div className="discovery-conversation-actions">
-            {mode === "chat" && runs.length > 1 && (
-              <button
-                type="button"
-                className={"discovery-header-icon-btn" + (expanded ? " is-active" : "")}
-                aria-label={expanded ? "Show latest exchange" : "Show conversation history"}
-                title={expanded ? "Show latest exchange" : "Show conversation history"}
-                aria-expanded={expanded}
-                aria-controls="discovery-transcript"
-                onClick={() => setExpanded((value) => !value)}
-              >
-                <ClockCounterClockwise size={18} aria-hidden="true" />
-              </button>
-            )}
-            {mode === "preloaded" && (
-              <button
-                type="button"
-                className={"discovery-header-icon-btn" + (editingPrompts ? " is-active" : "")}
-                aria-label={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
-                title={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
-                aria-expanded={editingPrompts}
-                onClick={() => {
-                  if (editingPrompts) {
-                    setEditingPrompts(false);
-                  } else {
-                    setPromptDrafts([...prompts]);
-                    setEditingPrompts(true);
-                  }
-                }}
-              >
-                <PencilSimple size={18} aria-hidden="true" />
-              </button>
-            )}
+        )}
+        {mode === "auto" && (
+          <div className="discovery-auto-panel">
             <button
               type="button"
-              className="discovery-header-icon-btn"
+              className="discovery-auto-back-btn discovery-header-icon-btn"
               aria-label="Back to options"
               title="Back to options"
               onClick={() => { setError(""); setEditingPrompts(false); if (onBack) onBack(); else setMode(null); }}
             >
               <ArrowLeft size={18} aria-hidden="true" />
             </button>
-          </div>
-        </div>
-        {mode === "auto" && (
-          <div className="discovery-auto-panel">
             <div className="discovery-auto-flow-wrap">
               <ol className={"discovery-auto-steps" + (auto ? " is-enabled" : "")} aria-label="Automatic job search workflow">
                 {[
@@ -962,19 +969,21 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
         </form>}
       </section>
 
-      <section
+      <details
         className="discovery-api-section"
         aria-labelledby="api-console-title"
+        open
       >
-        <div className="discovery-api-heading">
-          <div>
+        <summary className="discovery-api-heading">
+          <span className="discovery-api-title-btn">
             <h2 id="api-console-title">API activity</h2>
-          </div>
+            <CaretDown size={18} className="discovery-api-arrow" aria-hidden="true" />
+          </span>
           <span>
             {capabilities.filter((c) => c.ready).length} job source
             {capabilities.filter((c) => c.ready).length === 1 ? "" : "s"} ready
           </span>
-        </div>
+        </summary>
         <div className="discovery-console-grid">
           {providers.map((provider) => {
             const entries = events.filter((e) => e.provider === provider);
@@ -1041,7 +1050,7 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
             );
           })}
         </div>
-      </section>
+      </details>
       </>
       )}
     </div>

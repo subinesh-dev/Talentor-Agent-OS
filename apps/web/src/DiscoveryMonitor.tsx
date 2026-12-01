@@ -67,6 +67,8 @@ export function jobBasicDetails(data: Record<string, unknown>) {
 }
 
 export function candidateNeedSummary(data: Record<string, unknown>) {
+  const aiSummary = cleanJobText(data.summary || data.candidateSummary).replace(/\n+/g, " ").trim();
+  if (aiSummary) return aiSummary;
   const reqs = Array.isArray(data.requirements)
     ? data.requirements.map((item) => cleanJobText(item)).filter(Boolean)
     : [];
@@ -75,12 +77,22 @@ export function candidateNeedSummary(data: Record<string, unknown>) {
     const extra = reqs.length > 4 ? ` (+${reqs.length - 4} more)` : "";
     return `Looking for candidates with ${shown}${extra}.`;
   }
-  const desc = cleanJobText(data.description).replace(/\n+/g, " ").trim();
-  if (!desc) return "No candidate summary or requirements published yet.";
-  if (desc.length <= 300) return desc;
-  const sliced = desc.slice(0, 300);
-  const lastBreak = Math.max(sliced.lastIndexOf(". "), sliced.lastIndexOf(" "));
-  return (lastBreak > 180 ? sliced.slice(0, lastBreak) : sliced).trim() + "…";
+  const rawDesc = cleanJobText(data.description)
+    .replace(/(?<=[a-z0-9])(?=(?:Our client|The role|We are|You will|About the role|Responsibilities|Requirements)\b)/g, " ")
+    .replace(/\n+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!rawDesc) return "No candidate summary or requirements published yet.";
+  const roleStart = rawDesc.search(/\b(?:About the role|Job Overview|The Role|Role Summary|Key Responsibilities|Responsibilities|What you(?:'|’)ll do|We are looking for|Our client is)\b/i);
+  const desc = (roleStart > 0 && roleStart < 700 ? rawDesc.slice(roleStart) : rawDesc)
+    .replace(/^(?:About the role|Job Overview|The Role|Role Summary)\s*:?\s*/i, "")
+    .trim();
+  if (desc.length <= 320) return desc;
+  const sliced = desc.slice(0, 320);
+  const sentenceBreak = sliced.lastIndexOf(". ");
+  if (sentenceBreak > 120) return sliced.slice(0, sentenceBreak + 1).trim();
+  const wordBreak = sliced.lastIndexOf(" ");
+  return (wordBreak > 180 ? sliced.slice(0, wordBreak) : sliced).trim() + "…";
 }
 export function JobSourceButton({ source }: { source: unknown }) {
   const url = typeof source === "string" ? URL.parse(source) : null;
@@ -841,7 +853,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                       }}
                     >
                       <div className="discovery-row-lead">
-                        <SampleCompanyAvatar company={p.data.company} />
+                        <SampleCompanyAvatar company={p.data.company} logoUrl={p.data.logoUrl ?? p.data.companyLogo} />
                         <div className="discovery-row-main">
                         <div className="discovery-row-title-line">
                           <strong className="discovery-row-title">

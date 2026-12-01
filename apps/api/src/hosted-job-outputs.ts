@@ -289,19 +289,24 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
     : report && row.match_version === row.version ? "ready" : "queued");
   let linkedInCount = 0;
   let linkedInMatches: ReturnType<typeof assessSourcedProfile>[] | undefined;
-  if (candidateSourcingAvailable()) {
-    if (includeLinkedIn) {
-      const sourced = await db.query<SourcedProfile>(`
-        SELECT source_id,profile FROM candidate_sourcing_results
-        WHERE job_id=$1 ORDER BY updated_at DESC,source_id`, [jobId]);
-      linkedInCount = sourced.rows.length;
-      linkedInMatches = sourced.rows.map(candidate => assessSourcedProfile(candidate, scorecard.criteria))
-        .sort(compareLinkedInAssessments);
-    } else {
-      linkedInCount = (await db.query<{ count: number }>(
-        "SELECT count(*)::int AS count FROM candidate_sourcing_results WHERE job_id=$1", [jobId],
-      )).rows[0].count;
-    }
+  if (includeLinkedIn) {
+    const sourced = await db.query<SourcedProfile>(`
+      SELECT source_id,profile FROM (
+        SELECT DISTINCT ON (c.source_id) c.source_id,c.profile,c.stage,c.updated_at,c.job_id
+        FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
+        WHERE r.data->>'vacancyConfirmed'='true'
+          AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
+          AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+        ORDER BY c.source_id,(c.stage='confirmed') DESC,c.updated_at DESC,c.job_id
+      ) leads
+      ORDER BY source_id`);
+    linkedInCount = sourced.rows.length;
+    linkedInMatches = sourced.rows.map(candidate => assessSourcedProfile(candidate, scorecard.criteria))
+      .sort(compareLinkedInAssessments);
+  } else if (candidateSourcingAvailable()) {
+    linkedInCount = (await db.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM candidate_sourcing_results WHERE job_id=$1", [jobId],
+    )).rows[0].count;
   }
   return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches,
     matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };

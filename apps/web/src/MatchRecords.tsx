@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormattedRoleDescription } from "./FormattedRoleDescription";
 import {
   ArrowLeft,
   ArrowSquareOut,
@@ -13,6 +14,7 @@ import {
   Sparkle,
   User,
   UserCircle,
+  X,
 } from "@phosphor-icons/react";
 
 import { api as request, apiUrl } from "./api";
@@ -249,10 +251,100 @@ export function JobDetails({ job }: { job: Row }) {
         </span>
       </div>
       <h4>Job description</h4>
-      <p className="match-description-text">
-        {description || "No job description is saved."}
-      </p>
+      {description ? (
+        <FormattedRoleDescription text={description} />
+      ) : (
+        <p className="match-description-text">No job description is saved.</p>
+      )}
     </>
+  );
+}
+
+export function JobDetailsDrawer({
+  job,
+  onClose,
+  id,
+}: {
+  job: Row;
+  onClose: () => void;
+  id: string;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const titleId = `${id}-title`;
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = ref.current;
+    dialog
+      ?.querySelector<HTMLElement>(
+        "button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]",
+      )
+      ?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const nodes = Array.from(
+        dialog?.querySelectorAll<HTMLElement>(
+          "button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]",
+        ) ?? [],
+      );
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
+  }, [onClose]);
+
+  const title =
+    typeof job.data?.title === "string" && job.data.title.trim()
+      ? job.data.title.trim()
+      : "Job details";
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <section
+        ref={ref}
+        id={id}
+        className="modal job-details-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
+          <h2 id={titleId}>{title}</h2>
+          <div className="modal-header-actions">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close job details"
+              title="Close"
+              onClick={onClose}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <JobDetails job={job} />
+      </section>
+    </div>
   );
 }
 

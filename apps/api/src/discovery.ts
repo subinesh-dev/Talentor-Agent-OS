@@ -1,5 +1,5 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
-import { scanJobDrive } from "./job-drive.js";
+import { backfillMissingJobSummaries, scanJobDrive } from "./job-drive.js";
 import { processCandidateSearch } from "./candidate-sourcing.js";
 import { ensureHostedJobOutputs, matchConfirmedJob } from "./hosted-job-outputs.js";
 import { indexHostedResume } from "./hosted-resumes.js";
@@ -1089,6 +1089,7 @@ export function startDiscoveryWorker(db: Database) {
     try {
       await discoveryTick(db);
       await scanJobDrive(db);
+      await backfillMissingJobSummaries(db, 5);
       await processCandidateSearch(db);
       await ensureHostedJobOutputs(db);
       await indexHostedResume(db);

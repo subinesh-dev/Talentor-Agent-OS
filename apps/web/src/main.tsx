@@ -58,6 +58,7 @@ import { pageLabel } from "./job-page-labels";
 import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
 import { LoadingLanding } from "./LoadingLanding";
 import { WorkspaceDashboard } from "./WorkspaceDashboard";
+import { FormattedRoleDescription } from "./FormattedRoleDescription";
 import { AgentOffice, type Agent, type Task, type Activity } from "./AgentOffice";
 import { matchJobPath, readWorkspaceRoute, searchPath, talentStagePath, workspacePath, type Workflow } from "./workspace-routes";
 import "@fontsource/dm-sans/400.css";
@@ -278,7 +279,6 @@ function App() {
   const [user, setUser] = useState<Row | null>(null),
     [loading, setLoading] = useState(true),
     [signInRequired, setSignInRequired] = useState(false),
-    [introComplete, setIntroComplete] = useState(false),
     [initialMetrics, setInitialMetrics] = useState<Metrics | null>(null),
     [data, setData] = useState<Workspace | null>(null),
     [pathname, setPathname] = useState(() => window.location.pathname),
@@ -501,10 +501,6 @@ function App() {
     }).catch(onWorkspaceError).finally(() => setLoading(false));
   };
   useEffect(() => {
-    const timer = window.setTimeout(() => setIntroComplete(true), 5000);
-    return () => window.clearTimeout(timer);
-  }, []);
-  useEffect(() => {
     if (workspaceStarted.current) return;
     workspaceStarted.current = true;
     connectWorkspace();
@@ -567,7 +563,7 @@ function App() {
   const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && (tab === name || (workflow === "jobs" && name === "Discovered jobs" && isJobStageTab(tab)))) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
   if (!loading && signInRequired) return <WorkspaceSignIn onSignedIn={connectWorkspace} />;
   if (!loading && error && (!user || (user.role !== "client" && !data))) return <LoadingLanding error message={error} onRetry={connectWorkspace} />;
-  if (loading || !introComplete) return <LoadingLanding />;
+  if (loading) return <LoadingLanding />;
   if (!user) return <LoadingLanding error message={error || "Could not open the recruitment workspace."} onRetry={connectWorkspace} />;
   if (user.role === "client")
     return (
@@ -1652,7 +1648,7 @@ function RecruitmentTable({
               }}
             >
               <div className="discovery-row-lead">
-                <SampleCompanyAvatar company={job.data.company} />
+                <SampleCompanyAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} />
                 <div className="discovery-row-main">
                   <div className="discovery-row-title-line">
                     <strong className="discovery-row-title">
@@ -2038,14 +2034,7 @@ function RecordDetail({
       {d.description && (
         <div className="record-description-box">
           <h3>Role Description</h3>
-          <div className="record-description-content">
-            {cleanHtmlText(d.description)
-              .split("\n\n")
-              .filter(Boolean)
-              .map((para, i) => (
-                <p key={i}>{para}</p>
-              ))}
-          </div>
+          <FormattedRoleDescription text={String(d.description)} />
         </div>
       )}
       {r.kind === "candidate" && (

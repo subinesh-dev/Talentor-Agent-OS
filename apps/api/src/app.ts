@@ -10,7 +10,7 @@ import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
 import { confirmedMatchJob, currentScorecard, draftJobScorecard, editJobScorecard, scorecardEdit } from "./job-match-scorecard.js";
-import { candidateSourcingRoutes } from "./candidate-sourcing.js";
+import { candidateSourcingRoutes, initializeHostedCandidateSourcing } from "./candidate-sourcing.js";
 import { recruiterWorkspaceRoutes } from "./recruiter-workspace.js";
 import { jobShortlistRoutes } from "./job-shortlist.js";
 import { discoveryCapabilities } from "./discovery-planner.js";
@@ -1050,7 +1050,9 @@ export function createApp(
   app.get("/api/jobs/:id/agent-match", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     await ensureHostedJobOutputs(db);
-    const result = await readAgentMatch(db, req.params.id, req.query.details === "1");
+    const includeLinkedIn = req.query.details === "1";
+    if (includeLinkedIn) await initializeHostedCandidateSourcing(db);
+    const result = await readAgentMatch(db, req.params.id, includeLinkedIn);
     if (!result) return res.status(404).json({ error: "Confirmed job not found." });
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
@@ -1097,7 +1099,7 @@ export function createApp(
     const jobId = z.string().min(1).max(150).parse(req.params.id);
     const body = z
       .object({
-        resumeHash: z.string().regex(/^[a-f0-9]{64}$/),
+        resumeHash: z.string().trim().min(1).max(200),
         candidateName: z.string().min(1).max(200),
         fileName: z.string().max(260).optional(),
         cvScore: z.number().nullable().optional(),

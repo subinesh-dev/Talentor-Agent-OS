@@ -31,6 +31,8 @@ const rowSchema = z.object({
   city: z.string().nullish(), state: z.string().nullish(), country: z.string().nullish(),
   recruiterName: z.string().max(160).nullish(), recruiterUrl: z.string().nullish(),
   companyWebsite: z.string().nullish(), posted: z.string().nullish(),
+  companyLogo: z.string().nullish(), companyLogoUrl: z.string().nullish(),
+  logoUrl: z.string().nullish(), logo: z.string().nullish(),
   salaryMin: z.number().nullish(), salaryMax: z.number().nullish(), salaryCurrency: z.string().nullish(), salaryPeriod: z.string().nullish(),
 });
 
@@ -64,7 +66,9 @@ export function normalizeMindcaseJobs(rows: unknown[], limit: number) {
       contactEmail: email.length === 1 ? email[0].email : undefined,
       contactEvidenceUrl: contacts.length ? sourceUrl : undefined,
       provider: "mindcase", providerJobId: r.jobId != null ? String(r.jobId) : null,
-      companyWebsite: safeHttps(r.companyWebsite), publishedAt: r.posted || null,
+      companyWebsite: safeHttps(r.companyWebsite),
+      logoUrl: safeHttps(r.companyLogo || r.companyLogoUrl || r.logoUrl || r.logo || x?.company?.logo || x?.company?.logoUrl || x?.company?.imageUrl),
+      publishedAt: r.posted || null,
       contacts, contactVerification: contacts.length ? "Provider evidence; recruiter verification required" : "Missing evidence",
       agencyRestrictionStatus: restriction.status, agencyRestrictionEvidence: restriction.evidenceExcerpt,
     };

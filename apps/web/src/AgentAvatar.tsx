@@ -147,6 +147,7 @@ export function EmployerAvatar({
           width={size}
           height={size}
           loading="lazy"
+          referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
         />
       </span>
@@ -168,11 +169,31 @@ export function PersonInitialsAvatar({
   name,
   className = "",
   sampleFile,
+  photoUrl,
 }: {
   sampleFile?: string;
   name?: string | null;
   className?: string;
+  photoUrl?: string | null;
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const safePhoto = safeImageUrl(photoUrl);
+  if (safePhoto && !imgFailed) {
+    return (
+      <span
+        className={`list-card-avatar is-person has-photo${className ? ` ${className}` : ""}`}
+        aria-hidden="true"
+      >
+        <img
+          src={safePhoto}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+        />
+      </span>
+    );
+  }
   const initials = deriveInitials(name);
   const samples = ["maya tan","daniel lim","priya mehta","jonah koh","nisha rao","adrian wong","elena cruz","raymond yeo","amira rahman","luca reyes","sofia ong","benjamin teo","rachel goh","marcus lee","phoebe lau","idris malik","leah ng","vincent chua","mei chen","tariq hassan"];
   const tiles = [3,0,5,6,16,4,7,12,1,8,9,14,11,18,15,10,19,17,13,2];
@@ -251,9 +272,10 @@ export function formatSourceLabel(source?: string | null, provider?: string | nu
   return "Source";
 }
 
-export function SampleCompanyAvatar({ company }: { company?: string }) {
+export function SampleCompanyAvatar({ company, logoUrl, size }: { company?: string; logoUrl?: string | null; size?: number }) {
+  if (safeImageUrl(logoUrl)) return <EmployerAvatar company={company} logoUrl={logoUrl} size={size} />;
   const companies = ["nexadept", "augmentus robotics", "the lego group", "netflix", "red hat", "singapore airlines"];
   const index = companies.indexOf((company ?? "").trim().toLowerCase());
-  if (index < 0) return <EmployerAvatar company={company} />;
+  if (index < 0) return <EmployerAvatar company={company} logoUrl={logoUrl} size={size} />;
   return <span className="list-card-avatar" title="Illustrative company icon" aria-hidden="true" style={{ backgroundImage: `url(${companySheet})`, backgroundSize: "300% 200%", backgroundPosition: `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%` }} />;
 }

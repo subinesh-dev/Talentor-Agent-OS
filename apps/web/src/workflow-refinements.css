@@ -66,7 +66,7 @@
 .job-quality-checks strong[data-present="false"] { color: var(--muted); font-weight: 500; }
 .job-candidate-summary { display: grid; gap: 4px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .job-candidate-summary > span { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-.job-candidate-summary p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink); }
+.job-candidate-summary p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
 .agent-match-evidence ul.match-evidence-list { display: grid; grid-template-columns: 1fr; gap: 0; }
 .match-evidence-list .agent-evidence-card { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 0; }
 .match-evidence-list summary { display: flex; flex-wrap: wrap; justify-content: flex-start; margin: 0; gap: 8px; }

@@ -28,9 +28,10 @@
 }
 .discovery-conversation-header {
   justify-content: space-between;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #e7e9ed;
   flex-wrap: wrap;
+}
+.discovery-conversation-header:empty {
+  display: none;
 }
 .discovery-conversation-header h2 {
   font-size: 18px;
@@ -260,10 +261,33 @@
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
+details.discovery-api-section > summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+details.discovery-api-section > summary::-webkit-details-marker {
+  display: none;
+}
+details.discovery-api-section:not([open]) > summary {
+  margin-bottom: 0;
+}
+.discovery-api-title-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.discovery-api-arrow {
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+details.discovery-api-section:not([open]) .discovery-api-arrow {
+  transform: rotate(-90deg);
+}
 .discovery-api-heading h2 {
   font-size: 20px;
   font-weight: 600;
-  margin: 0 0 5px;
+  margin: 0;
 }
 .discovery-api-heading p {
   font-size: 14px;
@@ -507,7 +531,11 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 16px;
-  padding: 16px 0 4px;
+  padding: 0 0 4px;
+}
+
+.discovery-auto-back-btn {
+  flex: 0 0 34px;
 }
 
 .discovery-auto-flow-wrap {

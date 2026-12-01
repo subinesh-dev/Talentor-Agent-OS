@@ -25,6 +25,7 @@ export const jobSchema = z.object({
   contactPhone: z.string().trim().max(80).optional(),
   contactProfileUrl: z.union([z.url().refine(s => s.startsWith("https://")), z.literal("")]).optional(),
   contactEvidenceUrl: z.union([z.url().refine(s => s.startsWith("https://")), z.literal("")]).optional(),
+  logoUrl: z.union([z.url().refine(s => s.startsWith("https://")), z.literal("")]).optional(),
 }).refine(j => !(j.contactName || j.contactRole || j.contactEmail || j.contactPhone || j.contactProfileUrl) || !!j.contactEvidenceUrl, {message:"A contact evidence URL is required when recording contact details",path:["contactEvidenceUrl"]});
 export function fingerprint(j: z.infer<typeof jobSchema>) {
   const u = new URL(j.sourceUrl);
