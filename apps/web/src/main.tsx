@@ -71,9 +71,9 @@ import "./workflow-refinements.css";
 import "./themes.css";
 type Row = Record<string, any>;
 const workflowInfo = {
-  jobs: { label: "Jobs", summary: "Track discovered jobs, client confirmations, and sourcing activity." },
-  match: { label: "Match", summary: "Review confirmed jobs, candidates, saved matches, and placements." },
-  candidates: { label: "Talent", summary: "Monitor candidate intake, résumés, and recruitment posts." },
+  jobs: { label: "Vacancies", summary: "Track discovered jobs, client confirmations, and sourcing activity." },
+  match: { label: "Rank", summary: "Review confirmed vacancies, candidates, saved matches, and placements." },
+  candidates: { label: "Candidate", summary: "Monitor candidate intake, résumés, and recruitment posts." },
 } as const;
 type Workspace = {
   records: (Row & { id: string; kind: string; data: Row })[];
@@ -546,12 +546,12 @@ function App() {
     name === "Discovered jobs" || name === "In verification" || name === "Pending jobs" || name === "Confirmed jobs";
   const navLabel = (name: string) => name.startsWith("Talent ") ? name.slice(7) :
     workflow === "jobs" && isJobStageTab(name)
-      ? "Jobs"
+      ? "Vacancies"
       : workflow === "match"
       ? name === "Confirmed jobs"
-        ? "Jobs"
+        ? "Vacancies"
         : name === "Candidates"
-          ? "Talent"
+          ? "Candidate"
           : pageLabel(name)
       : pageLabel(name);
   const currentWorkflow = workflowInfo[workflow];
@@ -851,7 +851,7 @@ function App() {
                 <Robot size={20} aria-hidden="true" />
               </button>
               <nav className="workflow-switcher" aria-label="Recruitment workflows">
-                {([["jobs","Jobs"],["match","Match"],["candidates","Talent"]] as const).map(([id,title]) => (
+                {([["jobs","Vacancies"],["match","Rank"],["candidates","Candidate"]] as const).map(([id,title]) => (
                   <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
                 ))}
               </nav>
@@ -997,10 +997,10 @@ function App() {
             )
           )}
           {page === "Job Discovery" && (
-            <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} routedMode={mode} onModeChange={next => navigate(searchPath("/jobs/fetch", next))} />
+            <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} routedMode={mode} onModeChange={next => navigate(searchPath("/vacancies/fetch", next))} />
           )}
           {workflow === "candidates" && page === "Talent Intake" && (
-            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} mode={mode} onModeChange={next => navigate(searchPath("/talent/intake", next))} />
+            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} mode={mode} onModeChange={next => navigate(searchPath("/candidate/intake", next))} />
           )}
           {page === "Job posts" && (
             <section className="panel separate-app-notice">

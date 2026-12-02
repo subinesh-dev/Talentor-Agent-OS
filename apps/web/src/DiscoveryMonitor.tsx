@@ -1,6 +1,7 @@
 import { SampleCompanyAvatar } from "./AgentAvatar";
 import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
+import { JobDetailsDrawer } from "./MatchRecords";
 import { pageLabel } from "./job-page-labels";
 import "./discovery.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -245,6 +246,8 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [openDetailsJobId, setOpenDetailsJobId] = useState<string | null>(null);
+  const [selectedDetailsJob, setSelectedDetailsJob] = useState<any>(null);
+  const closeDetails = useCallback(() => setSelectedDetailsJob(null), []);
   const [chats, setChats] = useState<
     Record<string, Array<{ sender: "agent" | "user"; text: string; time: string }>>
   >({});
@@ -846,8 +849,8 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                     className={`discovery-job-card ${expandedJobId === p.id ? "expanded" : ""}`}
                   >
                     <article
-                      className="discovery-horizontal-row is-clickable"
-                      onClick={(e) => {
+                      className={`discovery-horizontal-row ${view !== "review" ? "is-clickable" : ""}`}
+                      onClick={view === "review" ? undefined : (e) => {
                         if ((e.target as HTMLElement).closest(".discovery-row-actions")) return;
                         setOpenDetailsJobId((prev) => (prev === p.id ? null : p.id));
                       }}
@@ -945,6 +948,18 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                             {view === "review" && (
                               <button
                                 type="button"
+                                className="secondary job-row-action"
+                                aria-haspopup="dialog"
+                                aria-expanded={selectedDetailsJob?.id === p.id}
+                                aria-label={"View details for " + (p.data.title || "job")}
+                                onClick={() => setSelectedDetailsJob(p)}
+                              >
+                                View details <CaretRight size={16} aria-hidden="true" />
+                              </button>
+                            )}
+                            {view === "review" && (
+                              <button
+                                type="button"
                                 className="discovery-btn job-row-action"
                                 disabled={busy || p.stage === "confirmed" || p.stage === "verification" || Boolean(p.data?.vacancyConfirmed)}
                                 onClick={() =>
@@ -970,7 +985,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                         )}
                       </div>
                     </article>
-                    {openDetailsJobId === p.id && (
+                    {view !== "review" && openDetailsJobId === p.id && (
                       <div className="job-quality">
                         <ul className="job-quality-checks">
                           {jobBasicDetails(p.data).map(([label, value]) => (
@@ -1199,6 +1214,43 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
           activity={data.activity || []}
           onClose={() => setShowLogs(false)}
         />
+      )}
+      {view === "review" && selectedDetailsJob && (
+        <JobDetailsDrawer
+          job={selectedDetailsJob}
+          onClose={closeDetails}
+          id="discovered-job-details"
+        >
+          <div className="job-quality discovery-lead-drawer-extra">
+            <ul className="job-quality-checks">
+              {jobBasicDetails(selectedDetailsJob.data)
+                .filter(([label]) => label === "Employment type" || label === "Salary")
+                .map(([label, value]) => (
+                  <li key={label}>
+                    <span>{label}</span>
+                    <strong data-present={value !== "Not published"}>{value}</strong>
+                  </li>
+                ))}
+            </ul>
+            <div className="job-candidate-summary">
+              <span>Candidates needed</span>
+              <p>{candidateNeedSummary(selectedDetailsJob.data)}</p>
+            </div>
+            {Array.isArray(selectedDetailsJob.possible_duplicates) &&
+              selectedDetailsJob.possible_duplicates.length > 0 && (
+                <div className="discovery-lead-duplicates">
+                  <strong>Possible duplicates</strong>
+                  <ul>
+                    {selectedDetailsJob.possible_duplicates.map((other: { id: string; title: string; source?: string }) => (
+                      <li key={other.id}>
+                        {other.title} <JobSourceButton source={other.source} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        </JobDetailsDrawer>
       )}
     </>
   );

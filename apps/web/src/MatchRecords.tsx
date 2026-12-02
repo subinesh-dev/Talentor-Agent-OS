@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FormattedRoleDescription } from "./FormattedRoleDescription";
 import {
   ArrowLeft,
@@ -264,10 +264,12 @@ export function JobDetailsDrawer({
   job,
   onClose,
   id,
+  children,
 }: {
   job: Row;
   onClose: () => void;
   id: string;
+  children?: ReactNode;
 }) {
   const ref = useRef<HTMLElement>(null);
   const titleId = `${id}-title`;
@@ -343,6 +345,7 @@ export function JobDetailsDrawer({
           </div>
         </header>
         <JobDetails job={job} />
+        {children}
       </section>
     </div>
   );

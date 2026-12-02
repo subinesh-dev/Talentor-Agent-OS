@@ -106,14 +106,14 @@ export function WorkspaceDashboard({
   const talentSavedCount = candidates.length + apiLeadCount;
   const metrics = isMatch
     ? [
-        { label: "Jobs", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
-        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree },
+        { label: "Vacancies", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
+        { label: "Candidate", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree },
         { label: "Placements", detail: "Recorded placements", value: placements.length, Icon: Briefcase },
       ]
     : [
         { label: "Leads", detail: "Sourced candidate leads", value: talentLeadsCount, Icon: UsersThree },
         { label: "Pitch", detail: "Awaiting candidate outreach", value: talentPitchCount, Icon: Clock },
-        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle },
+        { label: "Candidate", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle },
       ];
   const charts = isMatch
     ? [

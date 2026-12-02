@@ -1167,6 +1167,33 @@
   border-radius: 0;
   border: none;
 }
+.job-details-drawer .discovery-lead-drawer-extra {
+  margin: 20px 0 0;
+  padding: 18px 0 0;
+}
+.job-details-drawer .discovery-lead-drawer-extra .job-quality-checks {
+  margin-bottom: 14px;
+}
+.job-details-drawer .discovery-lead-duplicates {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.job-details-drawer .discovery-lead-duplicates > ul {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.job-details-drawer .discovery-lead-duplicates > ul > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
 .btn-chat-toggle {
   background: rgba(20, 184, 166, 0.1) !important;
   border: 1px solid rgba(20, 184, 166, 0.35) !important;

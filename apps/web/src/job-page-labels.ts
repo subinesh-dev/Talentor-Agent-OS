@@ -3,11 +3,11 @@ const jobPageLabels: Partial<Record<string, string>> = {
   "Suggested matches": "Manual Match",
   "Discovered jobs": "Leads",
   "In verification": "Pitch",
-  "Confirmed jobs": "Jobs",
-  Candidates: "Talent",
+  "Confirmed jobs": "Vacancies",
+  Candidates: "Candidate",
   "Job posts": "Posts",
-  "Agent’s Match": "Match",
-  "Agent's Match": "Match",
+  "Agent’s Match": "Rank",
+  "Agent's Match": "Rank",
 };
 
 export function pageLabel(name: string) {
