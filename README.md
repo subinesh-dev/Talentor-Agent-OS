@@ -42,7 +42,7 @@ On first start, set up your administrator account in the dashboard using the one
 
 ## Hosted setup
 
-Vercel serves the frontend and same-origin API proxy. Host the persistent API, PostgreSQL connection, and SQL worker on Instabox; LangSmith Agent Server hosting is optional and not required for local compiled graph execution. Set server-side `TALENTOR_BACKEND_ORIGIN` and `TALENTOR_BACKEND_PROXY_TOKEN` in Vercel and leave `VITE_API_URL` unset. See the [Deployment guide](docs/DEPLOYMENT.md). Your local account and records are not automatically copied to a hosted database.
+The default production setup serves the frontend and same-origin API proxy from Vercel, with the persistent API and SQL worker on Instabox. An alternative runs the API on Vercel Functions and the SQL worker as a Vercel Daemon, using the same private PostgreSQL database; Instabox can remain running during a trial. LangSmith Agent Server hosting is optional and not required for compiled graph execution. See the [Deployment guide](docs/DEPLOYMENT.md) for the switch and its requirements. Your local account and records are not automatically copied to a hosted database.
 
 ## Recruitment workflow
 

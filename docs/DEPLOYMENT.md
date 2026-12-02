@@ -1,12 +1,12 @@
 # Vercel frontend and persistent backend
 
-The Vercel site contains the dashboard and a small HTTP proxy. It does not run the SQL worker, store resumes or own the operational database. The backend must run continuously with persistent storage. A frontend deployment cannot expose your Windows localhost to the internet.
+By default, the Vercel site contains the dashboard and a small HTTP proxy; the persistent API, worker, resume storage and operational database run separately. An optional Vercel setup uses Functions for HTTP requests and a Vercel Daemon for the continuous worker. A frontend deployment cannot expose your Windows localhost to the internet.
 
 ## Backend
 
 Use Node 22+, run `npm ci`, `npm run build:api`, then `npm start` from the repository root. Configure `HOST=0.0.0.0`, the hosting platform's `PORT`, `DATABASE_MODE=postgres`, `DATABASE_URL`, `APP_ORIGIN=https://talentor-agent-os.vercel.app`, `COOKIE_SECURE=true`, `AI_PROVIDER=disabled`, and `WORKER_ENABLED=true`. The worker can run inside the backend; do not add a second process in embedded mode. Mount a private persistent volume at `DATA_DIR` for setup tokens and resumes. PostgreSQL must be persistent and private. A future private object storage adapter can replace this volume.
 
-Require HTTPS. Verify `<backend origin>/api/health` returns JSON `{"ok":true}`. Do not run the persistent backend inside Vercel Functions or use their temporary filesystem as resume storage. Configure proxy trust only after reviewing the host's trusted network; do not blindly trust client forwarding headers.
+Require HTTPS. Verify `<backend origin>/api/health` returns JSON `{"ok":true}`. Do not run the persistent backend inside Vercel Functions or use their temporary filesystem as resume storage. The optional Daemon is a separate long-running container, not a Function. Configure proxy trust only after reviewing the host's trusted network; do not blindly trust client forwarding headers.
 
 ## Vercel
 
@@ -47,7 +47,18 @@ The code also supports a Vercel API mode. Set `TALENTOR_HOSTED_API=true`, `DATAB
 
 Vercel includes migration SQL with the function. Cold starts initialize the API and perform guarded migrations; no demo records or local database are imported. Setup uses the private environment token, protected by the existing one-admin initialization transaction. Remove the token after setup. This mode has no model heartbeat or background timer.
 
-**A continuously running worker is still required for automated task execution.** Run `npm run worker` on a persistent Node host with the same PostgreSQL connection and configuration. Until then the dashboard explicitly shows a worker connection requirement; tasks remain stored in the queue. Do not claim full agent execution on a frontend-only or request-only deployment. The Vercel API route cannot satisfy the original restart-safe background requirement by leaving a timer running after a response. No accounts, billing or live deployments are created by these code changes.
+### Run the worker as a Vercel Daemon
+
+The root `vercel.json` declares one `talentor-worker` Daemon in `iad1`. Vercel builds it from `vercel/daemon/Dockerfile`; it runs `apps/api/dist/worker-main.js` with Daemon-only overrides for `TALENTOR_PERSISTENT_BACKEND`, `TALENTOR_VERCEL_DAEMON_RUNTIME` and `WORKER_ENABLED`. The health probe is served on the container's private port 1234. Daemons do not receive website HTTP traffic, so Functions remain the API and the Daemon only runs background work. Daemons are currently production-only; they do not run in preview deployments.
+
+For a trial while leaving Instabox untouched:
+
+1. In Vercel Production, set `TALENTOR_HOSTED_API=true` and unset `TALENTOR_BACKEND_ORIGIN`. This routes website API requests to the Vercel Functions. To keep using Instabox for the website instead, leave the current proxy settings alone; the Daemon can still be deployed as a second worker.
+2. Keep `DATABASE_MODE=postgres`, the same private `DATABASE_URL`, `RESUME_STORAGE=postgres`, `APP_ORIGIN`, `COOKIE_SECURE=true`, and `TALENTOR_BACKEND_PROXY_TOKEN` configured in Vercel. Keep `WORKER_ENABLED=false` and, if desired, `AI_PROVIDER=disabled` in the project environment for Functions. To enable model-backed work only in the Daemon, set `TALENTOR_DAEMON_AI_PROVIDER=gemini` and provide `GEMINI_API_KEY`; the Daemon command applies that provider override inside its container. Other required server-side provider credentials are also available to the Daemon.
+3. Do **not** set `TALENTOR_PERSISTENT_BACKEND` or `TALENTOR_VERCEL_DAEMON_RUNTIME` as project-wide environment variables. The Daemon command sets these only inside its container; setting the persistent-backend flag in a Function is rejected.
+4. Deploy to Production and check the Daemon's logs and health in Vercel, then verify `/api/health`, a bounded task and the worker heartbeat. The existing Instabox API and worker can remain online and unchanged. Both workers share PostgreSQL: task claims serialize through the database, but both add polling load, so this configuration starts with one Vercel instance and should be monitored for database timeouts.
+
+To switch website requests back to Instabox, unset `TALENTOR_HOSTED_API`, restore `TALENTOR_BACKEND_ORIGIN` to the Instabox origin and redeploy. The Daemon's instance count can be set to zero in `vercel.json` or Vercel's Daemon controls while evaluating; Instabox remains unaffected. The Daemon is optional; a persistent Node host such as Instabox can continue to run the worker instead.
 
 ## Supabase connection checklist
 

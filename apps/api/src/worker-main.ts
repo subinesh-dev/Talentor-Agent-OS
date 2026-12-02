@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { startDiscoveryWorker, ensureDiscoverySources } from "./discovery.js";
 import { agentServerEnabled, config, persistentBackendEnabled } from "./config.js";
 import { startDiscoveryChatWorker } from "./discovery-chat.js";
@@ -17,6 +18,18 @@ if (config.mode !== "postgres")
   throw new Error(
     "Separate workers require DATABASE_MODE=postgres; embedded mode owns its in-process worker.",
   );
+const daemonHealthServer =
+  process.env.TALENTOR_VERCEL_DAEMON_RUNTIME === "true"
+    ? createServer((req, res) => {
+        if (req.method === "GET" && req.url === "/health") {
+          res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("ok");
+          return;
+        }
+        res.writeHead(404).end();
+      })
+    : undefined;
+daemonHealthServer?.listen(1234, "0.0.0.0");
 const db = agentServerEnabled() ? await agentDatabase() : await openDb();
 if (!agentServerEnabled()) {
   await migrate(db);
@@ -92,5 +105,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
     stopChat();
     clearInterval(maintenanceTimer);
     if (discoveryTimer) clearInterval(discoveryTimer);
+    daemonHealthServer?.close();
     void db.close().then(() => process.exit(0));
   });

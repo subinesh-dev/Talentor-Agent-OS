@@ -48,5 +48,35 @@
       "path": "/api/discovery-recovery",
       "schedule": "* * * * *"
     }
-  ]
+  ],
+  "daemons": {
+    "talentor-worker": {
+      "root": ".",
+      "entrypoint": "vercel/daemon/Dockerfile",
+      "command": [
+        "sh",
+        "-c",
+        "export TALENTOR_PERSISTENT_BACKEND=true TALENTOR_VERCEL_DAEMON_RUNTIME=true WORKER_ENABLED=true; export AI_PROVIDER=\"${TALENTOR_DAEMON_AI_PROVIDER:-$AI_PROVIDER}\"; exec node apps/api/dist/worker-main.js"
+      ],
+      "instances": {
+        "iad1": 1
+      },
+      "resources": {
+        "requests": {
+          "memory": "2Gi"
+        }
+      },
+      "livenessProbe": {
+        "httpGet": {
+          "port": 1234,
+          "path": "/health"
+        },
+        "initialDelaySeconds": 30,
+        "periodSeconds": 30,
+        "timeoutSeconds": 5,
+        "failureThreshold": 3
+      },
+      "terminationGracePeriodSeconds": 120
+    }
+  }
 }

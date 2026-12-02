@@ -8,8 +8,13 @@ export const root =
 dotenv.config({ path: path.join(root, ".env"), quiet: true });
 export function persistentBackendEnabled() {
   if (process.env.TALENTOR_PERSISTENT_BACKEND !== "true") return false;
-  if (process.env.VERCEL === "1")
-    throw new Error("The persistent Talentor backend cannot run in Vercel Functions.");
+  if (
+    process.env.VERCEL === "1" &&
+    process.env.TALENTOR_VERCEL_DAEMON_RUNTIME !== "true"
+  )
+    throw new Error(
+      "The persistent Talentor backend cannot run in Vercel Functions; use the configured Vercel Daemon runtime.",
+    );
   if (process.env.DATABASE_MODE !== "postgres")
     throw new Error("The persistent Talentor backend requires DATABASE_MODE=postgres.");
   if (Buffer.byteLength(process.env.TALENTOR_BACKEND_PROXY_TOKEN?.trim() ?? "") < 32)
