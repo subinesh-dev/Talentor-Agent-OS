@@ -11,7 +11,7 @@ import {
   Phone,
   X,
 } from "@phosphor-icons/react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentAvatar, LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
 import { api, apiUrl } from "./api";
 import { ResumePreviewCard } from "./CandidateAiSummary";
@@ -626,7 +626,8 @@ export function LinkedInCandidatesList({
   records?: Row[];
   onOpenMatch?: () => void;
 }) {
-  const [expandedId, setExpandedId] = useState("");
+  const [selectedCandidate, setSelectedCandidate] = useState<LinkedInCandidate | null>(null);
+  const closeDetails = useCallback(() => setSelectedCandidate(null), []);
   if (!loaded) {
     return (
       <div className="empty" role="status">
@@ -642,162 +643,254 @@ export function LinkedInCandidatesList({
     );
   }
   return (
-    <ul className="workspace-record-list" aria-label="LinkedIn candidates">
-      {candidates.map((candidate) => {
-        const expanded = expandedId === candidate.source_id;
-        const displayName = candidate.profile.name.toUpperCase();
-        const availability = candidate.profile.openToWork === true ? "Open to work" : candidate.profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
-        const skills = Array.isArray(candidate.profile.skills)
-          ? candidate.profile.skills.filter((s) => typeof s === "string" && s.trim())
-          : [];
-        const skillsLine = skills.length > 0
-          ? [
-              ...skills.slice(0, 2),
-              skills.length > 2 ? `+${skills.length - 2} more` : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")
-          : candidate.profile.headline;
+    <>
+      <ul className="workspace-record-list" aria-label="LinkedIn candidates">
+        {candidates.map((candidate) => {
+          const detailsOpen = selectedCandidate?.source_id === candidate.source_id;
+          const displayName = candidate.profile.name.toUpperCase();
+          const availability = candidate.profile.openToWork === true ? "Open to work" : candidate.profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
+          const skills = Array.isArray(candidate.profile.skills)
+            ? candidate.profile.skills.filter((s) => typeof s === "string" && s.trim())
+            : [];
+          const skillsLine = skills.length > 0
+            ? [
+                ...skills.slice(0, 2),
+                skills.length > 2 ? `+${skills.length - 2} more` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : candidate.profile.headline;
 
-        return (
-          <li
-            className="workspace-record-row candidate-record-row agent-result-row"
-            key={candidate.source_id}
-            onClick={() => setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id))}
-          >
-            <div className="list-card-lead">
-              <PersonInitialsAvatar name={candidate.profile.name} photoUrl={candidate.profile.photoUrl} />
-              <div className="workspace-record-copy">
-                <strong>{displayName}</strong>
-                {skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
-                <small className="candidate-skills-line">{availability}</small>
-              </div>
-            </div>
-            <a
-              className="candidate-resume-link"
-              href={candidate.profile.sourceUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(event) => event.stopPropagation()}
+          return (
+            <li
+              className="workspace-record-row candidate-record-row agent-result-row candidate-lead-row"
+              key={candidate.source_id}
             >
-              <LinkedInIcon size={16} /> LinkedIn profile
-            </a>
-            <div className="candidate-row-end">
-              <ContactActions phone={undefined} email={undefined} />
-              {onPitch && (
+              <div className="list-card-lead">
+                <PersonInitialsAvatar name={candidate.profile.name} photoUrl={candidate.profile.photoUrl} />
+                <div className="workspace-record-copy">
+                  <strong>{displayName}</strong>
+                  {skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
+                  <small className="candidate-skills-line">{availability}</small>
+                </div>
+              </div>
+              <a
+                className="candidate-resume-link"
+                href={candidate.profile.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <LinkedInIcon size={16} /> LinkedIn profile
+              </a>
+              <div className="candidate-row-end">
+                <ContactActions phone={undefined} email={undefined} />
+                {onPitch && (
+                  <button
+                    type="button"
+                    className={pitchedIds?.has(candidate.source_id) ? "secondary" : "primary"}
+                    onClick={() =>
+                      onPitch({
+                        id: candidate.source_id,
+                        name: displayName,
+                        role: [candidate.title, candidate.company].filter(Boolean).join(" · "),
+                        skillsLine,
+                        profileUrl: candidate.profile.sourceUrl,
+                        source: "api",
+                      })
+                    }
+                  >
+                    <CheckSquare size={15} aria-hidden="true" />{" "}
+                    {pitchedIds?.has(candidate.source_id) ? "Pitched" : "Pitch"}
+                  </button>
+                )}
                 <button
                   type="button"
-                  className={pitchedIds?.has(candidate.source_id) ? "secondary" : "primary"}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onPitch({
-                      id: candidate.source_id,
-                      name: displayName,
-                      role: [candidate.title, candidate.company].filter(Boolean).join(" · "),
-                      skillsLine,
-                      profileUrl: candidate.profile.sourceUrl,
-                      source: "api",
-                    });
-                  }}
+                  className="secondary candidate-view-details-btn"
+                  aria-haspopup="dialog"
+                  aria-expanded={detailsOpen}
+                  aria-label={"View details for " + candidate.profile.name}
+                  onClick={() => setSelectedCandidate(candidate)}
                 >
-                  <CheckSquare size={15} aria-hidden="true" />{" "}
-                  {pitchedIds?.has(candidate.source_id) ? "Pitched" : "Pitch"}
+                  View details <CaretRight size={16} aria-hidden="true" />
                 </button>
-              )}
-              <button
-                type="button"
-                className="secondary candidate-view-details-btn"
-                aria-expanded={expanded}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id));
-                }}
-              >
-                {expanded ? "Hide details" : "View details"}
-                <CaretDown
-                  size={16}
-                  className={"candidate-row-caret" + (expanded ? " is-open" : "")}
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-            {expanded && (
-              <div className="agent-match-evidence candidate-profile-details candidate-details-structured has-resume" onClick={(event) => event.stopPropagation()}>
-                <div className="candidate-details-main">
-                  {skills.length > 0 && (
-                    <section className="candidate-detail-section" aria-label="Skills and expertise">
-                      <span className="candidate-detail-label">Skills &amp; expertise</span>
-                      <SkillTagsList skills={skills} />
-                    </section>
-                  )}
-                  {candidate.profile.headline && (
-                    <section className="candidate-detail-section" aria-label="Candidate summary">
-                      <span className="candidate-detail-label">Candidate summary</span>
-                      <p className="agent-ai-summary-copy">{candidate.profile.headline}</p>
-                    </section>
-                  )}
-                  {(() => {
-                    const matchedJobs = deriveMatchedJobs(
-                      undefined,
-                      candidate.profile.name,
-                      skills,
-                      records,
-                      Boolean(pitchedIds?.has(candidate.source_id)),
-                    );
-                    return (
-                      <section className="candidate-detail-section candidate-matched-jobs-section" aria-label="Matched jobs">
-                        <div className="candidate-matched-jobs-head">
-                          <span className="candidate-detail-label">Matched jobs</span>
-                          {onOpenMatch && (
-                            <button type="button" className="secondary candidate-view-more-btn" onClick={onOpenMatch}>
-                              View more
-                            </button>
-                          )}
-                        </div>
-                        {matchedJobs.length > 0 ? (
-                          <ul className="candidate-matched-jobs-list">
-                            {matchedJobs.map((job) => (
-                              <li key={job.id}>
-                                <div className="candidate-matched-job-copy">
-                                  <strong>{job.title}</strong>
-                                  {job.company && <span>{job.company}</span>}
-                                </div>
-                                <span className={"candidate-match-badge is-" + job.status.toLowerCase()}>{job.status}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="muted">No matched confirmed jobs yet.</p>
-                        )}
-                      </section>
-                    );
-                  })()}
-                </div>
-                <div className="candidate-details-resume">
-                  <div className="candidate-profile-preview-box">
-                    <span className="candidate-detail-label">Profile preview</span>
-                    <div className="candidate-profile-preview-placeholder">
-                      <LinkedInIcon size={24} />
-                      <span>LinkedIn profile preview</span>
-                    </div>
-                    {candidate.profile.sourceUrl && (
-                      <a
-                        className="primary candidate-profile-preview-link"
-                        href={candidate.profile.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Open LinkedIn profile
-                      </a>
-                    )}
-                  </div>
-                </div>
               </div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+            </li>
+          );
+        })}
+      </ul>
+      {selectedCandidate && (
+        <CandidateLeadDetailsDrawer
+          candidate={selectedCandidate}
+          records={records}
+          isPitched={Boolean(pitchedIds?.has(selectedCandidate.source_id))}
+          onClose={closeDetails}
+          onOpenMatch={onOpenMatch}
+        />
+      )}
+    </>
+  );
+}
+
+function CandidateLeadDetailsDrawer({
+  candidate,
+  records,
+  isPitched,
+  onClose,
+  onOpenMatch,
+}: {
+  candidate: LinkedInCandidate;
+  records: Row[];
+  isPitched: boolean;
+  onClose: () => void;
+  onOpenMatch?: () => void;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const titleId = "candidate-lead-details-title";
+  const skills = Array.isArray(candidate.profile.skills)
+    ? candidate.profile.skills.filter((skill) => typeof skill === "string" && skill.trim())
+    : [];
+  const matchedJobs = deriveMatchedJobs(
+    undefined,
+    candidate.profile.name,
+    skills,
+    records,
+    isPitched,
+  );
+  const candidateRole = [candidate.title, candidate.company].filter(Boolean).join(" · ");
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const dialog = ref.current;
+    dialog?.querySelector<HTMLElement>("button:not(:disabled),a[href]")?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const nodes = Array.from(
+        dialog?.querySelectorAll<HTMLElement>("button:not(:disabled),a[href]") ?? [],
+      );
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
+  }, [onClose]);
+
+  const viewMatches = () => {
+    onClose();
+    onOpenMatch?.();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <section
+        ref={ref}
+        className="modal candidate-lead-details-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header>
+          <div className="candidate-lead-drawer-title">
+            <PersonInitialsAvatar name={candidate.profile.name} photoUrl={candidate.profile.photoUrl} />
+            <div>
+              <h2 id={titleId}>{candidate.profile.name}</h2>
+              {candidateRole && <p>{candidateRole}</p>}
+            </div>
+          </div>
+          <div className="modal-header-actions">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Close candidate details"
+              title="Close"
+              onClick={onClose}
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <div className="candidate-lead-drawer-body">
+          <div className="candidate-profile-details candidate-details-structured has-resume candidate-lead-drawer-content">
+            <div className="candidate-details-main">
+              {skills.length > 0 && (
+                <section className="candidate-detail-section" aria-label="Skills and expertise">
+                  <span className="candidate-detail-label">Skills &amp; expertise</span>
+                  <SkillTagsList skills={skills} />
+                </section>
+              )}
+              <section className="candidate-detail-section" aria-label="Candidate summary">
+                <span className="candidate-detail-label">Candidate summary</span>
+                <p className="agent-ai-summary-copy">
+                  {candidate.profile.headline || "No summary available."}
+                </p>
+              </section>
+              <section className="candidate-detail-section candidate-matched-jobs-section" aria-label="Matched jobs">
+                <div className="candidate-matched-jobs-head">
+                  <span className="candidate-detail-label">Matched jobs</span>
+                  {onOpenMatch && (
+                    <button type="button" className="secondary candidate-view-more-btn" onClick={viewMatches}>
+                      View more
+                    </button>
+                  )}
+                </div>
+                {matchedJobs.length > 0 ? (
+                  <ul className="candidate-matched-jobs-list">
+                    {matchedJobs.map((job) => (
+                      <li key={job.id}>
+                        <div className="candidate-matched-job-copy">
+                          <strong>{job.title}</strong>
+                          {job.company && <span>{job.company}</span>}
+                        </div>
+                        <span className={"candidate-match-badge is-" + job.status.toLowerCase()}>{job.status}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">No matched confirmed jobs yet.</p>
+                )}
+              </section>
+            </div>
+            <div className="candidate-details-resume">
+              <div className="candidate-profile-preview-box">
+                <span className="candidate-detail-label">Profile preview</span>
+                <div className="candidate-profile-preview-placeholder">
+                  <LinkedInIcon size={24} />
+                  <span>LinkedIn profile preview</span>
+                </div>
+                {candidate.profile.sourceUrl && (
+                  <a
+                    className="primary candidate-profile-preview-link"
+                    href={candidate.profile.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <LinkedInIcon size={15} /> Open LinkedIn profile
+                  </a>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   );
 }
 

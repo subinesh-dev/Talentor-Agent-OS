@@ -619,6 +619,9 @@ tbody tr:last-child td {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   cursor: pointer;
 }
+.candidate-lead-row {
+  cursor: default;
+}
 .candidate-row-end {
   display: inline-flex;
   align-items: center;
@@ -1973,6 +1976,25 @@ a:focus-visible {
   }
   .job-details-drawer .match-meta-links { grid-column: 1; }
 }
+.modal.candidate-lead-details-drawer { width: min(680px, 100vw); }
+.candidate-lead-details-drawer > header { align-items: flex-start; }
+.candidate-lead-drawer-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.candidate-lead-drawer-title > div { min-width: 0; }
+.candidate-lead-drawer-title h2 { overflow-wrap: anywhere; }
+.candidate-lead-drawer-title p { margin: 5px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.candidate-lead-details-drawer .candidate-details-structured.has-resume {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+.candidate-lead-details-drawer .candidate-profile-preview-placeholder { min-height: 120px; }
+:root[data-talent-theme] .modal.candidate-lead-details-drawer a.candidate-profile-preview-link { color: var(--accent-ink); }
 .match-gemini-panel { margin-top: 12px; padding: 16px; border: 1px solid var(--line); border-radius: var(--ui-corner-radius); background: #f4f6f8; }
 .match-refresh.secondary { display: inline-grid; place-items: center; flex: 0 0 44px; width: 44px; min-height: 44px; padding: 0; }
 .match-job-actions button[aria-expanded="true"] { background: #deebf4; color: #192d40; }
