@@ -473,11 +473,28 @@ function App() {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [settingsOpen, talentThemeOpen]);
-  const refresh = async () => {
-    const me = await api("/me");
-    if (me.role === "client") return;
-    const d = await api("/workspace");
-    setData(d);
+  const refreshInFlight = useRef<Promise<void> | null>(null);
+  const refresh = (force = false, role: string | undefined = user?.role): Promise<void> => {
+    const inFlight = refreshInFlight.current;
+    if (inFlight) {
+      if (!force) return inFlight;
+      return inFlight.catch(() => undefined).then(() => refresh(false, role));
+    }
+    const request = (async () => {
+      if (role === "client") return;
+      const d = await api("/workspace");
+      setData(d);
+    })();
+    refreshInFlight.current = request;
+    request.then(
+      () => {
+        if (refreshInFlight.current === request) refreshInFlight.current = null;
+      },
+      () => {
+        if (refreshInFlight.current === request) refreshInFlight.current = null;
+      },
+    );
+    return request;
   };
   const workspaceStarted = useRef(false);
   const onWorkspaceError = (error: unknown) => {
@@ -496,8 +513,10 @@ function App() {
     }).then(u => {
       setSignInRequired(false);
       setUser(u);
-      const metrics = u.role === "client" ? Promise.resolve() : api("/discovery/metrics").then(result => { if (isMetrics(result)) setInitialMetrics(result); }).catch(() => {});
-      return Promise.all([refresh(), metrics]);
+      if (u.role !== "client") {
+        void api("/discovery/metrics").then(result => { if (isMetrics(result)) setInitialMetrics(result); }).catch(() => {});
+      }
+      return refresh(false, u.role);
     }).catch(onWorkspaceError).finally(() => setLoading(false));
   };
   useEffect(() => {
@@ -507,17 +526,31 @@ function App() {
   }, []);
   useEffect(() => {
     if (!user) return;
-    const timer = setInterval(() => {
-      refresh().catch(onWorkspaceError);
-    }, 2500);
-    return () => clearInterval(timer);
+    let active = true;
+    let timer = 0;
+    const poll = async () => {
+      if (!active) return;
+      if (!document.hidden) {
+        try {
+          await refresh();
+        } catch (error) {
+          if (active) onWorkspaceError(error);
+        }
+      }
+      if (active) timer = window.setTimeout(() => void poll(), 15000);
+    };
+    timer = window.setTimeout(() => void poll(), 15000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [user]);
   const act = async (fn: () => Promise<any>, success = "Saved") => {
     setBusy(true);
     setError("");
     try {
       await fn();
-      await refresh();
+      await refresh(true);
       setNotice(success);
       return true;
     } catch (e) {
@@ -1150,7 +1183,7 @@ function App() {
                     onDetails={(record) => {setSelected(record);setModal("record");}}
                     onMove={async (record) => {
                       await api("/discovery/jobs/" + encodeURIComponent(record.id) + "/confirm", "POST", {});
-                      await refresh();
+                      await refresh(true);
                     }}
                   />
                 ) : workflow === "jobs" && tab === "Clients" ? (
@@ -2109,7 +2142,8 @@ function RecordDetail({
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(
+const root = createRoot(document.getElementById("root")!);
+root.render(
   <React.StrictMode>
     {location.pathname === "/apply" ? (
       <Application />
@@ -2118,4 +2152,7 @@ createRoot(document.getElementById("root")!).render(
     )}
   </React.StrictMode>,
 );
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => root.unmount());
+}
 

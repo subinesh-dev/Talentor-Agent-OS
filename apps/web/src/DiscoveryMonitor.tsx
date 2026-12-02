@@ -164,12 +164,15 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
   const [outreachMedium,setOutreachMedium]=useState<"email"|"chat">("email");
   const jobsUrl = "/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: view === "verification" ? "verification" : "all" }).toString();
   const [jobListStatus, setJobListStatus] = useState<{ url: string; error?: string }>();
-  const jobRequest = useRef({ url: "", sequence: 0 });
+  const jobRequest = useRef({ url: "", sequence: 0, pendingUrl: "" });
+  const lastRefreshTrigger = useRef(refreshTrigger);
   const jobListError = jobListStatus?.url === jobsUrl ? jobListStatus.error : undefined;
   const jobListLoading = jobListStatus?.url !== jobsUrl;
-  const loadJobs = useCallback(async () => {
+  const loadJobs = useCallback(async (force = false) => {
     if (jobRequest.current.url !== jobsUrl) return;
+    if (!force && jobRequest.current.pendingUrl === jobsUrl) return;
     const sequence = ++jobRequest.current.sequence;
+    jobRequest.current.pendingUrl = jobsUrl;
     try {
       const result = await api(jobsUrl);
       if (sequence !== jobRequest.current.sequence) return;
@@ -208,25 +211,24 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
       const error = cause instanceof Error ? cause.message : "Could not load jobs.";
       setJobListStatus({ url: jobsUrl, error });
       onJobCount?.(null);
+    } finally {
+      if (sequence === jobRequest.current.sequence) jobRequest.current.pendingUrl = "";
     }
   }, [api, filters, jobsUrl, onJobCount, view]);
   useEffect(() => {
     if (view === "monitor") return;
+    const queryChanged = jobRequest.current.url !== jobsUrl;
     jobRequest.current.url = jobsUrl;
-    void loadJobs();
+    if (queryChanged) void loadJobs();
     const timer = window.setInterval(() => {
       if (!document.hidden) void loadJobs();
     }, 30000);
-    return () => {
-      jobRequest.current.url = "";
-      jobRequest.current.sequence++;
-      window.clearInterval(timer);
-    };
+    return () => window.clearInterval(timer);
   }, [jobsUrl, loadJobs, view]);
   useEffect(() => {
-    if (view !== "monitor" && refreshTrigger !== undefined) {
-      void loadJobs();
-    }
+    const changed = lastRefreshTrigger.current !== refreshTrigger;
+    lastRefreshTrigger.current = refreshTrigger;
+    if (view !== "monitor" && changed) void loadJobs(true);
   }, [refreshTrigger, loadJobs, view]);
   const openReviewModal = (p: any) => { setSelected(p); setDraft({ ...p.data, requirements: Array.isArray(p.data.requirements) ? p.data.requirements : [] }); setDescExpanded(false); };
   const openJob = (p: any) => { if (p.kind === "record") { onRecord?.(p); return; } openReviewModal(p); };
@@ -344,12 +346,15 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
   }, []);
 
   const load = async () => {
-    const d = await api("/discovery");
-    if (d.monitor) setData(d);
-    await loadJobs();
+    if (view === "monitor") {
+      const d = await api("/discovery");
+      if (d.monitor) setData(d);
+    }
+    await loadJobs(true);
   };
 
   useEffect(() => {
+    if (view !== "monitor") return;
     let active = true;
     let refreshing = false,
       ticks = 0;
@@ -375,7 +380,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
       active = false;
       clearInterval(t);
     };
-  }, [api]);
+  }, [api, view]);
 
   const act = async (fn: () => Promise<any>) => {
     setBusy(true);
@@ -973,7 +978,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                                       await api("/discovery/jobs/" + p.id + "/verification", "POST");
                                     }
                                     await saved();
-                                    await loadJobs();
+                                    await loadJobs(true);
                                   })
                                 }
                               >
@@ -1010,7 +1015,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                       </div>
                     )}
 
-                    {view === "verification" && expandedJobId === p.id && <RecruiterOutreach key={p.id+outreachMedium} job={p} medium={outreachMedium} api={api} onConfirm={async()=>{await api("/discovery/jobs/"+p.id+"/confirm","POST",{});setExpandedJobId(null);await saved();await loadJobs();}} />}
+                    {view === "verification" && expandedJobId === p.id && <RecruiterOutreach key={p.id+outreachMedium} job={p} medium={outreachMedium} api={api} onConfirm={async()=>{await api("/discovery/jobs/"+p.id+"/confirm","POST",{});setExpandedJobId(null);await saved();await loadJobs(true);}} />}
 
                   </div>
                 ))}
@@ -1083,7 +1088,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                           }
                           setSelected(null);
                           await saved();
-                          await loadJobs();
+                          await loadJobs(true);
                         });
                       }}
                     >

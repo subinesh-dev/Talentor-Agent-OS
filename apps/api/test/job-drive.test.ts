@@ -65,11 +65,15 @@ test("Drive job PDFs go directly to Jobs without duplicate imports", async (t) =
 
   const results = await listDiscoveryJobs(db, { stage: "all", provider: "drive" });
   assert.equal(results.total, 1);
+  assert.equal("total_count" in results.jobs[0], false);
   assert.equal(results.jobs[0].data.title, "Platform Engineer");
   assert.equal(results.jobs[0].data.company, "Example Labs");
   assert.equal(results.jobs[0].data.location, "Singapore");
   assert.equal(results.jobs[0].data.vacancyConfirmed, true);
   assert.equal(results.jobs[0].data.workflowStage, "confirmed");
+  const emptyPage = await listDiscoveryJobs(db, { stage: "all", provider: "drive", page: 2 });
+  assert.equal(emptyPage.total, 1);
+  assert.deepEqual(emptyPage.jobs, []);
   assert.equal((await listDiscoveryJobs(db, { stage: "discovered", provider: "drive" })).total, 0);
   assert.equal((await discoveryMetrics(db)).counts.confirmed, 1);
   assert.deepEqual((await discoveryMetrics(db)).sources, [{ source: "Google Drive", count: 1 }]);
