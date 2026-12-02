@@ -15,7 +15,7 @@ import { mergePlacementRecords, setLocalPlacementPassed } from "./agent-placemen
 import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./CandidateAiSummary";
 import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
 import { LinkedInEvidence } from "./TalentSourcing";
-import { deriveMatchedJobs, SkillTagsList } from "./CandidateRecords";
+import { SkillTagsList } from "./CandidateRecords";
 import { JobDetailsDrawer } from "./MatchRecords";
 import { jobBasicDetails, candidateNeedSummary } from "./DiscoveryMonitor";
 import "./agent-match.css";
@@ -81,6 +81,47 @@ type LinkedInMatch = {
     checks: Parameters<typeof LinkedInEvidence>[0]["checks"];
   };
 };
+
+const linkedInEvidenceListFormat = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+
+function linkedInCandidateSummary(
+  profile: LinkedInMatch["profile"],
+  assessment: LinkedInMatch["assessment"],
+  jobLabel: string,
+) {
+  const sentences: string[] = [];
+  const headline = profile.headline.trim().replace(/^[\s\-–—]+/u, "").replace(/^at\s+/iu, "");
+  if (headline) sentences.push(headline.endsWith(".") ? headline : headline + ".");
+  if (profile.location?.trim()) sentences.push(`Based in ${profile.location.trim()}.`);
+
+  const { required, supportedRequired, preferred, supportedPreferred } = assessment.coverage;
+  const criteriaCount = required + preferred;
+  if (criteriaCount) {
+    sentences.push(
+      `For ${jobLabel}, profile evidence supports ${supportedRequired} of ${required} required and ${supportedPreferred} of ${preferred} preferred criteria.`,
+    );
+  } else {
+    sentences.push(`No scorecard criteria are available yet for ${jobLabel}, so fit cannot be assessed.`);
+  }
+
+  const statusCounts = [
+    assessment.checks.filter(({ verdict }) => verdict === "partial").length,
+    assessment.checks.filter(({ verdict }) => verdict === "not_found").length,
+    assessment.checks.filter(({ verdict }) => verdict === "unassessable").length,
+  ];
+  const statusSummary = [
+    statusCounts[0] > 0 && `${statusCounts[0]} partial`,
+    statusCounts[1] > 0 && `${statusCounts[1]} not found`,
+    statusCounts[2] > 0 && `${statusCounts[2]} needing follow-up`,
+  ].filter((status): status is string => Boolean(status));
+  if (statusSummary.length) {
+    sentences.push(`Evidence review: ${linkedInEvidenceListFormat.format(statusSummary)}.`);
+  } else if (criteriaCount && !assessment.checks.length) {
+    sentences.push("Criterion-level evidence is not available yet.");
+  }
+  if (!sentences.length) sentences.push("No summary or scorecard evidence is available from this profile yet.");
+  return sentences.join(" ");
+}
 type AgentResponse = {
   jobId: string;
   state: "needs_scorecard" | "ready" | "queued" | "running" | "retrying";
@@ -828,6 +869,31 @@ function JobAgentReview({
                 ? "Open to work"
                 : profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
               const overallScore = computeLinkedInScore(assessment.checks);
+              const summaryCriteria = assessment.checks.map(
+                ({ criterion, score, priority, verdict, matchedSkills }) => ({
+                  criterion,
+                  score: score ?? null,
+                  priority,
+                  verdict,
+                  matchedSkills,
+                }),
+              );
+              const partialRequired = assessment.checks.filter(
+                ({ priority, verdict }) => priority === "must" && verdict === "partial",
+              ).length;
+              const hasPartialEvidence = assessment.checks.some(
+                ({ verdict }) => verdict === "partial",
+              );
+              const fit = required > 0 && assessment.coverage.supportedRequired === required
+                ? "required_covered"
+                : assessment.coverage.supportedRequired > 0 || hasPartialEvidence
+                  ? "partial_fit"
+                  : assessment.coverage.supportedPreferred > 0
+                    ? "preferred_only"
+                    : "limited_evidence";
+              const matchedCount =
+                assessment.coverage.supportedRequired + assessment.coverage.supportedPreferred;
+              const totalCount = required + preferred;
               const placementKey = "linkedin:" + source_id;
               const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
               return (
@@ -919,41 +985,12 @@ function JobAgentReview({
                                 <SkillTagsList skills={profile.skills} />
                               </section>
                             ) : null}
-                            {profile.headline && (
-                              <section className="candidate-detail-section" aria-label="Candidate summary">
-                                <span className="candidate-detail-label">Candidate summary</span>
-                                <p className="agent-ai-summary-copy">{profile.headline}</p>
-                              </section>
-                            )}
-                            {(() => {
-                              const matchedJobs = deriveMatchedJobs(
-                                undefined,
-                                profile.name,
-                                profile.skills ?? [],
-                                records,
-                                false,
-                              );
-                              return (
-                                <section className="candidate-detail-section candidate-matched-jobs-section" aria-label="Matched jobs">
-                                  <span className="candidate-detail-label">Matched jobs</span>
-                                  {matchedJobs.length ? (
-                                    <ul className="candidate-matched-jobs-list">
-                                      {matchedJobs.map((matchedJob) => (
-                                        <li key={matchedJob.id}>
-                                          <div className="candidate-matched-job-copy">
-                                            <strong>{matchedJob.title}</strong>
-                                            {matchedJob.company && <span>{matchedJob.company}</span>}
-                                          </div>
-                                          <span className={"candidate-match-badge is-" + matchedJob.status.toLowerCase()}>{matchedJob.status}</span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  ) : (
-                                    <p className="muted">No matched confirmed jobs yet.</p>
-                                  )}
-                                </section>
-                              );
-                            })()}
+                            <section className="candidate-detail-section" aria-label="Candidate summary">
+                              <span className="candidate-detail-label">Candidate summary</span>
+                              <p className="agent-ai-summary-copy">
+                                {linkedInCandidateSummary(profile, assessment, jobLabel)}
+                              </p>
+                            </section>
                           </div>
                           <div className="candidate-details-resume">
                             <div className="candidate-profile-preview-box">
@@ -962,13 +999,23 @@ function JobAgentReview({
                                 <LinkedInIcon size={24} />
                                 <span>LinkedIn profile preview</span>
                               </div>
-                              {profile.sourceUrl && (
-                                <a className="primary candidate-profile-preview-link" href={profile.sourceUrl} target="_blank" rel="noreferrer">
-                                  Open LinkedIn profile
-                                </a>
-                              )}
                             </div>
                           </div>
+                          <section className="candidate-detail-section candidate-profile-fit-section" aria-label="Capability profile">
+                            <CandidateAiSummary
+                              candidateName={profile.name}
+                              jobLabel={jobLabel}
+                              scoreOutOf10={overallScore}
+                              matchedCount={matchedCount}
+                              totalCount={totalCount}
+                              summary={{ fit, partialRequired, skills: profile.skills ?? [] }}
+                              coverage={assessment.coverage}
+                              criteria={summaryCriteria}
+                              evidenceType="profile"
+                              showHeader={false}
+                              showSummary={false}
+                            />
+                          </section>
                         </div>
                         <LinkedInEvidence checks={assessment.checks} />
                       </>

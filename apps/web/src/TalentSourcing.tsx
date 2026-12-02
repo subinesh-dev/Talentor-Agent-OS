@@ -76,7 +76,15 @@ type Result = {
   assessment: {
     recommended: boolean;
     coverage: { required: number; supportedRequired: number; preferred: number; supportedPreferred: number };
-    checks: { criterion: string; priority?: "must" | "nice"; verdict: string; reason?: string; references: { section: string; text: string; url: string }[] }[];
+    checks: {
+      criterion: string;
+      priority?: "must" | "nice";
+      verdict: "supported" | "partial" | "not_found" | "unassessable";
+      score?: number | null;
+      matchedSkills?: string[];
+      reason?: string;
+      references: { section: string; text: string; url: string }[];
+    }[];
   };
 };
 

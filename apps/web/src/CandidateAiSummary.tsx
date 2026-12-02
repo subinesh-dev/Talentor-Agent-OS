@@ -18,6 +18,7 @@ type Props = {
   criteria: SummaryCriterion[];
   summary?: { fit: keyof typeof fitLabels; partialRequired: number; skills: string[] };
   coverage?: { required: number; supportedRequired: number; preferred: number; supportedPreferred: number };
+  evidenceType?: "resume" | "profile";
   showHeader?: boolean;
   showSummary?: boolean;
 };
@@ -147,7 +148,7 @@ function CapabilityRadar({ axes }: { axes: SummaryCriterion[] }) {
   );
 }
 
-function ReadinessGauge({ score }: { score: number }) {
+function ReadinessGauge({ score, evidenceLabel }: { score: number; evidenceLabel: string }) {
   const clamped = Math.max(0, Math.min(10, score));
   const cx = 110;
   const cy = 96;
@@ -167,7 +168,7 @@ function ReadinessGauge({ score }: { score: number }) {
 
   return (
     <div className="ai-gauge-wrap">
-      <svg viewBox="0 0 220 120" className="ai-gauge-svg" role="img" aria-label={`CV evidence score ${clamped.toFixed(1)} out of 10`}>
+      <svg viewBox="0 0 220 120" className="ai-gauge-svg" role="img" aria-label={`${evidenceLabel} evidence score ${clamped.toFixed(1)} out of 10`}>
         <path d={arc(180, 238)} className="ai-gauge-arc is-red" />
         <path d={arc(240, 298)} className="ai-gauge-arc is-amber" />
         <path d={arc(300, 360)} className="ai-gauge-arc is-green" />
@@ -181,7 +182,7 @@ function ReadinessGauge({ score }: { score: number }) {
         <strong>{clamped.toFixed(1)}</strong>
         <span>/ 10</span>
       </div>
-      <p className="ai-gauge-caption">CV evidence score</p>
+      <p className="ai-gauge-caption">{evidenceLabel} evidence score</p>
     </div>
   );
 }
@@ -194,6 +195,7 @@ export function CandidateAiSummary({
   criteria,
   summary,
   coverage,
+  evidenceType = "resume",
   jobLabel,
   showHeader = true,
   showSummary = true,
@@ -202,6 +204,7 @@ export function CandidateAiSummary({
   const manual = !coverage && scoreOutOf10 != null;
   const fit = summary ? fitLabels[summary.fit] : manual ? manualReadiness(scoreOutOf10) : undefined;
   const paragraph = jobFitSummary({ jobLabel, coverage, criteria, summary });
+  const evidenceLabel = evidenceType === "profile" ? "Profile" : "CV";
 
   return (
     <section className="agent-ai-summary-card" aria-label="Match Evidence summary">
@@ -245,10 +248,10 @@ export function CandidateAiSummary({
 
         <div className="agent-ai-subcard">
           <div className="agent-ai-subcard-head">
-            <span>{manual ? "Match readiness" : "Résumé fit"}</span>
+            <span>{manual ? "Match readiness" : evidenceType === "profile" ? "Profile fit" : "Résumé fit"}</span>
             {fit && <span className={`agent-ai-readiness-pill is-${fit.tone}`}>{fit.text}</span>}
           </div>
-          {scoreOutOf10 != null && <ReadinessGauge score={scoreOutOf10} />}
+          {scoreOutOf10 != null && <ReadinessGauge score={scoreOutOf10} evidenceLabel={evidenceLabel} />}
         </div>
       </div>
     </section>
