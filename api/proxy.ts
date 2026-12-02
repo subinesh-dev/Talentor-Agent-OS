@@ -1,4 +1,5 @@
 import { hostedApi } from "../apps/api/src/hosted.js";
+import { backendMode } from "../apps/api/src/backend-mode.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 // Same-origin API entry: either relay to a persistent backend or handle requests with external PostgreSQL.
 // Persistent workers never run inside this request function.
@@ -25,10 +26,14 @@ export default async function proxy(
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ error }));
   };
-  if (process.env.TALENTOR_HOSTED_API === "true" && process.env.TALENTOR_BACKEND_ORIGIN) {
-    return json(503, "Choose either TALENTOR_HOSTED_API or TALENTOR_BACKEND_ORIGIN, not both.");
+  const mode = backendMode();
+  if (mode === "invalid") {
+    return json(
+      503,
+      "Invalid backend selection. Set TALENTOR_BACKEND_MODE to instabox or vercel.",
+    );
   }
-  if (process.env.TALENTOR_HOSTED_API === "true") {
+  if (mode === "vercel") {
     const incoming = new URL(req.url || "", "https://proxy.invalid");
     const route = incoming.searchParams.get("route") || "";
     if (
@@ -61,7 +66,7 @@ export default async function proxy(
   } catch {
     return json(
       503,
-      "Backend connection is not configured. Set TALENTOR_BACKEND_ORIGIN to your persistent HTTPS backend origin in Vercel, then redeploy.",
+      "Instabox is selected but its backend origin is not configured. Set TALENTOR_BACKEND_ORIGIN to the persistent HTTPS backend origin in Vercel, then redeploy.",
     );
   }
   const incoming = new URL(req.url || "", "https://proxy.invalid");

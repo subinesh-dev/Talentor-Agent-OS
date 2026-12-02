@@ -56,7 +56,7 @@
       "command": [
         "sh",
         "-c",
-        "export TALENTOR_PERSISTENT_BACKEND=true TALENTOR_VERCEL_DAEMON_RUNTIME=true WORKER_ENABLED=true; export AI_PROVIDER=\"${TALENTOR_DAEMON_AI_PROVIDER:-$AI_PROVIDER}\"; exec node apps/api/dist/worker-main.js"
+        "export TALENTOR_PERSISTENT_BACKEND=true TALENTOR_VERCEL_DAEMON_RUNTIME=true; if [ \"${TALENTOR_BACKEND_MODE:-vercel}\" = \"vercel\" ]; then export WORKER_ENABLED=true; else export WORKER_ENABLED=false; fi; export AI_PROVIDER=\"${TALENTOR_DAEMON_AI_PROVIDER:-$AI_PROVIDER}\"; exec node apps/api/dist/worker-main.js"
       ],
       "instances": {
         "iad1": 1
