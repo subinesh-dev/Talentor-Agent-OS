@@ -663,17 +663,7 @@ export function LinkedInCandidatesList({
           <li
             className="workspace-record-row candidate-record-row agent-result-row"
             key={candidate.source_id}
-            role="button"
-            tabIndex={0}
-            aria-expanded={expanded}
-            aria-label={(expanded ? "Hide details for " : "View details for ") + candidate.profile.name}
             onClick={() => setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id))}
-            onKeyDown={(event) => {
-              if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
-                event.preventDefault();
-                setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id));
-              }
-            }}
           >
             <div className="list-card-lead">
               <PersonInitialsAvatar name={candidate.profile.name} photoUrl={candidate.profile.photoUrl} />
@@ -714,7 +704,22 @@ export function LinkedInCandidatesList({
                   {pitchedIds?.has(candidate.source_id) ? "Pitched" : "Pitch"}
                 </button>
               )}
-              <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
+              <button
+                type="button"
+                className="secondary candidate-view-details-btn"
+                aria-expanded={expanded}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id));
+                }}
+              >
+                {expanded ? "Hide details" : "View details"}
+                <CaretDown
+                  size={16}
+                  className={"candidate-row-caret" + (expanded ? " is-open" : "")}
+                  aria-hidden="true"
+                />
+              </button>
             </div>
             {expanded && (
               <div className="agent-match-evidence candidate-profile-details candidate-details-structured has-resume" onClick={(event) => event.stopPropagation()}>

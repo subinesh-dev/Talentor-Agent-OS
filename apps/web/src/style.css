@@ -624,6 +624,11 @@ tbody tr:last-child td {
   align-items: center;
   gap: 10px;
 }
+.candidate-view-details-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .candidate-row-caret {
   flex-shrink: 0;
   color: var(--muted);
