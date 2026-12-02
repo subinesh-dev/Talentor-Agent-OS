@@ -59,7 +59,11 @@ test("persistent coordinator runs compiled maintenance graphs without external s
     throw new Error("The direct maintenance graph must not call an external service while idle.");
   };
 
-  const query = async <T = unknown>() => ({ rows: [] as T[] });
+  let taskQueueClaims = 0;
+  const query = async <T = unknown>(sql = "") => {
+    if (sql.startsWith("UPDATE tasks SET status=CASE WHEN attempts>=3")) taskQueueClaims++;
+    return { rows: [] as T[] };
+  };
   const db: Database = {
     mode: "embedded",
     query,
@@ -69,4 +73,5 @@ test("persistent coordinator runs compiled maintenance graphs without external s
 
   const result = await buildAgentWorkerGraph(db).invoke({ scheduleMode: "maintenance" });
   assert.equal(result.completed, true);
+  assert.equal(taskQueueClaims, 0, "the SQL worker owns persistent queue polling");
 });

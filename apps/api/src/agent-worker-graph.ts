@@ -49,8 +49,11 @@ export function buildAgentWorkerGraph(database?: Database) {
     return { steps };
   })
   .addNode("process_recruitment_queue", async () => {
+    if (database) {
+      return { steps: { recruitment_queue: "completed" as const } };
+    }
     const { steps } = await runStep("recruitment_queue", async () =>
-      tick(database ?? await agentDatabase()));
+      tick(await agentDatabase()));
     return { steps };
   })
   .addNode("run_job_post_drafting", async () => {
