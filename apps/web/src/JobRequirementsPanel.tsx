@@ -110,7 +110,6 @@ export function JobRequirementsPanel({
       text,
     })),
   ];
-  const remaining = Math.max(0, 12 - items.length);
 
   const saveCriteria = async (mustHaves: string[], niceToHaves: string[]) => {
     setSaving(true);
@@ -194,11 +193,6 @@ export function JobRequirementsPanel({
         {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
       </p>
       {targetingBar}
-      <small className="muted agent-req-hint">
-        {remaining > 0
-          ? `You can add ${remaining} more requirement${remaining === 1 ? "" : "s"} · Click any tag to edit`
-          : "Maximum 12 requirements reached · Click any tag to edit or remove"}
-      </small>
       {error && (
         <p className="error" role="alert">
           {error}

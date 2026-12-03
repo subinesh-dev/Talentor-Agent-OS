@@ -1,4 +1,3 @@
-import { useEffect as useSourceEffect, useState as useSourceState } from "react";
 import {
   CaretDown,
   CaretLeft,
@@ -7,12 +6,10 @@ import {
   MagnifyingGlass,
   FileText,
   EnvelopeSimple,
-  PencilSimple,
   Phone,
-  X,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AgentAvatar, LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
 import { api, apiUrl } from "./api";
 import { ResumePreviewCard } from "./CandidateAiSummary";
 import type { TalentStage } from "./workspace-routes";
@@ -309,9 +306,12 @@ function CandidateProfileDetails({
   void role;
   void phone;
   void email;
+  void profileUrl;
+  void records;
+  void isPitched;
+  void onOpenMatch;
   const candidateId = record?.id as string | undefined;
   const hasResume = Boolean(resumeUrl);
-  const linkedInUrl = profileUrl ?? extractLinkedInUrl(record?.data);
   const [details, setDetails] = useState<{ id: string; text: string }>();
   useEffect(() => {
     if (!candidateId || !hasResume) return;
@@ -324,10 +324,42 @@ function CandidateProfileDetails({
     return () => { active = false; };
   }, [candidateId, hasResume]);
   const { summary, skills } = parseCandidateProfile(excerpt, record, details?.id === candidateId ? details?.text : undefined);
-  const matchedJobs = deriveMatchedJobs(candidateId, name, skills, records ?? [], Boolean(isPitched));
+  const data = record?.data ?? {};
+  const headline =
+    (typeof data.headline === "string" && data.headline.trim()) ||
+    (typeof data.role === "string" && data.role.trim()) ||
+    summary;
+  const locationText =
+    [data.city, data.state, data.country]
+      .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
+      .join(", ") ||
+    (typeof data.location === "string" ? data.location.trim() : "");
+  const evidence = Array.isArray(data.evidence)
+    ? (data.evidence as Array<{ section?: string; text?: string }>)
+    : [];
+  const sectionTexts = (section: string) =>
+    evidence
+      .filter(
+        (item) =>
+          item?.section?.toLowerCase() === section.toLowerCase() &&
+          typeof item.text === "string" &&
+          Boolean(item.text.trim()),
+      )
+      .map((item) => item.text!.trim());
+  const aboutItems =
+    typeof data.about === "string" && data.about.trim()
+      ? [data.about.trim()]
+      : sectionTexts("About");
+  const experienceItems = sectionTexts("experience").length
+    ? sectionTexts("experience")
+    : typeof data.experience === "string" && data.experience.trim()
+      ? [data.experience.trim()]
+      : [];
+  const educationItems = sectionTexts("education");
+  const projectItems = sectionTexts("projects");
 
   return (
-    <div className="agent-match-evidence candidate-profile-details candidate-details-structured has-resume" onClick={(event) => event.stopPropagation()}>
+    <div className={"agent-match-evidence candidate-profile-details candidate-details-structured" + (resumeUrl ? " has-resume" : "")} onClick={(event) => event.stopPropagation()}>
       <div className="candidate-details-main">
         {skills.length > 0 && (
           <section className="candidate-detail-section" aria-label="Skills and expertise">
@@ -335,59 +367,62 @@ function CandidateProfileDetails({
             <SkillTagsList skills={skills} />
           </section>
         )}
-        <section className="candidate-detail-section" aria-label="Candidate summary">
-          <span className="candidate-detail-label">Candidate summary</span>
-          <p className="agent-ai-summary-copy">{summary}</p>
-        </section>
-        <section className="candidate-detail-section candidate-matched-jobs-section" aria-label="Matched jobs">
-          <div className="candidate-matched-jobs-head">
-            <span className="candidate-detail-label">Matched jobs</span>
-            {onOpenMatch && (
-              <button type="button" className="secondary candidate-view-more-btn" onClick={onOpenMatch}>
-                View more
-              </button>
-            )}
-          </div>
-          {matchedJobs.length > 0 ? (
-            <ul className="candidate-matched-jobs-list">
-              {matchedJobs.map((job) => (
-                <li key={job.id}>
-                  <div className="candidate-matched-job-copy">
-                    <strong>{job.title}</strong>
-                    {job.company && <span>{job.company}</span>}
-                  </div>
-                  <span className={"candidate-match-badge is-" + job.status.toLowerCase()}>{job.status}</span>
-                </li>
+        {headline && (
+          <section className="candidate-detail-section" aria-label="Headline">
+            <span className="candidate-detail-label">Headline</span>
+            <p className="agent-ai-summary-copy">{headline}</p>
+          </section>
+        )}
+        {locationText && (
+          <section className="candidate-detail-section" aria-label="Location">
+            <span className="candidate-detail-label">Location</span>
+            <p className="agent-ai-summary-copy">{locationText}</p>
+          </section>
+        )}
+        {aboutItems.length > 0 && (
+          <section className="candidate-detail-section" aria-label="About">
+            <span className="candidate-detail-label">About</span>
+            {aboutItems.map((text, index) => (
+              <p key={index} className="agent-ai-summary-copy">{text}</p>
+            ))}
+          </section>
+        )}
+        {experienceItems.length > 0 && (
+          <section className="candidate-detail-section" aria-label="Experience">
+            <span className="candidate-detail-label">Experience</span>
+            <ul className="candidate-evidence-list">
+              {experienceItems.map((text, index) => (
+                <li key={index}>{text}</li>
               ))}
             </ul>
-          ) : (
-            <p className="muted">No matched confirmed jobs yet.</p>
-          )}
-        </section>
-      </div>
-      <div className="candidate-details-resume">
-        {resumeUrl ? (
-          <ResumePreviewCard candidateName={name} fileName={filename} url={resumeUrl} />
-        ) : (
-          <div className="candidate-profile-preview-box">
-            <span className="candidate-detail-label">Profile preview</span>
-            <div className="candidate-profile-preview-placeholder">
-              <LinkedInIcon size={24} />
-              <span>LinkedIn profile preview</span>
-            </div>
-            {linkedInUrl && (
-              <a
-                className="primary candidate-profile-preview-link"
-                href={linkedInUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <LinkedInIcon size={15} /> Open LinkedIn profile
-              </a>
-            )}
-          </div>
+          </section>
+        )}
+        {educationItems.length > 0 && (
+          <section className="candidate-detail-section" aria-label="Education">
+            <span className="candidate-detail-label">Education</span>
+            <ul className="candidate-evidence-list">
+              {educationItems.map((text, index) => (
+                <li key={index}>{text}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {projectItems.length > 0 && (
+          <section className="candidate-detail-section" aria-label="Projects">
+            <span className="candidate-detail-label">Projects</span>
+            <ul className="candidate-evidence-list">
+              {projectItems.map((text, index) => (
+                <li key={index}>{text}</li>
+              ))}
+            </ul>
+          </section>
         )}
       </div>
+      {resumeUrl && (
+        <div className="candidate-details-resume">
+          <ResumePreviewCard candidateName={name} fileName={filename} url={resumeUrl} />
+        </div>
+      )}
     </div>
   );
 }
@@ -480,137 +515,6 @@ type PitchCandidate = {
   source: "drive" | "api";
 };
 
-const TALENT_PITCH_KEY = "talentor.talent.pitchCandidates.v2";
-const TALENT_PITCH_DRAFTS_KEY = "talentor.talent.pitchDrafts";
-
-function readPitchCandidates(): PitchCandidate[] {
-  try {
-    localStorage.removeItem("talentor.talent.pitchCandidates");
-    const raw = JSON.parse(localStorage.getItem(TALENT_PITCH_KEY) || "[]");
-    return Array.isArray(raw) ? raw : [];
-  } catch {
-    return [];
-  }
-}
-
-function CandidateOutreach({
-  candidate,
-  medium,
-  onDone,
-}: {
-  candidate: PitchCandidate;
-  medium: "email" | "profile";
-  onDone: () => void;
-}) {
-  const storageKey = `${candidate.id}:${medium}`;
-  const defaultSubject = `Opportunity matching your background${candidate.role ? ` (${candidate.role})` : ""}`;
-  const firstName = candidate.name.split(/\s+/)[0] || candidate.name;
-  const defaultText =
-    `Hi ${firstName},\n\n` +
-    `I came across your profile${candidate.role ? ` as ${candidate.role}` : ""}${candidate.skillsLine ? ` (${candidate.skillsLine})` : ""} and wanted to reach out regarding a relevant role we are currently hiring for.\n\n` +
-    `Would you be open to a quick 15-minute chat this week to share more details?\n\nBest regards,\nTalentor Recruiting`;
-
-  const [subject, setSubject] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(TALENT_PITCH_DRAFTS_KEY) || "{}");
-      return saved[storageKey]?.subject ?? defaultSubject;
-    } catch {
-      return defaultSubject;
-    }
-  });
-  const [text, setText] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(TALENT_PITCH_DRAFTS_KEY) || "{}");
-      return saved[storageKey]?.text ?? defaultText;
-    } catch {
-      return defaultText;
-    }
-  });
-  const [instruction, setInstruction] = useState("");
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(TALENT_PITCH_DRAFTS_KEY) || "{}");
-      saved[storageKey] = { subject, text };
-      localStorage.setItem(TALENT_PITCH_DRAFTS_KEY, JSON.stringify(saved));
-    } catch {}
-  }, [storageKey, subject, text]);
-
-  function revise(event: React.FormEvent) {
-    event.preventDefault();
-    const q = instruction.trim();
-    if (!q) return;
-    const lower = q.toLowerCase();
-    let next = text.trim();
-    if (lower.includes("short")) {
-      next = `Hi ${firstName},\n\nYour background${candidate.role ? ` in ${candidate.role}` : ""} looks like a strong fit for a role we're hiring for. Open to a brief 15-min chat this week?\n\nBest,\nTalentor`;
-    } else if (lower.includes("formal")) {
-      next = `Dear ${candidate.name},\n\nWe reviewed your profile${candidate.role ? ` (${candidate.role})` : ""} and would like to introduce a relevant opportunity with our client.\n\nPlease let us know your availability for an introductory call.\n\nSincerely,\nTalentor Recruiting`;
-    } else {
-      next = `${next}\n\n(${q})`;
-    }
-    setText(next);
-    setInstruction("");
-    setNotice("Draft updated.");
-  }
-
-  async function openApp() {
-    setError("");
-    try {
-      await navigator.clipboard.writeText(medium === "email" ? `Subject: ${subject}\n\n${text}` : text);
-      let url = "";
-      if (medium === "email" && candidate.email) {
-        url = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(candidate.email)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
-      } else if (candidate.profileUrl) {
-        url = candidate.profileUrl;
-      }
-      if (url) {
-        const link = document.createElement("a");
-        link.href = url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.click();
-      }
-      setNotice("Draft copied. Review it in the opened app before sending.");
-    } catch {
-      setError("Could not copy or open the app. Copy the draft manually.");
-    }
-  }
-
-  return (
-    <section className="recruiter-outreach" aria-label={medium === "email" ? "Candidate email draft" : "Candidate profile message draft"} onClick={(e) => e.stopPropagation()}>
-      <h3>{medium === "email" ? "Email draft" : "Profile message draft"}</h3>
-      {medium === "email" && candidate.email && (
-        <p><strong>To:</strong> {candidate.email}<br /><strong>Subject:</strong> {subject}</p>
-      )}
-      {medium === "profile" && candidate.profileUrl && (
-        <p><strong>Profile:</strong> {candidate.profileUrl}</p>
-      )}
-      <textarea aria-label="Draft" rows={7} value={text} onChange={(e) => setText(e.target.value)} />
-      <form onSubmit={revise} className="outreach-revision">
-        <label className="sr-only" htmlFor={`talent-outreach-${candidate.id}`}>Changes for the drafting agent</label>
-        <input
-          id={`talent-outreach-${candidate.id}`}
-          maxLength={800}
-          value={instruction}
-          onChange={(e) => setInstruction(e.target.value)}
-          placeholder="Ask the drafting agent to shorten it, change the tone, or add a question…"
-        />
-        <button type="submit" className="secondary" disabled={!text.trim() || !instruction.trim()}>Revise draft</button>
-      </form>
-      {error && <p className="error" role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-      <div className="outreach-actions">
-        <button type="button" className="secondary" disabled={!text.trim()} onClick={() => void openApp()}>
-          {medium === "email" ? "Copy & open Gmail" : "Copy & open profile"}
-        </button>
-        <button type="button" className="primary" onClick={onDone}>Done</button>
-      </div>
-    </section>
-  );
-}
 
 export function LinkedInCandidatesList({
   candidates,
@@ -629,8 +533,7 @@ export function LinkedInCandidatesList({
   records?: Row[];
   onOpenMatch?: () => void;
 }) {
-  const [selectedCandidate, setSelectedCandidate] = useState<LinkedInCandidate | null>(null);
-  const closeDetails = useCallback(() => setSelectedCandidate(null), []);
+  const [expandedId, setExpandedId] = useState("");
   if (!loaded) {
     return (
       <div className="empty" role="status">
@@ -646,274 +549,111 @@ export function LinkedInCandidatesList({
     );
   }
   return (
-    <>
-      <ul className="workspace-record-list" aria-label="LinkedIn candidates">
-        {candidates.map((candidate) => {
-          const detailsOpen = selectedCandidate?.source_id === candidate.source_id;
-          const displayName = candidate.profile.name.toUpperCase();
-          const availability = candidate.profile.openToWork === true ? "Open to work" : candidate.profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
-          const skills = Array.isArray(candidate.profile.skills)
-            ? candidate.profile.skills.filter((s) => typeof s === "string" && s.trim())
-            : [];
-          const skillsLine = skills.length > 0
-            ? [
-                ...skills.slice(0, 2),
-                skills.length > 2 ? `+${skills.length - 2} more` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : candidate.profile.headline;
+    <ul className="workspace-record-list" aria-label="LinkedIn candidates">
+      {candidates.map((candidate) => {
+        const expanded = expandedId === candidate.source_id;
+        const displayName = candidate.profile.name.toUpperCase();
+        const skills = Array.isArray(candidate.profile.skills)
+          ? candidate.profile.skills.filter((s) => typeof s === "string" && s.trim())
+          : [];
+        const skillsLine = skills.length > 0
+          ? [
+              ...skills.slice(0, 2),
+              skills.length > 2 ? `+${skills.length - 2} more` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : candidate.profile.headline;
 
-          return (
-            <li
-              className="workspace-record-row candidate-record-row agent-result-row candidate-lead-row"
-              key={candidate.source_id}
-            >
-              <div className="list-card-lead">
-                <PersonInitialsAvatar name={candidate.profile.name} photoUrl={candidate.profile.photoUrl} />
-                <div className="workspace-record-copy">
-                  <strong>{displayName}</strong>
-                  {skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
-                  <small className="candidate-skills-line">{availability}</small>
-                </div>
+        return (
+          <li
+            className="workspace-record-row candidate-record-row agent-result-row"
+            key={candidate.source_id}
+            role="button"
+            tabIndex={0}
+            aria-expanded={expanded}
+            aria-label={(expanded ? "Hide details for " : "View details for ") + candidate.profile.name}
+            onClick={() => setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id))}
+            onKeyDown={(event) => {
+              if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id));
+              }
+            }}
+          >
+            <div className="list-card-lead">
+              <PersonInitialsAvatar
+                name={candidate.profile.name}
+                photoUrl={candidate.profile.photoUrl}
+                openToWork={candidate.profile.openToWork}
+              />
+              <div className="workspace-record-copy">
+                <strong>{displayName}</strong>
+                {skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
               </div>
-              <a
-                className="candidate-resume-link"
-                href={candidate.profile.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <LinkedInIcon size={16} /> LinkedIn profile
-              </a>
-              <div className="candidate-row-end">
-                <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} />
-                {onPitch && (
-                  <button
-                    type="button"
-                    className={pitchedIds?.has(candidate.source_id) ? "secondary" : "primary"}
-                    onClick={() =>
-                      onPitch({
-                        id: candidate.source_id,
-                        name: displayName,
-                        role: [candidate.title, candidate.company].filter(Boolean).join(" · "),
-                        skillsLine,
-                        email: candidate.profile.email,
-                        phone: candidate.profile.phone,
-                        profileUrl: candidate.profile.sourceUrl,
-                        source: "api",
-                      })
-                    }
-                  >
-                    <CheckSquare size={15} aria-hidden="true" />{" "}
-                    {pitchedIds?.has(candidate.source_id) ? "Pitched" : "Pitch"}
-                  </button>
-                )}
+            </div>
+            <a
+              className="candidate-resume-link"
+              href={candidate.profile.sourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <LinkedInIcon size={16} /> LinkedIn profile
+            </a>
+            <div className="candidate-row-end">
+              <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} />
+              {onPitch && (
                 <button
                   type="button"
-                  className="secondary candidate-view-details-btn"
-                  aria-haspopup="dialog"
-                  aria-expanded={detailsOpen}
-                  aria-label={"View details for " + candidate.profile.name}
-                  onClick={() => setSelectedCandidate(candidate)}
+                  className={pitchedIds?.has(candidate.source_id) ? "secondary" : "primary"}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onPitch({
+                      id: candidate.source_id,
+                      name: displayName,
+                      role: [candidate.title, candidate.company].filter(Boolean).join(" · "),
+                      skillsLine,
+                      email: candidate.profile.email,
+                      phone: candidate.profile.phone,
+                      profileUrl: candidate.profile.sourceUrl,
+                      source: "api",
+                    });
+                  }}
                 >
-                  View details <CaretRight size={16} aria-hidden="true" />
+                  <CheckSquare size={15} aria-hidden="true" />{" "}
+                  {pitchedIds?.has(candidate.source_id) ? "Pitched" : "Pitch"}
                 </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {selectedCandidate && (
-        <CandidateLeadDetailsDrawer
-          candidate={selectedCandidate}
-          records={records}
-          isPitched={Boolean(pitchedIds?.has(selectedCandidate.source_id))}
-          onClose={closeDetails}
-          onOpenMatch={onOpenMatch}
-        />
-      )}
-    </>
-  );
-}
-
-function CandidateLeadDetailsDrawer({
-  candidate,
-  records,
-  isPitched,
-  onClose,
-  onOpenMatch,
-}: {
-  candidate: LinkedInCandidate;
-  records: Row[];
-  isPitched: boolean;
-  onClose: () => void;
-  onOpenMatch?: () => void;
-}) {
-  const ref = useRef<HTMLElement>(null);
-  const titleId = "candidate-lead-details-title";
-  const skills = Array.isArray(candidate.profile.skills)
-    ? candidate.profile.skills.filter((skill) => typeof skill === "string" && skill.trim())
-    : [];
-  const matchedJobs = deriveMatchedJobs(
-    undefined,
-    candidate.profile.name,
-    skills,
-    records,
-    isPitched,
-  );
-  const candidateRole = [candidate.title, candidate.company].filter(Boolean).join(" · ");
-
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    const dialog = ref.current;
-    dialog?.querySelector<HTMLElement>("button:not(:disabled),a[href]")?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-      if (event.key !== "Tab") return;
-
-      const nodes = Array.from(
-        dialog?.querySelectorAll<HTMLElement>("button:not(:disabled),a[href]") ?? [],
-      );
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      previous?.focus();
-    };
-  }, [onClose]);
-
-  const viewMatches = () => {
-    onClose();
-    onOpenMatch?.();
-  };
-
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <section
-        ref={ref}
-        className="modal candidate-lead-details-drawer"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <header>
-          <div className="candidate-lead-drawer-title">
-            <PersonInitialsAvatar name={candidate.profile.name} photoUrl={candidate.profile.photoUrl} />
-            <div>
-              <h2 id={titleId}>{candidate.profile.name}</h2>
-              {candidateRole && <p>{candidateRole}</p>}
-            </div>
-          </div>
-          <div className="modal-header-actions">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Close candidate details"
-              title="Close"
-              onClick={onClose}
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
-        <div className="candidate-lead-drawer-body">
-          <div className="candidate-profile-details candidate-details-structured has-resume candidate-lead-drawer-content">
-            <div className="candidate-details-main">
-              {(candidate.profile.email || candidate.profile.phone) && (
-                <section className="candidate-detail-section" aria-label="Contact details">
-                  <span className="candidate-detail-label">Contact details</span>
-                  <div className="candidate-contact-details">
-                    {candidate.profile.email && (
-                      <a href={`mailto:${encodeURIComponent(candidate.profile.email).replace("%40", "@")}`}>
-                        {candidate.profile.email}
-                      </a>
-                    )}
-                    {candidate.profile.phone && (
-                      <a href={`tel:${candidate.profile.phone}`}>
-                        {candidate.profile.phone}
-                        {candidate.profile.phoneType ? ` · ${candidate.profile.phoneType}` : ""}
-                      </a>
-                    )}
-                  </div>
-                </section>
               )}
-              {skills.length > 0 && (
-                <section className="candidate-detail-section" aria-label="Skills and expertise">
-                  <span className="candidate-detail-label">Skills &amp; expertise</span>
-                  <SkillTagsList skills={skills} />
-                </section>
-              )}
-              <section className="candidate-detail-section" aria-label="Candidate summary">
-                <span className="candidate-detail-label">Candidate summary</span>
-                <p className="agent-ai-summary-copy">
-                  {candidate.profile.headline || "No summary available."}
-                </p>
-              </section>
-              <section className="candidate-detail-section candidate-matched-jobs-section" aria-label="Matched jobs">
-                <div className="candidate-matched-jobs-head">
-                  <span className="candidate-detail-label">Matched jobs</span>
-                  {onOpenMatch && (
-                    <button type="button" className="secondary candidate-view-more-btn" onClick={viewMatches}>
-                      View more
-                    </button>
-                  )}
-                </div>
-                {matchedJobs.length > 0 ? (
-                  <ul className="candidate-matched-jobs-list">
-                    {matchedJobs.map((job) => (
-                      <li key={job.id}>
-                        <div className="candidate-matched-job-copy">
-                          <strong>{job.title}</strong>
-                          {job.company && <span>{job.company}</span>}
-                        </div>
-                        <span className={"candidate-match-badge is-" + job.status.toLowerCase()}>{job.status}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="muted">No matched confirmed jobs yet.</p>
-                )}
-              </section>
+              <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
             </div>
-            <div className="candidate-details-resume">
-              <div className="candidate-profile-preview-box">
-                <span className="candidate-detail-label">Profile preview</span>
-                <div className="candidate-profile-preview-placeholder">
-                  <LinkedInIcon size={24} />
-                  <span>LinkedIn profile preview</span>
-                </div>
-                {candidate.profile.sourceUrl && (
-                  <a
-                    className="primary candidate-profile-preview-link"
-                    href={candidate.profile.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <LinkedInIcon size={15} /> Open LinkedIn profile
-                  </a>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
+            {expanded && (
+              <CandidateProfileDetails
+                name={displayName}
+                role={[candidate.title, candidate.company].filter(Boolean).join(" · ") || candidate.profile.headline}
+                phone={candidate.profile.phone}
+                email={candidate.profile.email}
+                filename=""
+                profileUrl={candidate.profile.sourceUrl}
+                record={{
+                  id: candidate.source_id,
+                  kind: "candidate",
+                  data: {
+                    name: candidate.profile.name,
+                    skills,
+                    summary: candidate.profile.headline || undefined,
+                    location: candidate.profile.location || undefined,
+                  },
+                }}
+                records={records}
+                isPitched={Boolean(pitchedIds?.has(candidate.source_id))}
+                onOpenMatch={onOpenMatch}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -938,107 +678,31 @@ function CandidateList({
   sourceTab?: TalentStage;
   onSourceTabChange?: (stage: TalentStage) => void;
 }) {
-  const [pitchCandidates, setPitchCandidates] = useState<PitchCandidate[]>(readPitchCandidates);
-  const pitchedIds = useMemo(() => new Set(pitchCandidates.map((c) => c.id)), [pitchCandidates]);
-  const pitchedNames = useMemo(
-    () => new Set(pitchCandidates.map((c) => c.name.trim().toLowerCase()).filter(Boolean)),
-    [pitchCandidates],
-  );
-  const isPitchedRecord = (r: { id?: string; data?: Record<string, any> }) =>
-    (typeof r.id === "string" && pitchedIds.has(r.id)) ||
-    (typeof r.data?.id === "string" && pitchedIds.has(r.data.id)) ||
-    (typeof r.data?.sourceId === "string" && pitchedIds.has(r.data.sourceId)) ||
-    (typeof r.data?.name === "string" && pitchedNames.has(r.data.name.trim().toLowerCase()));
-  const isSavedRecord = (sourceId: string, name?: string) => {
-    const norm = (name ?? "").trim().toLowerCase();
-    return records.some((r) =>
-      r.kind === "candidate" && (
-        r.id === sourceId ||
-        r.data?.id === sourceId ||
-        r.data?.sourceId === sourceId ||
-        (norm && typeof r.data?.name === "string" && r.data.name.trim().toLowerCase() === norm)
-      ),
-    );
-  };
-  const pitchRecords = useMemo(() => {
-    return pitchCandidates.map((c) => ({
-      id: c.id,
-      kind: "candidate",
-      data: {
-        name: c.name,
-        title: c.role,
-        email: c.email,
-        profileUrl: c.profileUrl,
-        sourceUrl: c.profileUrl,
-      } as Record<string, any>,
-    }));
-  }, [pitchCandidates]);
-
-  function togglePitch(candidate: PitchCandidate) {
-    setPitchCandidates((prev) => {
-      const exists = prev.some((c) => c.id === candidate.id);
-      const next = exists ? prev.filter((c) => c.id !== candidate.id) : [candidate, ...prev];
-      try { localStorage.setItem(TALENT_PITCH_KEY, JSON.stringify(next)); } catch {}
-      return next;
-    });
+  const pitchRecords = useMemo(() => records.filter(r => r.kind === "candidate" && r.data?.workflowStage === "pitch")
+    .map(r => ({ id: String(r.id), kind: "candidate" as const, data: r.data as Record<string, any> })), [records]);
+  const pitchedIds = useMemo(() => new Set(pitchRecords.map(r => r.id)), [pitchRecords]);
+  const [stageError, setStageError] = useState("");
+  const [movingId, setMovingId] = useState("");
+  async function moveCandidate(id: string, stage: "pitch" | "talent") {
+    setMovingId(id);
+    setStageError("");
+    try {
+      await api(`/candidate-records/${encodeURIComponent(id)}/stage`, "PUT", { stage });
+      await onRefresh?.();
+    } catch (error) {
+      setStageError(error instanceof Error ? error.message : "Could not move candidate.");
+      throw error;
+    } finally {
+      setMovingId("");
+    }
   }
   const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const [expandedId, setExpandedId] = useState("");
   const [skill, setSkill] = useState("");
   const [roleQuery, setRoleQuery] = useState("");
   const [minimumYears, setMinimumYears] = useState("");
-  const [linkedInCandidates, setLinkedInCandidates] = useSourceState<LinkedInCandidate[]>([]);
-  const [linkedInLoaded, setLinkedInLoaded] = useSourceState(false);
-
-  useSourceEffect(() => {
-    let active = true;
-    async function loadLeads() {
-      const leads = new Map<string, LinkedInCandidate>();
-      let page: number | null = 1;
-      while (active && page !== null) {
-        const result: { candidates?: LinkedInCandidate[]; nextLeadsPage?: number | null } = await api(`/talent-sourcing?leadsPage=${page}`);
-        for (const candidate of result.candidates ?? []) {
-          const previous = leads.get(candidate.source_id);
-          if (!previous || (candidate.stage === "confirmed" && previous.stage !== "confirmed")) {
-            leads.set(candidate.source_id, candidate);
-          }
-        }
-        page = typeof result.nextLeadsPage === "number" && result.nextLeadsPage > page ? result.nextLeadsPage : null;
-      }
-      if (active) {
-        setLinkedInCandidates([...leads.values()]);
-        setLinkedInLoaded(true);
-      }
-    }
-    void loadLeads()
-      .catch(() => {
-        if (active) setLinkedInLoaded(true);
-      });
-    return () => { active = false; };
-  }, []);
 
   const hasFilters = Boolean(skill.trim() || roleQuery.trim() || minimumYears);
   const search = query.trim();
-  const filteredLinkedIn = useMemo(() => {
-    const phrase = search.toLowerCase();
-    const skillNeedle = skill.trim().toLowerCase();
-    const roleNeedle = roleQuery.trim().toLowerCase();
-    return linkedInCandidates.filter(({ profile }) => {
-      const text = `${profile.name ?? ""} ${profile.headline ?? ""}`.toLowerCase();
-      return (
-        (!phrase || text.includes(phrase)) &&
-        (!skillNeedle || text.includes(skillNeedle)) &&
-        (!roleNeedle || (profile.headline ?? "").toLowerCase().includes(roleNeedle))
-      );
-    });
-  }, [linkedInCandidates, search, skill, roleQuery]);
-  const talentLinkedIn = filteredLinkedIn.filter(
-    ({ source_id, profile }) =>
-      !pitchedIds.has(source_id) &&
-      !pitchedNames.has((profile?.name ?? "").trim().toLowerCase()) &&
-      !isSavedRecord(source_id, profile?.name),
-  );
   const saved = useMemo(() => {
     const resumes = records.filter((record) => record.kind === "resume");
     const byId = new Map(resumes.map((record) => [record.id, record]));
@@ -1080,27 +744,50 @@ function CandidateList({
           years: documentedYears(record.data),
         };
       })
-      .filter(({ name, role, filename, email, skills, years }) =>
-        [name, role, filename, email, ...skills].join(" ").toLowerCase().includes(phrase) &&
-        (!skill.trim() || skills.some((value) => value.toLowerCase().includes(skill.trim().toLowerCase()))) &&
-        role.toLowerCase().includes(roleQuery.trim().toLowerCase()) &&
-        (!minimumYears || (years !== undefined && years >= Number(minimumYears))),
-      )
-      .sort((a, b) => Number(Boolean(a.role)) - Number(Boolean(b.role)) || a.name.localeCompare(b.name) || a.filename.localeCompare(b.filename));
-  }, [records, search, skill, roleQuery, minimumYears]);
-  const start = (page - 1) * PAGE_SIZE;
-  const shown = saved.slice(start, start + PAGE_SIZE);
+      .filter(({ record, resume, name, role, filename, email, profileUrl, skills, years }) => {
+        if (showStageTabs && sourceTab !== "leads") {
+          if (record.data?.workflowStage === "pitch") return false;
+          const isApi =
+            record.data?.source === "linkedin" ||
+            record.data?.source === "linkedin_api" ||
+            (!resume && Boolean(profileUrl));
+          const movedToTalent =
+            record.data?.workflowStage === "talent" || record.data?.movedToTalent === true;
+          if (sourceTab === "talent" && isApi && !movedToTalent) return false;
+        }
+        return (
+          [name, role, filename, email, ...skills].join(" ").toLowerCase().includes(phrase) &&
+          (!skill.trim() || skills.some((value) => value.toLowerCase().includes(skill.trim().toLowerCase()))) &&
+          role.toLowerCase().includes(roleQuery.trim().toLowerCase()) &&
+          (!minimumYears || (years !== undefined && years >= Number(minimumYears)))
+        );
+      })
+      .sort((a, b) => {
+        if (sourceTab === "leads") {
+          const aContact = Number(Boolean(a.record.data?.email || a.record.data?.phone));
+          const bContact = Number(Boolean(b.record.data?.email || b.record.data?.phone));
+          if (bContact !== aContact) return bContact - aContact;
+        }
+        const timeOf = (r: Row) =>
+          Date.parse(String(r.data?.updatedAt || r.created_at || r.data?.createdAt || "")) || 0;
+        return (
+          timeOf(b.record) - timeOf(a.record) ||
+          a.name.localeCompare(b.name) ||
+          a.filename.localeCompare(b.filename)
+        );
+      });
+  }, [records, search, skill, roleQuery, minimumYears, showStageTabs, sourceTab]);
+  const shown = saved;
   const { result: indexed, retry } = useLibraryPage<IndexedCandidate>(
-    library && !hasFilters,
+    library && !hasFilters && (!showStageTabs || sourceTab === "talent" || sourceTab === "leads"),
     "candidates",
     search,
-    start,
+    0,
     saved.length,
-    shown.length,
+    0,
   );
 
-  const localRows = shown.length < PAGE_SIZE ? (indexed?.items ?? []) : [];
-  const total = saved.length + (indexed?.total ?? 0);
+  const localRows = indexed?.items ?? [];
   const candidateStageTabs = (
     <div className="candidate-source-tabs" role="tablist" aria-label="Candidate stages">
       <button
@@ -1135,60 +822,13 @@ function CandidateList({
   if (showStageTabs && sourceTab === "pitch") {
     return (
       <section className="panel candidate-records">
+        {stageError && <p role="alert" className="error">{stageError}</p>}
         <PitchContacts
           records={pitchRecords}
           kind="candidate"
           headerLeft={candidateStageTabs}
-          onDetails={(record) => {
-            const match = records.find((r) => r.id === record.id);
-            if (match) {
-              onOpen?.(match);
-              return;
-            }
-            const pitched = pitchCandidates.find((c) => c.id === record.id);
-            onOpen?.({
-              id: record.id,
-              kind: "candidate",
-              data: {
-                id: record.id,
-                name: pitched?.name ?? record.data.name,
-                title: pitched?.role ?? record.data.title,
-                email: pitched?.email ?? record.data.email,
-                phone: pitched?.phone,
-                profileUrl: pitched?.profileUrl ?? record.data.profileUrl,
-                skills: pitched?.skillsLine,
-              },
-            });
-          }}
-          onMove={async (record) => {
-            const pitched = pitchCandidates.find((c) => c.id === record.id);
-            const alreadySaved = records.some((r) => r.id === record.id && r.kind === "candidate");
-            if (!alreadySaved && pitched) {
-              await api("/records", "POST", {
-                kind: "candidate",
-                data: {
-                  id: pitched.id,
-                  name: pitched.name,
-                  email: pitched.email ?? "",
-                  phone: pitched.phone ?? "",
-                  skills: pitched.skillsLine ? pitched.skillsLine.replace(/\s*·\s*/g, " | ") : "",
-                  experience: pitched.role ?? "",
-                  source: "linkedin_api",
-                  profileUrl: pitched.profileUrl ?? "",
-                  consent: false,
-                  notes: pitched.profileUrl ? `LinkedIn: ${pitched.profileUrl}` : "",
-                },
-              });
-            }
-            if (pitched) {
-              setPitchCandidates((prev) => {
-                const next = prev.filter((c) => c.id !== record.id);
-                try { localStorage.setItem(TALENT_PITCH_KEY, JSON.stringify(next)); } catch {}
-                return next;
-              });
-            }
-            await onRefresh?.();
-          }}
+          onDetails={(record) => onOpen?.(record)}
+          onMove={(record) => moveCandidate(record.id, "talent")}
         />
       </section>
     );
@@ -1205,10 +845,7 @@ function CandidateList({
               placeholder="Search candidates…"
               maxLength={200}
               value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(1);
-              }}
+              onChange={(event) => setQuery(event.target.value)}
             />
           </div>
           {showStageTabs && <div className="candidate-filters" role="group" aria-label="Candidate filters">
@@ -1217,10 +854,7 @@ function CandidateList({
                 <input
                   value={skill}
                   placeholder="Skill"
-                  onChange={(event) => {
-                    setSkill(event.target.value);
-                    setPage(1);
-                  }}
+                  onChange={(event) => setSkill(event.target.value)}
                 />
               </label>
               <label className="candidate-filter-field">
@@ -1228,20 +862,14 @@ function CandidateList({
                 <input
                   value={roleQuery}
                   placeholder="Role"
-                  onChange={(event) => {
-                    setRoleQuery(event.target.value);
-                    setPage(1);
-                  }}
+                  onChange={(event) => setRoleQuery(event.target.value)}
                 />
               </label>
               <label className="candidate-filter-field">
                 <span className="sr-only">Experience</span>
                 <select
                   value={minimumYears}
-                  onChange={(event) => {
-                    setMinimumYears(event.target.value);
-                    setPage(1);
-                  }}
+                  onChange={(event) => setMinimumYears(event.target.value)}
                 >
                   <option value="">Experience: Any</option>
                   <option value="1">Experience: 1+ yrs</option>
@@ -1258,7 +886,6 @@ function CandidateList({
                     setSkill("");
                     setRoleQuery("");
                     setMinimumYears("");
-                    setPage(1);
                   }}
                 >
                   Clear
@@ -1268,67 +895,42 @@ function CandidateList({
         </div>
       </div>
       {indexStatus}
-      {sourceTab === "leads" ? (
-        <>
-          {linkedInLoaded && talentLinkedIn.length > 0 && (
-            <p className="muted" role="note">
-              {talentLinkedIn.length} leads remain here. Candidate records require recorded consent before import; a public LinkedIn profile is not consent.
-            </p>
-          )}
-          <LinkedInCandidatesList
-            candidates={talentLinkedIn}
-            loaded={linkedInLoaded}
-            hasFilters={Boolean(search || skill.trim() || roleQuery.trim())}
-            pitchedIds={pitchedIds}
-            onPitch={togglePitch}
-            records={records}
-            onOpenMatch={onOpenMatch}
-          />
-        </>
-      ) : (
-        <>
-          {talentLinkedIn.length > 0 && (
-            <>
-              {showStageTabs && linkedInLoaded && (
-                <p className="muted" role="status">
-                  {total + talentLinkedIn.length} profiles: {total} saved Talent candidates and {talentLinkedIn.length} LinkedIn leads. Leads are not imported as candidate records; consent is required.
-                </p>
-              )}
-              <LinkedInCandidatesList
-                candidates={talentLinkedIn}
-                loaded={linkedInLoaded}
-                hasFilters={hasFilters || Boolean(search)}
-                pitchedIds={showStageTabs ? pitchedIds : undefined}
-                onPitch={showStageTabs ? togglePitch : undefined}
-                records={records}
-                onOpenMatch={onOpenMatch}
-              />
-            </>
-          )}
-          {(shown.filter(({ record }) => !showStageTabs || !isPitchedRecord(record)).length > 0 || localRows.length > 0) && (
+      {stageError && <p role="alert" className="error">{stageError}</p>}
+      {(() => {
+        const visibleRecords = shown;
+        const showIndexed = localRows;
+        return (
+          <>
+          {(visibleRecords.length > 0 || showIndexed.length > 0) && (
         <ul className="workspace-record-list" aria-label="Candidates">
-          {shown.filter(({ record }) => !showStageTabs || !isPitchedRecord(record)).map(({ record, resume, name, role, filename, phone, email, profileUrl, skills, years }) => {
-            const expanded = expandedId === record.id;
+          {visibleRecords.map(({ record, resume, name, role, filename, phone, email, profileUrl, skills, years }) => {
             const resumeHref = resume ? apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`) : undefined;
             const skillsSummary = [...skills.slice(0, 2), skills.length > 2 ? `+${skills.length - 2} more` : "", years === undefined ? "" : years + "+ years"].filter(Boolean).join(" · ");
+            const rawRetrieved = record.data?.retrievedAt || record.data?.updatedAt || record.created_at || record.data?.createdAt;
+            const parsedRetrieved = rawRetrieved ? Date.parse(String(rawRetrieved)) : NaN;
+            const retrievedLabel = Number.isFinite(parsedRetrieved) ? new Date(parsedRetrieved).toLocaleString() : "";
             return (
               <li
                 key={record.id}
                 className="workspace-record-row candidate-record-row agent-result-row"
                 role="button"
                 tabIndex={0}
-                aria-expanded={expanded}
-                aria-label={(expanded ? "Hide details for " : "View details for ") + name}
-                onClick={() => setExpandedId((prev) => (prev === record.id ? "" : record.id))}
+                aria-label={"View details for " + name}
+                onClick={() => onOpen?.(record)}
                 onKeyDown={(event) => {
                   if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                     event.preventDefault();
-                    setExpandedId((prev) => (prev === record.id ? "" : record.id));
+                    onOpen?.(record);
                   }
                 }}
               >
                 <div className="list-card-lead">
-                  <PersonInitialsAvatar name={name} sampleFile={filename} photoUrl={typeof record.data.photoUrl === "string" ? record.data.photoUrl : undefined} />
+                  <PersonInitialsAvatar
+                    name={name}
+                    sampleFile={filename}
+                    photoUrl={typeof record.data.photoUrl === "string" ? record.data.photoUrl : undefined}
+                    openToWork={record.data.openToWork === true || record.data.openToWork === "true"}
+                  />
                   <div className="workspace-record-copy">
                     <strong>{name.toUpperCase()}</strong>
                     {role && <small>{role}</small>}
@@ -1351,67 +953,74 @@ function CandidateList({
                   </a>
                 ) : <span className="muted">No résumé</span>}
                 <div className="candidate-row-end">
-                  <ContactActions phone={phone} email={email} />
-                  {showStageTabs && (
-                    <button
-                      type="button"
-                      className={pitchedIds.has(record.id) ? "secondary" : "primary"}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        togglePitch({
-                          id: record.id,
-                          name,
-                          role,
-                          skillsLine: skills.join(" · "),
-                          email,
-                          phone,
-                          profileUrl,
-                          sampleFile: filename,
-                          source: "drive",
-                        });
-                      }}
-                    >
-                      <CheckSquare size={15} aria-hidden="true" />{" "}
-                      {pitchedIds.has(record.id) ? "Pitched" : "Pitch"}
-                    </button>
+                  {retrievedLabel && (
+                    <div className="discovery-row-meta">
+                      <span>Retrieved</span>
+                      <strong>{retrievedLabel}</strong>
+                    </div>
                   )}
-                  <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
+                  <ContactActions phone={phone} email={email} />
+                  {showStageTabs && sourceTab === "leads" && (() => {
+                    const isInPitch = record.data?.workflowStage === "pitch";
+                    const isInTalent =
+                      record.data?.source === "private_drive" ||
+                      record.data?.workflowStage === "talent" ||
+                      record.data?.movedToTalent === true;
+                    return (
+                      <button
+                        type="button"
+                        className="primary candidate-stage-btn"
+                        disabled={movingId === record.id || isInPitch || isInTalent}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void moveCandidate(record.id, "pitch").catch(() => {});
+                        }}
+                      >
+                        <CheckSquare size={15} aria-hidden="true" />{" "}
+                        {movingId === record.id
+                          ? "Moving…"
+                          : isInPitch
+                            ? "In Pitch"
+                            : isInTalent
+                              ? "In Talent"
+                              : "Pitch"}
+                      </button>
+                    );
+                  })()}
                 </div>
-                {expanded && (
-                  <CandidateProfileDetails
-                    name={name}
-                    role={role}
-                    phone={phone}
-                    email={email}
-                    filename={filename}
-                    resumeUrl={resumeHref}
-                    profileUrl={profileUrl}
-                    record={record}
-                    records={records}
-                    isPitched={pitchedIds.has(record.id)}
-                    onOpenMatch={onOpenMatch}
-                  />
-                )}
               </li>
             );
           })}
-          {localRows.map((candidate) => {
-            const expanded = expandedId === candidate.id;
+          {showIndexed.map((candidate) => {
             const displayName = candidate.name || "Name unavailable";
             const resumeHref = apiUrl(`/resume-index/resumes/${candidate.id}`);
+            const openIndexed = () =>
+              onOpen?.({
+                id: candidate.id,
+                kind: "candidate",
+                data: {
+                  id: candidate.id,
+                  name: displayName,
+                  filename: candidate.filename,
+                  phone: candidate.phone,
+                  email: candidate.email,
+                  summary: candidate.excerpt,
+                  resumeUrl: resumeHref,
+                  localOnly: true,
+                },
+              });
             return (
               <li
                 key={candidate.id}
                 className="workspace-record-row candidate-record-row agent-result-row"
                 role="button"
                 tabIndex={0}
-                aria-expanded={expanded}
-                aria-label={(expanded ? "Hide details for " : "View details for ") + displayName}
-                onClick={() => setExpandedId((prev) => (prev === candidate.id ? "" : candidate.id))}
+                aria-label={"View details for " + displayName}
+                onClick={openIndexed}
                 onKeyDown={(event) => {
                   if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                     event.preventDefault();
-                    setExpandedId((prev) => (prev === candidate.id ? "" : candidate.id));
+                    openIndexed();
                   }
                 }}
               >
@@ -1426,18 +1035,12 @@ function CandidateList({
                 </a>
                 <div className="candidate-row-end">
                   <ContactActions phone={candidate.phone} email={candidate.email} />
-                  <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
+                  {showStageTabs && sourceTab === "leads" && (
+                    <button type="button" className="primary candidate-stage-btn" disabled>
+                      <CheckSquare size={15} aria-hidden="true" /> In Talent
+                    </button>
+                  )}
                 </div>
-                {expanded && (
-                  <CandidateProfileDetails
-                    name={displayName}
-                    phone={candidate.phone}
-                    email={candidate.email}
-                    filename={candidate.filename}
-                    resumeUrl={resumeHref}
-                    excerpt={candidate.excerpt}
-                  />
-                )}
               </li>
             );
           })}
@@ -1458,40 +1061,14 @@ function CandidateList({
           </p>
         </div>
       )}
-      {total === 0 && talentLinkedIn.length === 0 && (!library || hasFilters || (indexed && !indexed.error)) && (
+      {visibleRecords.length === 0 && showIndexed.length === 0 && (!library || hasFilters || (indexed && !indexed.error)) && (
         <div className="empty" role="status">
           <p>{search ? "No matching candidates" : "Candidates appear here after they submit a job application."}</p>
         </div>
       )}
-      {(total > PAGE_SIZE || page > 1) && (
-        <nav className="job-list-pagination" aria-label="Candidate pages">
-          <button
-            className="secondary"
-            type="button"
-            aria-label="Previous page"
-            title="Previous page"
-            disabled={page === 1}
-            onClick={() => setPage(page - 1)}
-          >
-            <CaretLeft size={16} weight="bold" aria-hidden="true" />
-          </button>
-          <span aria-live="polite">
-            Page {page}
-          </span>
-          <button
-            className="secondary"
-            type="button"
-            aria-label="Next page"
-            title="Next page"
-            disabled={start + PAGE_SIZE >= total}
-            onClick={() => setPage(page + 1)}
-          >
-            <CaretRight size={16} weight="bold" aria-hidden="true" />
-          </button>
-        </nav>
-      )}
         </>
-      )}
+        );
+      })()}
     </section>
   );
 }

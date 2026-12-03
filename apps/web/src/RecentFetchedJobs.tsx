@@ -14,6 +14,8 @@ export type JobHistoryRecord = {
     title?: string;
     company?: string;
     companyLogoUrl?: string;
+    logoUrl?: string;
+    companyLogo?: string;
     location?: string;
     retrievedAt?: string;
     provider?: string;
@@ -89,7 +91,7 @@ export function RecentFetchedJobs({ api, records, onResults }: {
       id,
       title: data.title,
       company: data.company ?? "",
-      logoUrl: data.companyLogoUrl,
+      logoUrl: data.logoUrl ?? data.companyLogo ?? data.companyLogoUrl,
       details: [data.company, data.location].filter(Boolean).join(" · "),
       retrievedAt,
       timestamp,
@@ -129,7 +131,7 @@ export function RecentFetchedJobs({ api, records, onResults }: {
           {latest.map(({ id, title, company, logoUrl, details, retrievedAt, timestamp }) => (
             <li key={id}>
               <div className="discovery-recent-lead">
-                <EmployerAvatar company={company} logoUrl={logoUrl} size={34} />
+                <EmployerAvatar company={company} logoUrl={logoUrl} size={38} />
                 <div>
                   <strong>{title}</strong>
                   {details && <p>{details}</p>}

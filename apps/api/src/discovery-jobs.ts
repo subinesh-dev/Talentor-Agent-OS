@@ -1,6 +1,22 @@
 import { z } from "zod";
-import { audit, type Database } from "./db.js";
+import { audit, type Database, type Sql } from "./db.js";
 import { requireRole } from "./auth.js";
+
+// Preserve discovery proposals as source evidence while making the job record
+// the stage-bearing item used by all three lists.
+export async function materializeJobLeads(db: Sql, proposalId?: string) {
+ await db.query(`INSERT INTO records(id,kind,data,fingerprint)
+   SELECT p.id,'job',p.data || jsonb_build_object(
+     'discoveryProposalId',p.id,'provider',s.provider,'workflowStage','discovered',
+     'vacancyConfirmed',false,'serviceAgreed',false,'retrievedAt',p.retrieved_at,
+     'agencyRestrictionStatus',p.agency_restriction_status,
+     'agencyRestrictionEvidence',p.agency_restriction_evidence,'contactEvidence',p.contact_evidence),p.fingerprint
+   FROM discovery_proposals p JOIN discovery_sources s ON s.id=p.source_id
+   WHERE p.status='pending' AND s.provider IN ('mindcase','greenhouse','lever','ashby')
+     AND ($1::text IS NULL OR p.id=$1)
+     AND NOT EXISTS (SELECT 1 FROM records r WHERE r.id=p.id OR r.fingerprint=p.fingerprint)
+   ON CONFLICT DO NOTHING`, [proposalId ?? null]);
+}
 
 const rowsSql = `SELECT p.id,p.data,p.retrieved_at,p.fingerprint,p.source_id,
  'proposal' AS kind,COALESCE(s.provider,p.data->>'provider','unknown') AS provider,
@@ -13,7 +29,7 @@ const rowsSql = `SELECT p.id,p.data,p.retrieved_at,p.fingerprint,p.source_id,
  r.data->>'agencyRestrictionStatus',r.data->>'agencyRestrictionEvidence',false
  FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
  LEFT JOIN discovery_sources s ON s.id=p.source_id
- WHERE r.kind='job' AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(r.data->>'vacancyConfirmed','false')<>'true'`;
+  WHERE r.kind='job' AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(r.data->>'vacancyConfirmed','false')<>'true' AND COALESCE(r.data->>'provider',s.provider,'')<>'drive'`;
 
 export async function countPendingJobStages(db: Database) {
   const { rows } = await db.query<{ discovered: number; verification: number }>(`
@@ -40,11 +56,13 @@ export async function readJobStageSnapshot(db: Database) {
 const allRowsSql = `${rowsSql}
  UNION ALL SELECT r.id,r.data,COALESCE(p.retrieved_at,r.created_at),r.fingerprint,NULL::text,
  'record',COALESCE(r.data->>'provider',s.provider,'unknown'),
- 'confirmed',
+ CASE WHEN r.data->>'vacancyConfirmed'='true' THEN 'confirmed'
+      WHEN r.data->>'workflowStage'='verification' THEN 'verification' ELSE 'discovered' END,
  r.data->>'agencyRestrictionStatus',r.data->>'agencyRestrictionEvidence',false
  FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
  LEFT JOIN discovery_sources s ON s.id=p.source_id
- WHERE r.kind='job' AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true' AND COALESCE(r.data->>'vacancyConfirmed','false')='true'`;
+ WHERE r.kind='job' AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+ AND (r.data->>'vacancyConfirmed'='true' OR COALESCE(r.data->>'provider',s.provider,'')='drive')`;
 
 export async function listDiscoveryJobs(db: Database, input: unknown) {
  const q=z.object({stage:z.enum(['discovered','verification','all']).default('discovered'),company:z.string().max(300).default(''),provider:z.string().max(50).default(''),contact:z.enum(['all','any','email','phone','missing']).default('all'),search:z.string().max(300).default(''),page:z.coerce.number().int().min(1).max(100000).default(1)}).parse(input);
@@ -84,6 +102,7 @@ export async function moveJobToVerification(db:Database,id:string,user:{id:strin
  if(!r) throw Object.assign(new Error('Job not found'),{status:404});
  if(r.data.vacancyConfirmed) throw Object.assign(new Error('This vacancy is already confirmed'),{status:409});
  await tx.query(`UPDATE records SET data=data || '{"workflowStage":"verification"}'::jsonb WHERE id=$1`,[id]);
+ await tx.query("UPDATE discovery_proposals SET status='approved',record_id=$1,reviewed_by=$2,reviewed_at=now() WHERE status='pending' AND (id=$1 OR fingerprint=$3)", [id,user.id,r.fingerprint]);
  await audit(tx,user.id,'job.verification_started',id,'Human moved job to client verification');
  return {stage:'verification'};
  });

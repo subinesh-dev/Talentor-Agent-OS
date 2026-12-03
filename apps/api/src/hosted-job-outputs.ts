@@ -8,7 +8,7 @@ import { agentServerEnabled } from "./config.js";
 import { meetsRequiredCriteria, previousMatchOrder, rankRecommendations } from "./match-recommendations.js";
 import { buildRecruitmentPost } from "./recruitment.js";
 import { matchJobToResumes } from "./resume-index.js";
-import { activeHostedDriveFolder, activeHostedResumeHashes, scopedIndexedResumes } from "./hosted-drive-scope.js";
+import { activeHostedDriveFolder, activeHostedResumeHashes, talentIndexedResumes } from "./hosted-drive-scope.js";
 import { generateMatchCriteria } from "./match-criteria.js";
 import { restoreEvidencePages, summarizeVerifiedMatch, verifyCandidate } from "./match-evidence-verifier.js";
 import { confirmedMatchJob, draftJobScorecard, currentScorecard, initializeMatchScorecards, persistScorecard } from "./job-match-scorecard.js";
@@ -33,12 +33,12 @@ export function ensureHostedJobOutputs(db: Database) {
 }
 
 const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || COALESCE(max(i.indexed_at)::text,'') || " +
-  "CASE WHEN $1::text IS NULL THEN '' ELSE ':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) END AS version " +
-  "FROM indexed_resume i WHERE $1::text IS NULL OR i.hash IN (" + scopedIndexedResumes + ")";
+  "':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) AS version " +
+  "FROM indexed_resume i WHERE i.hash IN (" + talentIndexedResumes + ")";
 const useRequiredCoverage = () => true;
 const matchPrefix = (folder: string | null) => {
   const version = folder ? (process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? "evidence-v12:" : "evidence-v11:") + folder + ":" : "evidence-v7:";
-  return useRequiredCoverage() ? version + "required-coverage-v1:" : version;
+  return useRequiredCoverage() ? version + "required-coverage-v1:talent-only-v1:" : version;
 };
 const jobSignatureSQL = "md5(jsonb_build_array(r.data->'title',r.data->'requirements',r.data->'description')::text)";
 const revisionJoin = "LEFT JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
@@ -268,6 +268,22 @@ export async function readMatchQueueStatus(db: Database) {
   return rows[0];
 }
 
+// Candidate cards use the candidate record as the source of truth for stage.
+// Sourcing results remain available as evidence only after moving to Talent.
+export const talentSourcedProfilesSQL = `SELECT source_id,profile FROM (
+  SELECT DISTINCT ON (c.source_id) c.source_id,c.profile,c.stage,c.updated_at,c.job_id
+  FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
+  WHERE r.data->>'vacancyConfirmed'='true'
+    AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
+    AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+    AND EXISTS (SELECT 1 FROM records person WHERE person.kind='candidate'
+      AND (person.id=c.source_id OR person.data->>'sourceId'=c.source_id)
+      AND COALESCE(person.data->>'removedByRecruiter','false')<>'true'
+      AND (person.data->>'workflowStage'='talent' OR person.data->>'movedToTalent'='true')
+      AND COALESCE(person.data->>'workflowStage','')<>'pitch')
+  ORDER BY c.source_id,(c.stage='confirmed') DESC,c.updated_at DESC,c.job_id
+) talent`;
+
 export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = false) {
   const folder = activeHostedDriveFolder();
   const prefix = matchPrefix(folder);
@@ -290,22 +306,13 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
   let linkedInCount = 0;
   let linkedInMatches: ReturnType<typeof assessSourcedProfile>[] | undefined;
   if (includeLinkedIn) {
-    const sourced = await db.query<SourcedProfile>(`
-      SELECT source_id,profile FROM (
-        SELECT DISTINCT ON (c.source_id) c.source_id,c.profile,c.stage,c.updated_at,c.job_id
-        FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
-        WHERE r.data->>'vacancyConfirmed'='true'
-          AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
-          AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
-        ORDER BY c.source_id,(c.stage='confirmed') DESC,c.updated_at DESC,c.job_id
-      ) leads
-      ORDER BY source_id`);
+    const sourced = await db.query<SourcedProfile>(talentSourcedProfilesSQL + " ORDER BY source_id");
     linkedInCount = sourced.rows.length;
     linkedInMatches = sourced.rows.map(candidate => assessSourcedProfile(candidate, scorecard.criteria))
       .sort(compareLinkedInAssessments);
   } else if (candidateSourcingAvailable()) {
     linkedInCount = (await db.query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM candidate_sourcing_results WHERE job_id=$1", [jobId],
+      "SELECT count(*)::int AS count FROM (" + talentSourcedProfilesSQL + ") eligible",
     )).rows[0].count;
   }
   return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches,

@@ -405,6 +405,8 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
     [events, setEvents] = useState<Event[]>([]),
     [runRequests, setRunRequests] = useState<ChatRequestRecord[]>([]),
     [runJobs, setRunJobs] = useState<SavedRunJob[]>([]),
+    [selectedBatchId, setSelectedBatchId] = useState<string>(""),
+    [batchJobs, setBatchJobs] = useState<SavedRunJob[]>([]),
     [loaded, setLoaded] = useState(false),
     [workerRequired, setWorkerRequired] = useState(false);
   const clientKey = useRef<{ message: string; key: string } | null>(null),
@@ -480,6 +482,27 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
       clearInterval(timer);
     };
   }, [api, current?.id]);
+  const activeBatchRun =
+    (selectedBatchId ? runs.find((run) => run.id === selectedBatchId) : undefined) ??
+    current ??
+    runs.at(-1);
+  useEffect(() => {
+    let live = true;
+    if (!activeBatchRun || activeBatchRun.id === current?.id) {
+      setBatchJobs(runJobs);
+      return;
+    }
+    void api(`/discovery/chat/${activeBatchRun.id}/events`)
+      .then((result: { jobs?: SavedRunJob[] }) => {
+        if (live) setBatchJobs(result.jobs || []);
+      })
+      .catch(() => {
+        if (live) setBatchJobs([]);
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, activeBatchRun?.id, current?.id, runJobs]);
   useEffect(() => {
     if (mode !== "chat") return;
     tail.current?.scrollIntoView({ block: "nearest" });
@@ -968,6 +991,82 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
           </div>
         </form>}
       </section>
+
+      {runs.length > 0 && (() => {
+        const batchRows = activeBatchRun
+          ? compactJobsForRun(activeBatchRun, activeBatchRun.id === current?.id ? runJobs : batchJobs)
+          : [];
+        const newestFirstRuns = [...runs].reverse();
+        return (
+          <details className="discovery-api-section" aria-labelledby="fetch-batch-title">
+            <summary className="discovery-api-heading">
+              <span className="discovery-api-title-btn">
+                <h2 id="fetch-batch-title">Batch</h2>
+                <CaretDown size={18} className="discovery-api-arrow" aria-hidden="true" />
+              </span>
+              <span className="intake-batch-controls" onClick={(e) => e.stopPropagation()}>
+                <select
+                  className="intake-batch-select"
+                  aria-label="Select batch"
+                  value={activeBatchRun?.id ?? ""}
+                  onChange={(e) => setSelectedBatchId(e.target.value)}
+                >
+                  {newestFirstRuns.map((run, index) => {
+                    const batchNumber = newestFirstRuns.length - index;
+                    const dateLabel = run.created_at
+                      ? new Date(run.created_at).toLocaleDateString()
+                      : "";
+                    return (
+                      <option key={run.id} value={run.id}>
+                        Batch {batchNumber}{dateLabel ? ` · ${dateLabel}` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+                <span>{batchRows.length} {batchRows.length === 1 ? "job" : "jobs"}</span>
+              </span>
+            </summary>
+            {batchRows.length > 0 ? (
+              <ul className="discovery-compact-list" aria-label="Fetched jobs in batch">
+                {batchRows.map((job) => (
+                  <li key={job.id} className="discovery-compact-row">
+                    <div className="discovery-compact-lead">
+                      <EmployerAvatar
+                        company={job.company}
+                        logoUrl={job.logoUrl}
+                        size={68}
+                      />
+                      <div className="discovery-compact-copy">
+                        <strong>{job.title}</strong>
+                        <small>
+                          {[job.company, job.location, job.salary]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </small>
+                      </div>
+                    </div>
+                    <div className="discovery-compact-tags">
+                      {job.employmentType && (
+                        <span className="discovery-compact-pill">
+                          {job.employmentType}
+                        </span>
+                      )}
+                      <span className="discovery-compact-source">
+                        {job.source.toLowerCase() === "linkedin" && (
+                          <LinkedInIcon size={13} />
+                        )}
+                        {formatSourceLabel(job.source, job.provider)}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">No jobs saved in this batch.</p>
+            )}
+          </details>
+        );
+      })()}
 
       <details
         className="discovery-api-section"

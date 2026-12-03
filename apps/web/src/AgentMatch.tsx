@@ -8,9 +8,10 @@ import {
   Check,
   CircleNotch,
   MagnifyingGlass,
+  X,
 } from "@phosphor-icons/react";
 import { ApiError, api, apiUrl } from "./api";
-import { LinkedInIcon, PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
+import { PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
 import { mergePlacementRecords, setLocalPlacementPassed } from "./agent-placements";
 import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./CandidateAiSummary";
 import { JobRequirementsPanel, type JobScorecard } from "./JobRequirementsPanel";
@@ -77,6 +78,7 @@ type LinkedInMatch = {
   profile: { sourceUrl: string; name: string; headline: string; location?: string; photoUrl?: string; skills?: string[]; openToWork?: boolean | null };
   assessment: {
     recommended: boolean;
+    overallScore: number | null;
     coverage: Pick<Candidate["coverage"], "required" | "supportedRequired" | "preferred" | "supportedPreferred">;
     checks: Parameters<typeof LinkedInEvidence>[0]["checks"];
   };
@@ -156,13 +158,6 @@ type JobMatchStatus = {
   needsReview: number | null;
   criteriaCount: number | null;
   matchedAt: string | null;
-};
-const jobStates = {
-  needs_scorecard: "Awaiting job criteria",
-  ready: "Review ready",
-  queued: "Queued for search",
-  running: "Agent searching",
-  retrying: "Retry scheduled",
 };
 
 function AgentMatchJobs({
@@ -337,10 +332,6 @@ function AgentMatchJobs({
         <div className="discovery-horizontal-list" aria-label="Jobs">
           {visibleJobs.map((job) => {
             const status = available ? statuses[job.id] : "unavailable";
-            const state = typeof status === "object" ? status.state : undefined;
-            const count = typeof status === "object" ? status.count : null;
-            const needsReview = typeof status === "object" ? status.needsReview : null;
-            const criteriaCount = typeof status === "object" ? status.criteriaCount : null;
             const linkedInCount = typeof status === "object" ? status.linkedInCount ?? 0 : 0;
             const title = job.data.title || "Untitled job";
             return (
@@ -369,7 +360,7 @@ function AgentMatchJobs({
               >
                 <article className="discovery-horizontal-row">
                   <div className="discovery-row-lead">
-                    <SampleCompanyAvatar company={job.data.company} />
+                    <SampleCompanyAvatar company={job.data.company} size={68} />
                     <div className="discovery-row-main">
                       <div className="discovery-row-title-line">
                         <strong className="discovery-row-title">{title}</strong>
@@ -393,47 +384,14 @@ function AgentMatchJobs({
                       </div>
                     </div>
                   </div>
-                  <div className="discovery-row-actions agent-job-actions">
-                    {((state && state !== "ready") || status === "unavailable" || !status) && (
-                      <span className="agent-job-status" data-state={state}>
-                        {state === "running" && (
-                          <CircleNotch size={15} aria-hidden="true" />
-                        )}
-                        {state
-                          ? jobStates[state]
-                          : status === "unavailable"
-                            ? "Status unavailable"
-                            : "Checking status…"}
-                      </span>
-                    )}
-                    {criteriaCount !== null && (
+                  {linkedInCount > 0 && (
+                    <div className="discovery-row-actions agent-job-actions">
                       <span className="agent-metric-col">
-                        <small>Criteria</small>
-                        <span className="agent-metric-value">
-                          <strong>{criteriaCount}</strong>
-                        </span>
+                        <small>LinkedIn profiles</small>
+                        <span className="agent-metric-value"><strong>{linkedInCount}</strong></span>
                       </span>
-                    )}
-                    {needsReview !== null && (
-                      <span className="agent-metric-col">
-                        <small>To review</small>
-                        <span className="agent-metric-value">
-                          <strong>{needsReview}</strong>
-                        </span>
-                      </span>
-                    )}
-                    {linkedInCount > 0 && <span className="agent-metric-col">
-                      <small>LinkedIn profiles</small>
-                      <span className="agent-metric-value"><strong>{linkedInCount}</strong></span>
-                    </span>}
-                    <span className="agent-metric-col">
-                      <small>Résumé recommendations</small>
-                      <span className="agent-metric-value">
-                        <strong>{count === null ? "—" : count}</strong>
-                        {count === 20 && <span>shown</span>}
-                      </span>
-                    </span>
-                  </div>
+                    </div>
+                  )}
                 </article>
                 <div className="job-quality">
                   <ul className="job-quality-checks">
@@ -602,7 +560,7 @@ export function AgentMatch({
                   </button>
                   <button
                     type="button"
-                    className="secondary"
+                    className={"secondary agent-search-details-btn" + (showRequirements ? " is-open" : "")}
                     aria-expanded={showRequirements}
                     aria-controls="agent-match-search-details"
                     disabled={!available}
@@ -611,7 +569,8 @@ export function AgentMatch({
                       setDetails(false);
                     }}
                   >
-                    Search details
+                    <span>Search details</span>
+                    <CaretDown size={14} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
@@ -626,23 +585,6 @@ export function AgentMatch({
                     Job details
                   </button>
                 </div>
-                {showRequirements && (
-                  <section
-                    id="agent-match-search-details"
-                    className="match-job-detail-panel"
-                    aria-label="Candidate search details"
-                  >
-                    <JobRequirementsPanel
-                      job={job}
-                      jobId={job.id}
-                      scorecard={scorecard}
-                      onSaved={(updated) => {
-                        setScorecard(updated);
-                        setReloadNonce((value) => value + 1);
-                      }}
-                    />
-                  </section>
-                )}
                 {details && (
                   <JobDetailsDrawer
                     job={job}
@@ -655,6 +597,23 @@ export function AgentMatch({
               <p className="muted">Confirm a job to start agent matching.</p>
             )}
           </div>
+          {job && showRequirements && (
+            <section
+              id="agent-match-search-details"
+              className="panel match-job-detail-panel agent-search-details-expanded"
+              aria-label="Candidate search details"
+            >
+              <JobRequirementsPanel
+                job={job}
+                jobId={job.id}
+                scorecard={scorecard}
+                onSaved={(updated) => {
+                  setScorecard(updated);
+                  setReloadNonce((value) => value + 1);
+                }}
+              />
+            </section>
+          )}
           {job &&
             (available ? (
               <JobAgentReview
@@ -706,6 +665,15 @@ function JobAgentReview({
   const [placementOverrides, setPlacementOverrides] = useState<Record<string, boolean>>({});
   const [togglingHash, setTogglingHash] = useState("");
   const endpoint = "/jobs/" + encodeURIComponent(jobId);
+
+  useEffect(() => {
+    if (!candidateId) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setCandidateId("");
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [candidateId]);
 
   async function handleTogglePlacement(
     target: { key: string; candidateName: string; fileName?: string; cvScore: number | null },
@@ -830,21 +798,14 @@ function JobAgentReview({
   const matches = report?.matches ?? [];
   const hasRecommendationGroups = report?.recommendedCount !== undefined;
   const candidates = [...matches, ...(report?.needsReview ?? [])];
-  const computeLinkedInScore = (checks: LinkedInMatch["assessment"]["checks"]) => {
-    const totalWeight = checks.reduce((sum, c) => sum + (c.priority === "must" ? 2 : 1), 0);
-    if (!totalWeight) return null;
-    const weighted = checks.reduce((sum, c) => {
-      const pts = c.verdict === "supported" ? 10 : c.verdict === "partial" ? 6 : 0;
-      return sum + pts * (c.priority === "must" ? 2 : 1);
-    }, 0);
-    return Math.round((10 * weighted) / totalWeight) / 10;
-  };
-  const linkedInMatches = [...(view.linkedInMatches ?? [])].sort((a, b) =>
-    Number(b.assessment.recommended) - Number(a.assessment.recommended)
-    || (computeLinkedInScore(b.assessment.checks) ?? 0) - (computeLinkedInScore(a.assessment.checks) ?? 0)
-    || b.assessment.coverage.supportedRequired - a.assessment.coverage.supportedRequired
-    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred
-  );
+  const linkedInMatches = view.linkedInMatches ?? [];
+  const selectedLinkedIn = candidateId.startsWith("linkedin:")
+    ? linkedInMatches.find((item) => "linkedin:" + item.source_id === candidateId) ?? null
+    : null;
+  const selectedCandidateIndex = !candidateId || candidateId.startsWith("linkedin:")
+    ? -1
+    : candidates.findIndex((c) => c.resumeHash === candidateId);
+  const selectedCandidate = selectedCandidateIndex >= 0 ? candidates[selectedCandidateIndex] : null;
 
   return (
     <section
@@ -862,38 +823,9 @@ function JobAgentReview({
           <ul className="workspace-record-list">
             {linkedInMatches.map(({ source_id, profile, assessment }) => {
               const rowId = "linkedin:" + source_id;
-              const expanded = candidateId === rowId;
-              const evidenceId = "match-linkedin-evidence-" + encodeURIComponent(source_id);
+              const selected = candidateId === rowId;
               const { required, preferred } = assessment.coverage;
-              const availability = profile.openToWork === true
-                ? "Open to work"
-                : profile.openToWork === false ? "Not marked open to work" : "Availability unknown";
-              const overallScore = computeLinkedInScore(assessment.checks);
-              const summaryCriteria = assessment.checks.map(
-                ({ criterion, score, priority, verdict, matchedSkills }) => ({
-                  criterion,
-                  score: score ?? null,
-                  priority,
-                  verdict,
-                  matchedSkills,
-                }),
-              );
-              const partialRequired = assessment.checks.filter(
-                ({ priority, verdict }) => priority === "must" && verdict === "partial",
-              ).length;
-              const hasPartialEvidence = assessment.checks.some(
-                ({ verdict }) => verdict === "partial",
-              );
-              const fit = required > 0 && assessment.coverage.supportedRequired === required
-                ? "required_covered"
-                : assessment.coverage.supportedRequired > 0 || hasPartialEvidence
-                  ? "partial_fit"
-                  : assessment.coverage.supportedPreferred > 0
-                    ? "preferred_only"
-                    : "limited_evidence";
-              const matchedCount =
-                assessment.coverage.supportedRequired + assessment.coverage.supportedPreferred;
-              const totalCount = required + preferred;
+              const overallScore = assessment.overallScore ?? null;
               const placementKey = "linkedin:" + source_id;
               const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
               return (
@@ -902,19 +834,18 @@ function JobAgentReview({
                     className="agent-sourced-trigger"
                     role="button"
                     tabIndex={0}
-                    aria-expanded={expanded}
-                    aria-controls={evidenceId}
-                    aria-label={(expanded ? "Hide evidence for " : "View evidence for ") + profile.name}
-                    onClick={() => setCandidateId(expanded ? "" : rowId)}
+                    aria-expanded={selected}
+                    aria-label={(selected ? "Hide evidence for " : "View evidence for ") + profile.name}
+                    onClick={() => setCandidateId(selected ? "" : rowId)}
                     onKeyDown={(e) => {
                       if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                         e.preventDefault();
-                        setCandidateId(expanded ? "" : rowId);
+                        setCandidateId(selected ? "" : rowId);
                       }
                     }}
                   >
                     <span className="list-card-lead">
-                      <PersonInitialsAvatar name={profile.name} photoUrl={profile.photoUrl} />
+                      <PersonInitialsAvatar name={profile.name} photoUrl={profile.photoUrl} openToWork={profile.openToWork} />
                       <span className="workspace-record-copy">
                         <span className="agent-candidate-title-row">
                           <strong>{profile.name}</strong>
@@ -924,7 +855,6 @@ function JobAgentReview({
                           </span>
                         </span>
                         {profile.headline && <small>{profile.headline}</small>}
-                        <small>{availability}</small>
                       </span>
                     </span>
                     <span className="workspace-record-actions agent-result-actions">
@@ -971,55 +901,7 @@ function JobAgentReview({
                         </span>
                         <span>{isPassed ? "Passed" : "Waiting"}</span>
                       </button>
-                      <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
                     </span>
-                  </div>
-                  <div className="agent-sourced-body" id={evidenceId} hidden={!expanded}>
-                    {expanded && (
-                      <>
-                        <div className="candidate-profile-details candidate-details-structured has-resume">
-                          <div className="candidate-details-main">
-                            {profile.skills?.length ? (
-                              <section className="candidate-detail-section" aria-label="Skills and expertise">
-                                <span className="candidate-detail-label">Skills &amp; expertise</span>
-                                <SkillTagsList skills={profile.skills} />
-                              </section>
-                            ) : null}
-                            <section className="candidate-detail-section" aria-label="Candidate summary">
-                              <span className="candidate-detail-label">Candidate summary</span>
-                              <p className="agent-ai-summary-copy">
-                                {linkedInCandidateSummary(profile, assessment, jobLabel)}
-                              </p>
-                            </section>
-                          </div>
-                          <div className="candidate-details-resume">
-                            <div className="candidate-profile-preview-box">
-                              <span className="candidate-detail-label">Profile preview</span>
-                              <div className="candidate-profile-preview-placeholder">
-                                <LinkedInIcon size={24} />
-                                <span>LinkedIn profile preview</span>
-                              </div>
-                            </div>
-                          </div>
-                          <section className="candidate-detail-section candidate-profile-fit-section" aria-label="Capability profile">
-                            <CandidateAiSummary
-                              candidateName={profile.name}
-                              jobLabel={jobLabel}
-                              scoreOutOf10={overallScore}
-                              matchedCount={matchedCount}
-                              totalCount={totalCount}
-                              summary={{ fit, partialRequired, skills: profile.skills ?? [] }}
-                              coverage={assessment.coverage}
-                              criteria={summaryCriteria}
-                              evidenceType="profile"
-                              showHeader={false}
-                              showSummary={false}
-                            />
-                          </section>
-                        </div>
-                        <LinkedInEvidence checks={assessment.checks} />
-                      </>
-                    )}
                   </div>
                 </li>
               );
@@ -1031,27 +913,11 @@ function JobAgentReview({
         <ul className="workspace-record-list" aria-label="Candidate matches">
           {candidates.map((candidate, index) => {
             const skills = documentedSkills(candidate);
-            const expanded = candidate.resumeHash === candidateId;
-            const evidenceId = "match-evidence-" + candidate.resumeHash;
-            const { required, preferred, supportedRequired, supportedPreferred } = candidate.coverage;
+            const selected = candidate.resumeHash === candidateId;
+            const { required, supportedRequired } = candidate.coverage;
             const isRecommended = hasRecommendationGroups
               ? index < matches.length
               : required > 0 && supportedRequired === required;
-            const verdictOrder: Record<string, number> = {
-              supported: 0,
-              partial: 1,
-              not_found: 2,
-              unassessable: 3,
-            };
-            const orderedCriteria = [...candidate.criteria].sort((a, b) => {
-              const prioA = a.priority === "must" ? 0 : 1;
-              const prioB = b.priority === "must" ? 0 : 1;
-              if (prioA !== prioB) return prioA - prioB;
-              return (verdictOrder[a.verdict] ?? 9) - (verdictOrder[b.verdict] ?? 9);
-            });
-            const missingCriteria = orderedCriteria.filter(({ verdict }) => verdict === "not_found" || verdict === "unassessable");
-            const totalCriteria = required + preferred;
-            const matchedTotal = supportedRequired + supportedPreferred;
             const isPassed =
               placementOverrides[candidate.resumeHash] ??
               passedResumes.has(candidate.resumeHash);
@@ -1061,14 +927,13 @@ function JobAgentReview({
                 className="workspace-record-row confirmed-record-row agent-result-row"
                 role="button"
                 tabIndex={0}
-                aria-expanded={expanded}
-                aria-controls={expanded ? evidenceId : undefined}
+                aria-expanded={selected}
                 aria-label={
-                  (expanded ? "Hide evidence for " : "View evidence for ") +
+                  (selected ? "Hide evidence for " : "View evidence for ") +
                   candidate.candidateName
                 }
                 onClick={() =>
-                  setCandidateId(expanded ? "" : candidate.resumeHash)
+                  setCandidateId(selected ? "" : candidate.resumeHash)
                 }
                 onKeyDown={(e) => {
                   if (
@@ -1076,7 +941,7 @@ function JobAgentReview({
                     (e.key === "Enter" || e.key === " ")
                   ) {
                     e.preventDefault();
-                    setCandidateId(expanded ? "" : candidate.resumeHash);
+                    setCandidateId(selected ? "" : candidate.resumeHash);
                   }
                 }}
               >
@@ -1156,155 +1021,7 @@ function JobAgentReview({
                     </span>
                     <span>{isPassed ? "Passed" : "Waiting"}</span>
                   </button>
-                  <CaretDown
-                    size={16}
-                    className={"candidate-row-caret" + (expanded ? " is-open" : "")}
-                    aria-hidden="true"
-                  />
                 </div>
-                {expanded && (() => {
-                  const summaryCriteria = candidate.criteria.map(
-                    ({ criterion, score, priority, verdict, matchedSkills }) => ({
-                      criterion,
-                      score: score ?? null,
-                      priority,
-                      verdict,
-                      matchedSkills,
-                    }),
-                  );
-                  const candidateSkills = candidate.summary?.skills?.length
-                    ? candidate.summary.skills
-                    : Array.from(new Set(candidate.criteria.flatMap((c) => c.matchedSkills ?? [])));
-                  const fitSummaryText = jobFitSummary({
-                    jobLabel,
-                    coverage: candidate.coverage,
-                    criteria: summaryCriteria,
-                    summary: candidate.summary,
-                  });
-                  return (
-                  <div
-                    className="agent-match-evidence"
-                    id={evidenceId}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="candidate-details-structured has-resume">
-                      <div className="candidate-details-main">
-                        {candidateSkills.length > 0 && (
-                          <section className="candidate-detail-section" aria-label="Skills and expertise">
-                            <span className="candidate-detail-label">Skills &amp; expertise</span>
-                            <SkillTagsList skills={candidateSkills} />
-                          </section>
-                        )}
-                        {fitSummaryText && (
-                          <section className="candidate-detail-section" aria-label="Candidate summary">
-                            <span className="candidate-detail-label">Candidate summary</span>
-                            <p className="agent-ai-summary-copy">{fitSummaryText}</p>
-                          </section>
-                        )}
-                        <section className="candidate-detail-section" aria-label="Capability profile">
-                          <CandidateAiSummary
-                            candidateName={candidate.candidateName}
-                            jobLabel={jobLabel}
-                            scoreOutOf10={candidate.cvScore ?? null}
-                            matchedCount={matchedTotal}
-                            totalCount={totalCriteria}
-                            summary={candidate.summary}
-                            coverage={candidate.coverage}
-                            criteria={summaryCriteria}
-                            showHeader={false}
-                            showSummary={false}
-                          />
-                        </section>
-                      </div>
-                      <div className="candidate-details-resume">
-                        <ResumePreviewCard
-                          candidateName={candidate.candidateName}
-                          fileName={candidate.fileName}
-                          url={resumeUrl(candidate)}
-                        />
-                      </div>
-                    </div>
-                    <div className="agent-evidence-section-head">
-                      <h3>Requirement evidence &amp; source excerpts</h3>
-                      <span className="muted">
-                        {orderedCriteria.length} {orderedCriteria.length === 1 ? "criterion" : "criteria"}
-                      </span>
-                    </div>
-                    <ul className="agent-evidence-grid match-evidence-list">
-                      {orderedCriteria.filter(({ verdict }) => verdict === "supported" || verdict === "partial").map((criterion) => {
-                        const citations =
-                          criterion.citations && criterion.citations.length > 0
-                            ? criterion.citations
-                            : criterion.evidence
-                              ? [criterion.evidence]
-                              : [];
-                        const priorityLabel =
-                          criterion.priority === "must"
-                            ? "Required"
-                            : criterion.priority === "nice"
-                              ? "Preferred"
-                              : "Focus";
-                        return (
-                          <li
-                            key={criterion.criterion}
-                            className="agent-evidence-card"
-                          >
-                            <details open={citations.length > 0} onClick={(event) => event.stopPropagation()}>
-                            <summary className="agent-evidence-heading" data-verdict={criterion.verdict}>
-                              <span className="agent-evidence-title-group">
-                                <span className="agent-req-priority-pill">
-                                  {priorityLabel}
-                                </span>
-                                <strong>{criterion.criterion}</strong>
-                              </span>
-                              <span className="sr-only">{decisions[criterion.verdict]}</span>
-                            </summary>
-                            {citations.length > 0 ? (
-                              <div className="agent-citations-list">
-                                {citations.map(({ page, text }) => (
-                                  <div
-                                    key={page + ":" + text}
-                                    className="agent-citation"
-                                  >
-                                    <blockquote>“{text}”</blockquote>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <p className="agent-evidence-missing muted">
-                                {criterion.reason ||
-                                  "No supporting passage found in the résumé."}
-                              </p>
-                            )}
-                            </details>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    {missingCriteria.length > 0 && (
-                      <details className="match-missing-evidence" onClick={(event) => event.stopPropagation()}>
-                        <summary className="agent-evidence-heading" data-verdict="not_found">
-                          <strong>No matching evidence</strong>
-                          <span>{missingCriteria.length}</span>
-                        </summary>
-                        <ul aria-label="Criteria without matching evidence">
-                          {missingCriteria.map(({ criterion, priority, reason, verdict }) => (
-                            <li key={criterion}>
-                              <span className="agent-req-priority-pill">
-                                {priority === "must" ? "Required" : priority === "nice" ? "Preferred" : "Focus"}
-                              </span>
-                              <div>
-                                <strong>{criterion}</strong>
-                                {verdict === "unassessable" && reason && <small>{reason}</small>}
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                  </div>
-                  );
-                })()}
               </li>
             );
           })}
@@ -1318,7 +1035,399 @@ function JobAgentReview({
           </p>
         </div>
       )}
+      {selectedLinkedIn && (() => {
+        const { source_id, profile, assessment } = selectedLinkedIn;
+        const { required, preferred } = assessment.coverage;
+        const overallScore = assessment.overallScore ?? null;
+        const summaryCriteria = assessment.checks.map(
+          ({ criterion, score, priority, verdict, matchedSkills }) => ({
+            criterion,
+            score: score ?? null,
+            priority,
+            verdict,
+            matchedSkills,
+          }),
+        );
+        const partialRequired = assessment.checks.filter(
+          ({ priority, verdict, score }) => priority === "must" && verdict === "partial" && (score ?? 0) > 0,
+        ).length;
+        const fit = required > 0 && assessment.coverage.supportedRequired === required
+          ? "required_covered"
+          : assessment.coverage.supportedRequired > 0 || partialRequired > 0
+            ? "partial_fit"
+            : assessment.coverage.supportedPreferred > 0
+              ? "preferred_only"
+              : "limited_evidence";
+        const matchedCount =
+          assessment.coverage.supportedRequired + assessment.coverage.supportedPreferred;
+        const totalCount = required + preferred;
+        const placementKey = "linkedin:" + source_id;
+        const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
+        return (
+          <div className="modal-backdrop" onClick={() => setCandidateId("")}>
+            <section
+              className="modal job-details-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="rank-candidate-drawer-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header>
+                <div className="list-card-lead">
+                  <PersonInitialsAvatar
+                    name={profile.name}
+                    photoUrl={profile.photoUrl}
+                    openToWork={profile.openToWork}
+                  />
+                  <div className="workspace-record-copy">
+                    <div className="agent-candidate-title-row">
+                      <h2 id="rank-candidate-drawer-title">{profile.name}</h2>
+                      <span className={"agent-recommendation-pill " + (assessment.recommended ? "is-recommended" : "is-review")}>
+                        {assessment.recommended && <Check size={12} weight="bold" aria-hidden="true" />}
+                        {assessment.recommended ? "Recommended" : "Needs review"}
+                      </span>
+                    </div>
+                    {profile.headline && <small>{profile.headline}</small>}
+                  </div>
+                </div>
+                <div className="modal-header-actions">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isPassed}
+                    aria-label={`${profile.name}: ${isPassed ? "Passed" : "Waiting"}. Click to mark as ${isPassed ? "Waiting" : "Passed"}`}
+                    className={"agent-status-toggle" + (isPassed ? " is-passed" : "")}
+                    disabled={togglingHash === placementKey}
+                    onClick={() =>
+                      void handleTogglePlacement(
+                        {
+                          key: placementKey,
+                          candidateName: profile.name,
+                          cvScore: overallScore,
+                        },
+                        !isPassed,
+                      )
+                    }
+                  >
+                    <span className="agent-status-track" aria-hidden="true">
+                      <span className="agent-status-thumb" />
+                    </span>
+                    <span>{isPassed ? "Passed" : "Waiting"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Close"
+                    onClick={() => setCandidateId("")}
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+              </header>
+              <div className="agent-sourced-body">
+                <div className="candidate-profile-details candidate-details-structured">
+                  <div className="candidate-details-main">
+                    {profile.skills?.length ? (
+                      <section className="candidate-detail-section" aria-label="Skills and expertise">
+                        <span className="candidate-detail-label">Skills &amp; expertise</span>
+                        <SkillTagsList skills={profile.skills} />
+                      </section>
+                    ) : null}
+                    <section className="candidate-detail-section" aria-label="Candidate summary">
+                      <span className="candidate-detail-label">Candidate summary</span>
+                      <p className="agent-ai-summary-copy">
+                        {linkedInCandidateSummary(profile, assessment, jobLabel)}
+                      </p>
+                    </section>
+                  </div>
+                  <section className="candidate-detail-section candidate-profile-fit-section" aria-label="Capability profile">
+                    <CandidateAiSummary
+                      candidateName={profile.name}
+                      jobLabel={jobLabel}
+                      scoreOutOf10={overallScore}
+                      matchedCount={matchedCount}
+                      totalCount={totalCount}
+                      summary={{ fit, partialRequired, skills: profile.skills ?? [] }}
+                      coverage={assessment.coverage}
+                      criteria={summaryCriteria}
+                      evidenceType="profile"
+                      showHeader={false}
+                      showSummary={false}
+                    />
+                    <CandidateMetrics coverage={assessment.coverage} overallScore={overallScore} className="agent-drawer-metrics" />
+                  </section>
+                </div>
+                <LinkedInEvidence checks={assessment.checks} />
+              </div>
+            </section>
+          </div>
+        );
+      })()}
+      {selectedCandidate && (() => {
+        const candidate = selectedCandidate;
+        const skills = documentedSkills(candidate);
+        const { required, preferred, supportedRequired, supportedPreferred } = candidate.coverage;
+        const isRecommended = hasRecommendationGroups
+          ? selectedCandidateIndex < matches.length
+          : required > 0 && supportedRequired === required;
+        const verdictOrder: Record<string, number> = {
+          supported: 0,
+          partial: 1,
+          not_found: 2,
+          unassessable: 3,
+        };
+        const orderedCriteria = [...candidate.criteria].sort((a, b) => {
+          const prioA = a.priority === "must" ? 0 : 1;
+          const prioB = b.priority === "must" ? 0 : 1;
+          if (prioA !== prioB) return prioA - prioB;
+          return (verdictOrder[a.verdict] ?? 9) - (verdictOrder[b.verdict] ?? 9);
+        });
+        const missingCriteria = orderedCriteria.filter(({ verdict }) => verdict === "not_found" || verdict === "unassessable");
+        const totalCriteria = required + preferred;
+        const matchedTotal = supportedRequired + supportedPreferred;
+        const isPassed =
+          placementOverrides[candidate.resumeHash] ??
+          passedResumes.has(candidate.resumeHash);
+        const summaryCriteria = candidate.criteria.map(
+          ({ criterion, score, priority, verdict, matchedSkills }) => ({
+            criterion,
+            score: score ?? null,
+            priority,
+            verdict,
+            matchedSkills,
+          }),
+        );
+        const candidateSkills = candidate.summary?.skills?.length
+          ? candidate.summary.skills
+          : Array.from(new Set(candidate.criteria.flatMap((c) => c.matchedSkills ?? [])));
+        const fitSummaryText = jobFitSummary({
+          jobLabel,
+          coverage: candidate.coverage,
+          criteria: summaryCriteria,
+          summary: candidate.summary,
+        });
+        return (
+          <div className="modal-backdrop" onClick={() => setCandidateId("")}>
+            <section
+              className="modal job-details-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="rank-candidate-drawer-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header>
+                <div className="list-card-lead">
+                  <PersonInitialsAvatar name={candidate.candidateName} sampleFile={candidate.fileName} />
+                  <div className="workspace-record-copy">
+                    <div className="agent-candidate-title-row">
+                      <h2 id="rank-candidate-drawer-title">{candidate.candidateName}</h2>
+                      <span className={"agent-recommendation-pill " + (isRecommended ? "is-recommended" : "is-review")}>
+                        {isRecommended ? <Check size={12} weight="bold" aria-hidden="true" /> : null}
+                        {isRecommended ? "Recommended" : "Needs review"}
+                      </span>
+                    </div>
+                    {skills.length > 0 && (
+                      <small>
+                        {[
+                          ...skills.slice(0, 2),
+                          skills.length > 2 && "+" + (skills.length - 2) + " more",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>
+                    )}
+                  </div>
+                </div>
+                <div className="modal-header-actions">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isPassed}
+                    aria-label={`${candidate.candidateName}: ${isPassed ? "Passed" : "Waiting"}. Click to mark as ${isPassed ? "Waiting" : "Passed"}`}
+                    className={"agent-status-toggle" + (isPassed ? " is-passed" : "")}
+                    disabled={togglingHash === candidate.resumeHash}
+                    onClick={() =>
+                      void handleTogglePlacement(
+                        {
+                          key: candidate.resumeHash,
+                          candidateName: candidate.candidateName,
+                          fileName: candidate.fileName,
+                          cvScore: candidate.cvScore ?? null,
+                        },
+                        !isPassed,
+                      )
+                    }
+                  >
+                    <span className="agent-status-track" aria-hidden="true">
+                      <span className="agent-status-thumb" />
+                    </span>
+                    <span>{isPassed ? "Passed" : "Waiting"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Close"
+                    onClick={() => setCandidateId("")}
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+              </header>
+              <div className="agent-match-evidence">
+                <div className="candidate-details-structured has-resume">
+                  <div className="candidate-details-main">
+                    {candidateSkills.length > 0 && (
+                      <section className="candidate-detail-section" aria-label="Skills and expertise">
+                        <span className="candidate-detail-label">Skills &amp; expertise</span>
+                        <SkillTagsList skills={candidateSkills} />
+                      </section>
+                    )}
+                    {fitSummaryText && (
+                      <section className="candidate-detail-section" aria-label="Candidate summary">
+                        <span className="candidate-detail-label">Candidate summary</span>
+                        <p className="agent-ai-summary-copy">{fitSummaryText}</p>
+                      </section>
+                    )}
+                    <section className="candidate-detail-section" aria-label="Capability profile">
+                      <CandidateAiSummary
+                        candidateName={candidate.candidateName}
+                        jobLabel={jobLabel}
+                        scoreOutOf10={candidate.cvScore ?? null}
+                        matchedCount={matchedTotal}
+                        totalCount={totalCriteria}
+                        summary={candidate.summary}
+                        coverage={candidate.coverage}
+                        criteria={summaryCriteria}
+                        showHeader={false}
+                        showSummary={false}
+                      />
+                      <CandidateMetrics coverage={candidate.coverage} overallScore={candidate.cvScore ?? null} className="agent-drawer-metrics" />
+                    </section>
+                  </div>
+                  <div className="candidate-details-resume">
+                    <ResumePreviewCard
+                      candidateName={candidate.candidateName}
+                      fileName={candidate.fileName}
+                      url={resumeUrl(candidate)}
+                    />
+                  </div>
+                </div>
+                <div className="agent-evidence-section-head">
+                  <h3>Requirement evidence &amp; source excerpts</h3>
+                  <span className="muted">
+                    {orderedCriteria.length} {orderedCriteria.length === 1 ? "criterion" : "criteria"}
+                  </span>
+                </div>
+                <ul className="agent-evidence-grid match-evidence-list">
+                  {orderedCriteria.filter(({ verdict }) => verdict === "supported" || verdict === "partial").map((criterion) => {
+                    const citations =
+                      criterion.citations && criterion.citations.length > 0
+                        ? criterion.citations
+                        : criterion.evidence
+                          ? [criterion.evidence]
+                          : [];
+                    const priorityLabel =
+                      criterion.priority === "must"
+                        ? "Required"
+                        : criterion.priority === "nice"
+                          ? "Preferred"
+                          : "Focus";
+                    return (
+                      <li
+                        key={criterion.criterion}
+                        className="agent-evidence-card"
+                      >
+                        <details open={citations.length > 0} onClick={(event) => event.stopPropagation()}>
+                          <summary className="agent-evidence-heading" data-verdict={criterion.verdict}>
+                            <span className="agent-evidence-title-group">
+                              <span className="agent-req-priority-pill">
+                                {priorityLabel}
+                              </span>
+                              <strong>{criterion.criterion}</strong>
+                            </span>
+                            <span className="sr-only">{decisions[criterion.verdict]}</span>
+                          </summary>
+                          {citations.length > 0 ? (
+                            <div className="agent-citations-list">
+                              {citations.map(({ page, text }) => (
+                                <div
+                                  key={page + ":" + text}
+                                  className="agent-citation"
+                                >
+                                  <blockquote>“{text}”</blockquote>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="agent-evidence-missing muted">
+                              {criterion.reason ||
+                                "No supporting passage found in the résumé."}
+                            </p>
+                          )}
+                        </details>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {missingCriteria.length > 0 && (
+                  <details className="match-missing-evidence" onClick={(event) => event.stopPropagation()}>
+                    <summary className="agent-evidence-heading" data-verdict="not_found">
+                      <strong>No matching evidence</strong>
+                      <span>{missingCriteria.length}</span>
+                    </summary>
+                    <ul aria-label="Criteria without matching evidence">
+                      {missingCriteria.map(({ criterion, priority, reason, verdict }) => (
+                        <li key={criterion}>
+                          <span className="agent-req-priority-pill">
+                            {priority === "must" ? "Required" : priority === "nice" ? "Preferred" : "Focus"}
+                          </span>
+                          <div>
+                            <strong>{criterion}</strong>
+                            {verdict === "unassessable" && reason && <small>{reason}</small>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            </section>
+          </div>
+        );
+      })()}
     </section>
+  );
+}
+
+function CandidateMetrics({
+  coverage,
+  overallScore,
+  className = "",
+}: {
+  coverage: LinkedInMatch["assessment"]["coverage"];
+  overallScore: number | null;
+  className?: string;
+}) {
+  const { required, preferred } = coverage;
+  if (!required && !preferred && overallScore == null) return null;
+
+  return (
+    <div className={className ? `agent-row-metrics ${className}` : "agent-row-metrics"}>
+      <EvidenceCoverage coverage={coverage} />
+      {overallScore != null && (
+        <span
+          className="agent-metric-col"
+          aria-label={`Overall Score ${overallScore.toFixed(1)} out of 10`}
+          title="Overall Score. Required criteria count twice as much as preferred criteria."
+        >
+          <small>Overall Score</small>
+          <span className="agent-metric-value">
+            <strong>{overallScore.toFixed(1)}</strong>
+            <span>/ 10</span>
+          </span>
+        </span>
+      )}
+    </div>
   );
 }
 

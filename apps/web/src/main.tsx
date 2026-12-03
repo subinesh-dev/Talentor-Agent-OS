@@ -1,6 +1,6 @@
 
 import { TalentSourcing } from "./TalentSourcing";
-import { AgentAvatar, SampleCompanyAvatar } from "./AgentAvatar";
+import { AgentAvatar, PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
 import {
   JobSourceButton,
   RecruiterContactButtons,
@@ -22,6 +22,7 @@ import {
   X,
   SidebarSimple,
   ArrowSquareOut,
+  Globe,
   Pause,
   Play,
   Clock,
@@ -113,11 +114,13 @@ function Empty({ title, text }: { title: string; text: string }) {
 }
 function Modal({
   title,
+  subtitle,
   actions,
   close,
   children,
 }: {
   title: string;
+  subtitle?: string;
   actions?: React.ReactNode;
   close: () => void;
   children: React.ReactNode;
@@ -164,7 +167,10 @@ function Modal({
         onClick={(e) => e.stopPropagation()}
       >
         <header>
-          <h2>{title}</h2>
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <p className="modal-subtitle">{subtitle}</p>}
+          </div>
           <div className="modal-header-actions">
             {actions}
             <button
@@ -582,9 +588,9 @@ function App() {
       ? "Vacancies"
       : workflow === "match"
       ? name === "Confirmed jobs"
-        ? "Vacancies"
+        ? "Jobs"
         : name === "Candidates"
-          ? "Candidate"
+          ? "Talent"
           : pageLabel(name)
       : pageLabel(name);
   const currentWorkflow = workflowInfo[workflow];
@@ -1586,48 +1592,87 @@ function App() {
             currentRecord.data.name ||
             label(currentRecord.kind) + " details"
           }
+          subtitle={
+            currentRecord.kind === "candidate"
+              ? [currentRecord.data?.city, currentRecord.data?.state, currentRecord.data?.country]
+                  .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
+                  .join(", ") ||
+                (typeof currentRecord.data?.location === "string"
+                  ? currentRecord.data.location.trim()
+                  : "") ||
+                undefined
+              : undefined
+          }
           actions={
-            ["job", "client", "candidate", "placement"].includes(
-              selected?.kind,
-            ) && !selected?.data?.localOnly ? (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Edit record"
-                title="Edit record"
-                onClick={async () => {
-                  try {
-                    setSelected(await api("/records/" + currentRecord.id));
-                    setModal("editRecord");
-                  } catch (e) {
-                    setError((e as Error).message);
-                  }
-                }}
-              >
-                <PencilSimple size={20} />
-              </button>
-            ) : undefined
+            <>
+              {currentRecord.kind === "job" &&
+                currentRecord.data?.workflowStage === "verification" &&
+                !currentRecord.data?.vacancyConfirmed && (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(async () => {
+                        await api("/discovery/jobs/" + currentRecord.id + "/confirm", "POST", {});
+                        setModal("");
+                      }, "Job moved to Jobs")
+                    }
+                  >
+                    Approve &amp; move to Jobs
+                  </button>
+                )}
+              {typeof currentRecord.data?.companyWebsite === "string" &&
+                /^https?:\/\//i.test(currentRecord.data.companyWebsite.trim()) && (
+                  <a
+                    className="icon-button"
+                    href={currentRecord.data.companyWebsite.trim()}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Company website"
+                    title="Company website"
+                  >
+                    <Globe size={20} aria-hidden="true" />
+                  </a>
+                )}
+              {typeof currentRecord.data?.sourceUrl === "string" &&
+                /^https?:\/\//i.test(currentRecord.data.sourceUrl.trim()) && (
+                  <a
+                    className="icon-button"
+                    href={currentRecord.data.sourceUrl.trim()}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Source URL"
+                    title="Source URL"
+                  >
+                    <ArrowSquareOut size={20} aria-hidden="true" />
+                  </a>
+                )}
+              {["job", "client", "candidate", "placement"].includes(
+                selected?.kind,
+              ) && !selected?.data?.localOnly && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Edit record"
+                  title="Edit record"
+                  onClick={async () => {
+                    try {
+                      setSelected(await api("/records/" + currentRecord.id));
+                      setModal("editRecord");
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                >
+                  <PencilSimple size={20} />
+                </button>
+              )}
+            </>
           }
           close={() => setModal("")}
         >
-          <RecordDetail
-            record={currentRecord}
-            data={data}
-            act={act}
-            busy={busy}
-            isConfirmedPage={tab === "Confirmed jobs"}
-            onConfirmJob={
-              currentRecord.kind === "job" &&
-              currentRecord.data?.workflowStage === "verification" &&
-              !currentRecord.data?.vacancyConfirmed
-                ? () =>
-                    void act(async () => {
-                      await api("/discovery/jobs/" + currentRecord.id + "/confirm", "POST", {});
-                      setModal("");
-                    }, "Job moved to Jobs")
-                : undefined
-            }
-          />
+          <RecordDetail record={currentRecord} />
         </Modal>
       )}
     </div>
@@ -1681,7 +1726,7 @@ function RecruitmentTable({
               }}
             >
               <div className="discovery-row-lead">
-                <SampleCompanyAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} />
+                <SampleCompanyAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={68} />
                 <div className="discovery-row-main">
                   <div className="discovery-row-title-line">
                     <strong className="discovery-row-title">
@@ -2009,112 +2054,453 @@ function ResumeIndexStatus({ api }: { api: (path: string) => Promise<ResumeIndex
   );
 }
 
-function RecordDetail({
-  record: r,
-  data,
-  act,
-  busy,
-  isConfirmedPage,
-  onConfirmJob,
+type FormattedExperienceRole = {
+  title: string;
+  subtitle?: string;
+  bullets: string[];
+};
+
+function CandidateAboutSection({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const limit = 260;
+  const needsToggle = text.length > limit;
+  const shown = needsToggle && !expanded ? text.slice(0, limit).trimEnd() + "…" : text;
+  return (
+    <p className="candidate-about-text">
+      {shown}
+      {needsToggle && (
+        <button
+          type="button"
+          className="candidate-about-toggle"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "See less" : "See more"}
+        </button>
+      )}
+    </p>
+  );
+}
+
+function CandidateStructuredSection({
+  candidateId,
+  section,
+  rawItems,
+  initialFormatted,
 }: {
-  record: Row;
-  data: Workspace;
-  act: (fn: () => Promise<any>, success?: string) => Promise<boolean>;
-  busy: boolean;
-  isConfirmedPage?: boolean;
-  onConfirmJob?: () => void;
+  candidateId: string;
+  section: "experience" | "projects" | "education" | "about";
+  rawItems: string[];
+  initialFormatted?: FormattedExperienceRole[];
 }) {
-  const d = r.data;
+  const [roles, setRoles] = useState<FormattedExperienceRole[] | null>(
+    initialFormatted?.length ? initialFormatted : null,
+  );
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialFormatted?.length) {
+      setRoles(initialFormatted);
+      return;
+    }
+    if (!candidateId || !rawItems.length) return;
+    let active = true;
+    setLoading(true);
+    void api(`/candidate-records/${encodeURIComponent(candidateId)}/format-section`, "POST", { section })
+      .then((res: { items?: FormattedExperienceRole[] }) => {
+        if (active && Array.isArray(res?.items) && res.items.length) {
+          setRoles(res.items);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [candidateId, section, rawItems, initialFormatted]);
+
+  if (roles?.length) {
+    return (
+      <div className="candidate-exp-list">
+        {roles.map((role, idx) => (
+          <div className="candidate-exp-role" key={idx}>
+            <strong className="candidate-exp-title">{role.title}</strong>
+            {role.subtitle && <div className="candidate-exp-subtitle">{role.subtitle}</div>}
+            {role.bullets?.length > 0 && (
+              <ul className="candidate-exp-bullets">
+                {role.bullets.map((bullet, bi) => (
+                  <li key={bi}>{bullet}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <>
-      {onConfirmJob && (
-        <div className="record-confirm-bar">
-          <button
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={onConfirmJob}
-          >
-            Approve &amp; move to Jobs
-          </button>
-        </div>
+      {loading && <p className="muted">Arranging {section}…</p>}
+      {rawItems.length === 1 ? (
+        rawItems[0]
+      ) : (
+        <ul className="record-field-list">
+          {rawItems.map((item, idx) => (
+            <li key={idx}>{item}</li>
+          ))}
+        </ul>
       )}
+    </>
+  );
+}
+
+function JobDescriptionSection({
+  jobId,
+  rawDescription,
+  initialFormatted,
+}: {
+  jobId: string;
+  rawDescription: string;
+  initialFormatted?: FormattedExperienceRole[];
+}) {
+  const [sections, setSections] = useState<FormattedExperienceRole[] | null>(
+    initialFormatted?.length ? initialFormatted : null,
+  );
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialFormatted?.length) {
+      setSections(initialFormatted);
+      return;
+    }
+    if (!jobId || !rawDescription.trim()) return;
+    let active = true;
+    setLoading(true);
+    void api(`/job-records/${encodeURIComponent(jobId)}/format-description`, "POST", {})
+      .then((res: { items?: FormattedExperienceRole[] }) => {
+        if (active && Array.isArray(res?.items) && res.items.length) {
+          setSections(res.items);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [jobId, rawDescription, initialFormatted]);
+
+  if (sections?.length) {
+    return (
+      <div className="candidate-exp-list">
+        {sections.map((section, idx) => (
+          <div className="candidate-exp-role" key={idx}>
+            <strong className="candidate-exp-title">{section.title}</strong>
+            {section.subtitle && <div className="candidate-exp-subtitle">{section.subtitle}</div>}
+            {section.bullets?.length > 0 && (
+              <ul className="candidate-exp-bullets">
+                {section.bullets.map((bullet, bi) => (
+                  <li key={bi}>{bullet}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {loading && <p className="muted">Arranging description…</p>}
+      <FormattedRoleDescription text={rawDescription} />
+    </>
+  );
+}
+
+function RecordDetail({ record: r }: { record: Row }) {
+  const d = r.data ?? {};
+  if (r.kind === "candidate") {
+    const headline =
+      (typeof d.headline === "string" && d.headline.trim()) ||
+      (typeof d.role === "string" && d.role.trim()) ||
+      (typeof d.summary === "string" && d.summary.trim()) ||
+      "";
+    const evidence = Array.isArray(d.evidence)
+      ? (d.evidence as Array<{ section?: string; text?: string }>)
+      : [];
+    const sectionItems = (section: string) =>
+      evidence
+        .filter(
+          (item) =>
+            item?.section?.toLowerCase() === section.toLowerCase() &&
+            typeof item.text === "string" &&
+            Boolean(item.text.trim()),
+        )
+        .map((item) => item.text!.trim());
+    const aboutItems =
+      typeof d.about === "string" && d.about.trim()
+        ? [d.about.trim()]
+        : sectionItems("About");
+    const experienceItems = sectionItems("experience").length
+      ? sectionItems("experience")
+      : typeof d.experience === "string" && d.experience.trim()
+        ? [d.experience.trim()]
+        : [];
+    const educationItems = sectionItems("education");
+    const projectItems = sectionItems("projects");
+
+    const initialFormattedExp = Array.isArray(d.formattedExperience)
+      ? (d.formattedExperience as FormattedExperienceRole[])
+      : undefined;
+    const initialFormattedProjects = Array.isArray(d.formattedProjects)
+      ? (d.formattedProjects as FormattedExperienceRole[])
+      : undefined;
+    const initialFormattedEducation = Array.isArray(d.formattedEducation)
+      ? (d.formattedEducation as FormattedExperienceRole[])
+      : undefined;
+    const initialFormattedAbout = Array.isArray(d.formattedAbout)
+      ? (d.formattedAbout as FormattedExperienceRole[])
+      : undefined;
+
+    const topRows: Array<{ label: string; value: React.ReactNode }> = [
+      ...(headline ? [{ label: "Headline", value: headline }] : []),
+      ...(educationItems.length || initialFormattedEducation?.length
+        ? [{
+            label: "Education",
+            value: (
+              <CandidateStructuredSection
+                candidateId={String(r.id)}
+                section="education"
+                rawItems={educationItems}
+                initialFormatted={initialFormattedEducation}
+              />
+            ),
+          }]
+        : []),
+      ...(aboutItems.length || initialFormattedAbout?.length
+        ? [{
+            label: "About",
+            value: (
+              <CandidateStructuredSection
+                candidateId={String(r.id)}
+                section="about"
+                rawItems={aboutItems}
+                initialFormatted={initialFormattedAbout}
+              />
+            ),
+          }]
+        : []),
+    ];
+
+    const bottomRows: Array<{ label: string; value: React.ReactNode }> = [
+      ...(experienceItems.length || initialFormattedExp?.length
+        ? [{
+            label: "Experience",
+            value: (
+              <CandidateStructuredSection
+                candidateId={String(r.id)}
+                section="experience"
+                rawItems={experienceItems}
+                initialFormatted={initialFormattedExp}
+              />
+            ),
+          }]
+        : []),
+      ...(projectItems.length || initialFormattedProjects?.length
+        ? [{
+            label: "Projects",
+            value: (
+              <CandidateStructuredSection
+                candidateId={String(r.id)}
+                section="projects"
+                rawItems={projectItems}
+                initialFormatted={initialFormattedProjects}
+              />
+            ),
+          }]
+        : []),
+    ];
+
+    const candidateName = typeof d.name === "string" ? d.name : "";
+    const candidatePhoto = typeof d.photoUrl === "string" ? d.photoUrl : undefined;
+    const candidateFile = typeof d.filename === "string" ? d.filename : undefined;
+    const candidateOpen = d.openToWork === true || d.openToWork === "true";
+
+    return (
+      <>
+        <div className="candidate-sidebar-top">
+          {topRows.length > 0 && (
+            <dl className="candidate-sidebar-intro">
+              {topRows.map(({ label: rowLabel, value }) => (
+                <div key={rowLabel}>
+                  <dt>{rowLabel}</dt>
+                  <dd className="break">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          <div className="candidate-sidebar-photo">
+            <PersonInitialsAvatar
+              name={candidateName}
+              sampleFile={candidateFile}
+              photoUrl={candidatePhoto}
+              openToWork={candidateOpen}
+              className="candidate-sidebar-avatar"
+            />
+          </div>
+        </div>
+        {bottomRows.length > 0 && (
+          <dl>
+            {bottomRows.map(({ label: rowLabel, value }) => (
+              <div key={rowLabel}>
+                <dt>{rowLabel}</dt>
+                <dd className="break">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </>
+    );
+  }
+  const excludedKeys = new Set([
+    "title",
+    "description",
+    "formattedDescription",
+    "logoUrl",
+    "companyLogo",
+    "companyLogoUrl",
+    "photoUrl",
+    "provider",
+    "providerJobId",
+    "created_at",
+    "version",
+    "contactVerification",
+    "workflowStage",
+    "companyWebsite",
+    "sourceUrl",
+  ]);
+  const hiddenTopLevelKeys = new Set(["id", "kind", "data", "fingerprint", "source_id"]);
+  const mergedEntries: Array<[string, unknown]> = [
+    ...Object.entries(d),
+    ...Object.entries(r).filter(([k]) => !hiddenTopLevelKeys.has(k) && !(k in d)),
+  ];
+  const hasDisplayValue = (v: unknown): boolean => {
+    if (v === undefined || v === null || v === "") return false;
+    if (Array.isArray(v)) return v.some(hasDisplayValue);
+    if (typeof v === "object") return Object.values(v as Record<string, unknown>).some(hasDisplayValue);
+    return true;
+  };
+  const formatEntryValue = (v: unknown) => {
+    if (typeof v === "boolean") return v ? "Yes" : "No";
+    if (Array.isArray(v)) {
+      const items = v.filter(hasDisplayValue);
+      if (items.every((item) => typeof item !== "object" || item === null)) {
+        return items.map(String).join(", ");
+      }
+      return (
+        <ul className="record-field-list">
+          {items.map((item, idx) => (
+            <li key={idx}>
+              {typeof item === "object" && item !== null
+                ? Object.entries(item as Record<string, unknown>)
+                    .filter(([, val]) => hasDisplayValue(val))
+                    .map(([ik, iv]) => `${label(ik.replace(/([A-Z])/g, " $1").replace(/_/g, " "))}: ${typeof iv === "object" ? JSON.stringify(iv) : String(iv)}`)
+                    .join(" · ")
+                : String(item)}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    if (typeof v === "object" && v !== null) {
+      const entries = Object.entries(v as Record<string, unknown>).filter(([, val]) => hasDisplayValue(val));
+      return (
+        <ul className="record-field-list">
+          {entries.map(([ok, ov]) => (
+            <li key={ok}>
+              <strong>{label(ok.replace(/([A-Z])/g, " $1").replace(/_/g, " "))}:</strong>{" "}
+              {typeof ov === "boolean" ? (ov ? "Yes" : "No") : typeof ov === "object" && ov !== null ? JSON.stringify(ov) : String(ov)}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    return String(v);
+  };
+  return (
+    <>
       {d.synthetic && (
         <div className="notice">Explicitly synthetic demonstration record.</div>
       )}
       <dl>
-        {Object.entries(d)
-          .filter(
-            ([k, v]) =>
-              ![
-                "requirements",
-                "criteria",
-                "experience",
-                "description",
-              ].includes(k) &&
-              typeof v !== "object" &&
-              v !== undefined,
-          )
-          .map(([k, v]) => (
-            <div key={k}>
-              <dt>{label(k.replace(/([A-Z])/g, " $1"))}</dt>
-              <dd className="break">
-                {typeof v === "boolean" ? (v ? "Yes" : "No") : String(v)}
-              </dd>
-            </div>
-          ))}
+        {(() => {
+          const fieldOrder = [
+            "summary",
+            "company",
+            "location",
+            "employmentType",
+            "salary",
+            "category",
+            "companyWebsite",
+            "companyType",
+            "sourceUrl",
+            "contactName",
+            "contactRole",
+            "contactEmail",
+            "contactPhone",
+            "contactProfileUrl",
+            "contactEvidenceUrl",
+            "contactVerification",
+            "contacts",
+            "contactEvidence",
+            "workflowStage",
+            "vacancyConfirmed",
+            "serviceAgreed",
+            "agencyRestrictionStatus",
+            "agencyRestrictionEvidence",
+            "sourceStatus",
+            "provider",
+            "providerJobId",
+            "discoveryProposalId",
+            "publishedAt",
+            "retrievedAt",
+            "created_at",
+            "updatedAt",
+            "version",
+            "synthetic",
+          ];
+          const rank = (key: string) => {
+            const idx = fieldOrder.indexOf(key);
+            return idx >= 0 ? idx : fieldOrder.length;
+          };
+          return mergedEntries
+            .filter(([k, v]) => !excludedKeys.has(k) && hasDisplayValue(v))
+            .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+            .map(([k, v]) => (
+              <div key={k}>
+                <dt>{label(k.replace(/([A-Z])/g, " $1").replace(/_/g, " "))}</dt>
+                <dd className="break">{formatEntryValue(v)}</dd>
+              </div>
+            ));
+        })()}
       </dl>
       {d.description && (
         <div className="record-description-box">
           <h3>Role Description</h3>
-          <FormattedRoleDescription text={String(d.description)} />
+          <JobDescriptionSection
+            jobId={String(r.id)}
+            rawDescription={String(d.description)}
+            initialFormatted={
+              Array.isArray(d.formattedDescription)
+                ? (d.formattedDescription as FormattedExperienceRole[])
+                : undefined
+            }
+          />
         </div>
-      )}
-      {r.kind === "candidate" && (
-        <>
-          <h3>Prepare a suggested match</h3>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget);
-              act(
-                () =>
-                  api("/matches", "POST", {
-                    candidateId: r.id,
-                    jobId: f.get("job"),
-                  }),
-                "Evidence-based suggestion saved under Suggested matches",
-              );
-            }}
-          >
-            <label>
-              Compare against job
-              <select name="job" defaultValue={d.jobId}>
-                {data.records
-                  .filter((j) => j.kind === "job")
-                  .map((j) => (
-                    <option value={j.id} key={j.id}>
-                      {j.data.title}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <button className="secondary" disabled={busy}>
-              Compare documented evidence
-            </button>
-          </form>
-          {d.resumeId && (
-            <p>
-              <a href={apiUrl(`/resumes/${d.resumeId}`)}>
-                Download private resume
-              </a>
-            </p>
-          )}
-          <p className="muted">
-            Local criterion matching is advisory. No candidate is automatically
-            selected or rejected.
-          </p>
-        </>
       )}
       {r.kind === "resume" && (
         <p>

@@ -1,6 +1,4 @@
-import { useEffect, useState } from "react";
 import { Briefcase, CheckCircle, Clock, UsersThree } from "@phosphor-icons/react";
-import { api } from "./api";
 import { mergePlacementRecords } from "./agent-placements";
 import { ActivityChart, DashboardMetrics } from "./DiscoveryDashboard";
 
@@ -36,84 +34,37 @@ export function WorkspaceDashboard({
   records: DashboardRecord[];
 }) {
   const isMatch = workflow === "match";
-  const [linkedInLeads, setLinkedInLeads] = useState<Array<{ source_id: string; stage?: string; profile?: { name?: string } }>>([]);
-
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        const leads = new Map<string, { source_id: string; stage?: string; profile?: { name?: string } }>();
-        let page: number | null = 1;
-        while (active && page !== null) {
-          const result: {
-            candidates?: Array<{ source_id: string; stage?: string; profile?: { name?: string } }>;
-            nextLeadsPage?: number | null;
-          } = await api(`/talent-sourcing?leadsPage=${page}`);
-          for (const candidate of result.candidates ?? []) {
-            if (!candidate?.source_id) continue;
-            const previous = leads.get(candidate.source_id);
-            if (!previous || (candidate.stage === "confirmed" && previous.stage !== "confirmed")) {
-              leads.set(candidate.source_id, candidate);
-            }
-          }
-          page = typeof result.nextLeadsPage === "number" && result.nextLeadsPage > page ? result.nextLeadsPage : null;
-        }
-        if (active) setLinkedInLeads([...leads.values()]);
-      } catch {
-        // Keep existing count if sourcing API is temporarily unavailable.
-      }
-    })();
-    return () => { active = false; };
-  }, []);
-
-  const pitchCandidates: Array<{ id?: string; name?: string }> = (() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem("talentor.talent.pitchCandidates.v2") || "[]");
-      return Array.isArray(raw) ? raw : [];
-    } catch {
-      return [];
-    }
-  })();
-  const talentPitchCount = pitchCandidates.length;
-  const pitchedIds = new Set(pitchCandidates.map((c) => c.id).filter(Boolean));
-  const pitchedNames = new Set(pitchCandidates.map((c) => (c.name ?? "").trim().toLowerCase()).filter(Boolean));
 
   const confirmed = records.filter(
     (record) => record.kind === "job" && record.data.vacancyConfirmed === true,
   ).length;
   const candidates = records.filter((record) => record.kind === "candidate");
-  const isSavedRecord = (sourceId: string, name?: string) => {
-    const norm = (name ?? "").trim().toLowerCase();
-    return candidates.some((r) =>
-      r.id === sourceId ||
-      r.data?.id === sourceId ||
-      r.data?.sourceId === sourceId ||
-      (norm && typeof r.data?.name === "string" && r.data.name.trim().toLowerCase() === norm),
-    );
-  };
-  const apiLeadCount = linkedInLeads.filter(({ source_id, stage, profile }) =>
-    stage !== "confirmed" &&
-    !pitchedIds.has(source_id) &&
-    !pitchedNames.has((profile?.name ?? "").trim().toLowerCase()) &&
-    !isSavedRecord(source_id, profile?.name),
-  ).length;
   const resumes = records.filter((record) => record.kind === "resume");
   const matches = records.filter((record) => record.kind === "match");
   const placements = mergePlacementRecords(
     records.map((r, i) => ({ id: r.id ?? String(i), ...r })),
   );
-  const talentLeadsCount = 0;
-  const talentSavedCount = candidates.length + apiLeadCount;
+  const isApiCandidate = (r: DashboardRecord) =>
+    r.data?.source === "linkedin" || r.data?.source === "linkedin_api";
+  const isMovedToTalent = (r: DashboardRecord) =>
+    r.data?.workflowStage === "talent" || r.data?.movedToTalent === true;
+  const isPitchedCandidate = (r: DashboardRecord) =>
+    r.data?.workflowStage === "pitch";
+  const talentLeadsCount = candidates.length;
+  const talentPitchCount = candidates.filter(isPitchedCandidate).length;
+  const talentSavedCount = candidates.filter(
+    (r) => !isPitchedCandidate(r) && (!isApiCandidate(r) || isMovedToTalent(r)),
+  ).length;
   const metrics = isMatch
     ? [
         { label: "Vacancies", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
-        { label: "Candidate", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree },
+        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree },
         { label: "Placements", detail: "Recorded placements", value: placements.length, Icon: Briefcase },
       ]
     : [
         { label: "Leads", detail: "Sourced candidate leads", value: talentLeadsCount, Icon: UsersThree },
         { label: "Pitch", detail: "Awaiting candidate outreach", value: talentPitchCount, Icon: Clock },
-        { label: "Candidate", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle },
+        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle },
       ];
   const charts = isMatch
     ? [

@@ -1,10 +1,11 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { backfillMissingJobSummaries, scanJobDrive } from "./job-drive.js";
 import { processCandidateSearch } from "./candidate-sourcing.js";
+import { normalizeInternationalPhone, normalizeLinkedInProfileUrl } from "./candidate-sourcing-profile.js";
 import { ensureHostedJobOutputs, matchConfirmedJob } from "./hosted-job-outputs.js";
 import { indexHostedResume } from "./hosted-resumes.js";
 import {assertDiscoveryProvider} from "./discovery-providers.js";
-import { listDiscoveryJobs, moveJobToVerification } from "./discovery-jobs.js";
+import { listDiscoveryJobs, materializeJobLeads, moveJobToVerification } from "./discovery-jobs.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
 import { randomUUID } from "node:crypto";
 import { mantiksLimit } from "./providers/mantiks/discovery.js";
@@ -126,6 +127,100 @@ export async function addSource(
 }
 
 // One claimed board per tick, fixed endpoint allowlist, no model calls or executable source instructions.
+async function enrichMindcaseRecruiterPhones(
+  db: Database,
+  staged: Array<{ proposalId: string; profileUrl: string }>,
+  chatRunId?: string,
+) {
+  const key = process.env.MINDCASE_API_KEY?.trim();
+  if (!key || !staged.length) return;
+  const linkedinUrls = Array.from(new Set(staged.map((item) => item.profileUrl))).slice(0, 25);
+  if (!linkedinUrls.length) return;
+  const logEvent = async (kind: "request" | "response", payload: Record<string, unknown>) => {
+    if (!chatRunId) return;
+    await db
+      .query(
+        "INSERT INTO discovery_chat_events(run_id,request_id,provider,kind,payload) VALUES($1,$2,$3,$4,$5)",
+        [chatRunId, null, "mindcase", kind, JSON.stringify(payload)],
+      )
+      .catch(() => {});
+  };
+  try {
+    const endpoint = "https://api.mindcase.co/v1/data/people/phone-lookup/run?wait=true&wait_timeout=15";
+    const body = { params: { linkedinUrls } };
+    await logEvent("request", { url: endpoint, method: "POST", body });
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": key,
+        "Idempotency-Key": randomUUID(),
+      },
+      signal: AbortSignal.timeout(20000),
+      redirect: "error",
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) return;
+    let payload = (await response.json()) as {
+      job_id?: string;
+      status?: string;
+      data?: unknown[];
+    };
+    for (let attempt = 0; attempt < 3 && (payload.status === "running" || payload.status === "queued") && payload.job_id; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const pollUrl = `https://api.mindcase.co/v1/jobs/${encodeURIComponent(payload.job_id)}/results`;
+      const pollResp = await fetch(pollUrl, {
+        method: "GET",
+        headers: { "x-api-key": key },
+        signal: AbortSignal.timeout(15000),
+        redirect: "error",
+      });
+      if (!pollResp.ok) break;
+      payload = (await pollResp.json()) as typeof payload;
+    }
+    const rows = Array.isArray(payload.data) ? payload.data : [];
+    await logEvent("response", {
+      job_id: payload.job_id ?? null,
+      status: payload.status ?? null,
+      row_count: rows.length,
+    });
+    const phoneByUrl = new Map<string, { phone: string; phoneType?: string }>();
+    for (const raw of rows) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as Record<string, unknown>;
+      const url = normalizeLinkedInProfileUrl(item.profileUrl);
+      const phone = normalizeInternationalPhone(item.phone);
+      if (url && phone && !phoneByUrl.has(url)) {
+        phoneByUrl.set(url, {
+          phone,
+          ...(typeof item.phoneType === "string" && item.phoneType.trim()
+            ? { phoneType: item.phoneType.trim().slice(0, 40) }
+            : {}),
+        });
+      }
+    }
+    if (!phoneByUrl.size) return;
+    for (const { proposalId, profileUrl } of staged) {
+      const found = phoneByUrl.get(profileUrl);
+      if (!found) continue;
+      const patch = JSON.stringify({
+        contactPhone: found.phone,
+        ...(found.phoneType ? { contactPhoneType: found.phoneType } : {}),
+      });
+      await db.query(
+        "UPDATE discovery_proposals SET data = data || $2::jsonb WHERE id=$1",
+        [proposalId, patch],
+      );
+      await db.query(
+        "UPDATE records SET data = data || $2::jsonb WHERE kind='job' AND data->>'discoveryProposalId'=$1",
+        [proposalId, patch],
+      );
+    }
+  } catch {
+    // Keep staged job leads intact if recruiter phone lookup fails.
+  }
+}
+
 export async function discoveryTick(
   db: Database,
   fetcher: (
@@ -184,6 +279,7 @@ export async function discoveryTick(
   if (!source) return false;
 
   let mantiksStaged = 0, mantiksDuplicates = 0, contactFailures = 0;
+  const stagedWithProfile: Array<{ proposalId: string; profileUrl: string }> = [];
   const scanKey = source.provider_config?.chatRunId || token;
   const scanStarted = Date.now();
   try {
@@ -401,7 +497,14 @@ export async function discoveryTick(
               JSON.stringify(contacts),
             ],
           );
-          r.rows.length ? staged++ : duplicates++;
+          if (r.rows.length) {
+            await materializeJobLeads(tx, r.rows[0].id);
+            staged++;
+            const profileUrl = normalizeLinkedInProfileUrl(job.contactProfileUrl);
+            if (profileUrl && !job.contactPhone) {
+              stagedWithProfile.push({ proposalId: r.rows[0].id, profileUrl });
+            }
+          } else duplicates++;
         }
       }
 
@@ -444,6 +547,9 @@ export async function discoveryTick(
       source.provider === "mindcase" && result.proposals.length ? officeTrace : undefined);
     if (source.provider === "mindcase" && committed && !hostedDiscoveryEnabled())
       recordMindcaseSave(scanStarted, committed);
+    if (source.provider === "mindcase" && stagedWithProfile.length) {
+      await enrichMindcaseRecruiterPhones(db, stagedWithProfile, source.provider_config?.chatRunId);
+    }
   } catch (error) {
     if (source.provider === "mindcase" && error instanceof MindcaseError && error.pending) {
       await db.transaction(async tx => {
@@ -545,11 +651,12 @@ export async function reviewProposal(
             p.fingerprint,
           ])
         ).rows[0]?.id;
-      if (r.id)
+      if (recordId)
         await tx.query(
-          "UPDATE records SET data=data || $1::jsonb WHERE id=$2",
+          "UPDATE records SET data=data || $1::jsonb WHERE id=$2 AND COALESCE(data->>'vacancyConfirmed','false')<>'true'",
           [
             JSON.stringify({
+              ...job,
               retrievedAt: p.retrieved_at,
               discoveryProposalId: p.id,
               workflowStage: "verification",
@@ -558,7 +665,7 @@ export async function reviewProposal(
               agencyRestrictionEvidence: p.agency_restriction_evidence || null,
               contactEvidence: p.contact_evidence || [],
             }),
-            r.id,
+            recordId,
           ],
         );
     }
@@ -1111,4 +1218,5 @@ export async function ensureDiscoverySources(db: Database) {
   await db.query(
     "UPDATE discovery_sources SET enabled=false,lease_token=NULL,lease_until=NULL,scan_phase='idle' WHERE provider<>'mindcase' AND (enabled OR lease_token IS NOT NULL OR lease_until IS NOT NULL OR scan_phase<>'idle')",
   );
+  await materializeJobLeads(db);
 }

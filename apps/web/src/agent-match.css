@@ -170,13 +170,16 @@ main:has(.agent-selected-job) > .page-footer { display: none; }
 .agent-req-input-row select { width: auto; margin: 0; }
 .agent-req-input-row button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .agent-req-hint { display: block; font-size: 12px; }
-.agent-req-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.agent-req-tags { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 6px; }
 .agent-req-tag {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
   max-width: 100%;
-  padding: 4px 8px 4px 12px;
+  box-sizing: border-box;
+  padding: 6px 10px 6px 12px;
   border: 1px solid var(--line);
   border-radius: var(--ui-corner-radius);
   background: var(--glass, #fff);
@@ -184,9 +187,11 @@ main:has(.agent-selected-job) > .page-footer { display: none; }
 }
 .agent-req-tag:hover { border-color: #7a8594; background: var(--wash, #f4f6f8); }
 .agent-req-tag-text {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: flex-start;
+  flex: 1 1 auto;
+  gap: 8px;
   min-width: 0;
   padding: 2px 4px;
   border: 0;
@@ -198,6 +203,7 @@ main:has(.agent-selected-job) > .page-footer { display: none; }
   cursor: pointer;
 }
 .agent-req-tag-kind {
+  flex: 0 0 auto;
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -208,6 +214,7 @@ main:has(.agent-selected-job) > .page-footer { display: none; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   width: 22px;
   height: 22px;
   padding: 0;
@@ -343,6 +350,20 @@ summary.agent-evidence-heading::after {
 }
 .agent-selected-job .agent-jobs-back,
 .agent-selected-job .agent-match-job-controls { margin: 0; }
+.agent-search-details-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-search-details-btn svg {
+  transition: transform .15s ease;
+}
+.agent-search-details-btn.is-open svg {
+  transform: rotate(180deg);
+}
+.agent-search-details-expanded {
+  margin-top: 0;
+}
 .agent-selected-job .match-job-detail-panel {
   grid-column: 1 / -1;
   margin-top: 0;
@@ -1008,6 +1029,20 @@ button.candidate-skill-tag.is-more-btn:hover {
   align-items: center;
   gap: 18px;
   margin-right: 4px;
+}
+.agent-drawer-metrics {
+  margin-top: 14px;
+  margin-right: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.agent-drawer-metrics .agent-metric-col {
+  text-align: left;
+}
+.agent-drawer-metrics .agent-metric-value {
+  justify-content: flex-start;
 }
 .agent-metric-col {
   display: grid;

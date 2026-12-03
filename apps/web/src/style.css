@@ -664,7 +664,28 @@ tbody tr:last-child td {
   color: var(--muted, #52606d);
   overflow: hidden;
 }
+.person-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.open-to-work-dot {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  z-index: 2;
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #16a34a;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
 .list-card-avatar.is-person {
+  width: 68px;
+  height: 68px;
   border-radius: var(--ui-corner-radius);
 }
 .list-card-avatar.is-person.has-photo {
@@ -679,7 +700,7 @@ tbody tr:last-child td {
   object-fit: cover;
 }
 .list-card-avatar.is-person.has-initials {
-  font-size: 13px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--ink, #171c24);
@@ -1430,6 +1451,86 @@ a:focus-visible {
 .modal header h2 {
   margin: 0;
   font-size: 20px;
+}
+.modal-subtitle {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.candidate-sidebar-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+.candidate-sidebar-intro {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+.candidate-sidebar-photo {
+  flex: 0 0 auto;
+  padding-top: 8px;
+}
+.list-card-avatar.is-person.candidate-sidebar-avatar {
+  width: 172px;
+  height: 172px;
+  font-size: 2.75rem;
+}
+.candidate-sidebar-intro dd {
+  text-align: justify;
+}
+.candidate-about-text {
+  margin: 0;
+  white-space: pre-line;
+  text-align: justify;
+}
+.candidate-about-toggle {
+  display: inline;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #dc2626);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.candidate-about-toggle:hover {
+  text-decoration: underline;
+}
+.candidate-stage-btn {
+  min-width: 112px;
+  justify-content: center;
+}
+.candidate-exp-list {
+  display: grid;
+  gap: 10px;
+}
+.candidate-exp-role {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: var(--ui-corner-radius, 8px);
+  background: var(--wash, #f8fafc);
+}
+.candidate-exp-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.candidate-exp-subtitle {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.candidate-exp-bullets {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  text-align: justify;
 }
 .modal .notice {
   display: block;

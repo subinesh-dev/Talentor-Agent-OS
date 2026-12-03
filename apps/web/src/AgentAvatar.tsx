@@ -170,27 +170,35 @@ export function PersonInitialsAvatar({
   className = "",
   sampleFile,
   photoUrl,
+  openToWork,
 }: {
   sampleFile?: string;
   name?: string | null;
   className?: string;
   photoUrl?: string | null;
+  openToWork?: boolean | null;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const safePhoto = safeImageUrl(photoUrl);
+  const dot = openToWork === true ? (
+    <span className="open-to-work-dot" title="Open to work" aria-label="Open to work" />
+  ) : null;
   if (safePhoto && !imgFailed) {
     return (
-      <span
-        className={`list-card-avatar is-person has-photo${className ? ` ${className}` : ""}`}
-        aria-hidden="true"
-      >
-        <img
-          src={safePhoto}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-        />
+      <span className="person-avatar-wrap">
+        <span
+          className={`list-card-avatar is-person has-photo${className ? ` ${className}` : ""}`}
+          aria-hidden="true"
+        >
+          <img
+            src={safePhoto}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setImgFailed(true)}
+          />
+        </span>
+        {dot}
       </span>
     );
   }
@@ -200,13 +208,23 @@ export function PersonInitialsAvatar({
   const sampleIndex = samples.indexOf((name ?? "").trim().toLowerCase());
   const expectedFile = sampleIndex >= 0 ? String(sampleIndex + 1).padStart(2, "0") + "-" + samples[sampleIndex].replace(/ /g, "-") + "-resume.pdf" : "";
   const tile = sampleFile?.toLowerCase() === expectedFile ? tiles[sampleIndex] : undefined;
-  if (tile !== undefined) return <span className="list-card-avatar is-person" title="Fictional sample portrait" aria-hidden="true" style={{ backgroundImage: `url(${candidateSheet})`, backgroundSize: "500% 400%", backgroundPosition: `${tile % 5 * 25}% ${Math.floor(tile / 5) * 100 / 3}%` }} />;
+  if (tile !== undefined) {
+    return (
+      <span className="person-avatar-wrap">
+        <span className="list-card-avatar is-person" title="Fictional sample portrait" aria-hidden="true" style={{ backgroundImage: `url(${candidateSheet})`, backgroundSize: "500% 400%", backgroundPosition: `${tile % 5 * 25}% ${Math.floor(tile / 5) * 100 / 3}%` }} />
+        {dot}
+      </span>
+    );
+  }
   return (
-    <span
-      className={`list-card-avatar is-person${initials ? " has-initials" : ""}${className ? ` ${className}` : ""}`}
-      aria-hidden="true"
-    >
-      {initials || <User size={18} />}
+    <span className="person-avatar-wrap">
+      <span
+        className={`list-card-avatar is-person${initials ? " has-initials" : ""}${className ? ` ${className}` : ""}`}
+        aria-hidden="true"
+      >
+        {initials || <User size={18} />}
+      </span>
+      {dot}
     </span>
   );
 }
@@ -277,5 +295,5 @@ export function SampleCompanyAvatar({ company, logoUrl, size }: { company?: stri
   const companies = ["nexadept", "augmentus robotics", "the lego group", "netflix", "red hat", "singapore airlines"];
   const index = companies.indexOf((company ?? "").trim().toLowerCase());
   if (index < 0) return <EmployerAvatar company={company} logoUrl={logoUrl} size={size} />;
-  return <span className="list-card-avatar" title="Illustrative company icon" aria-hidden="true" style={{ backgroundImage: `url(${companySheet})`, backgroundSize: "300% 200%", backgroundPosition: `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%` }} />;
+  return <span className="list-card-avatar" title="Illustrative company icon" aria-hidden="true" style={{ ...(size ? { width: size, height: size } : {}), backgroundImage: `url(${companySheet})`, backgroundSize: "300% 200%", backgroundPosition: `${index % 3 * 50}% ${Math.floor(index / 3) * 100}%` }} />;
 }

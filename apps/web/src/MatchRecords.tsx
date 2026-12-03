@@ -169,24 +169,8 @@ function cleanExcerpt(text: string) {
     .trim();
 }
 
-export function JobDetails({ job }: { job: Row }) {
+function JobMetaLinks({ job }: { job: Row }) {
   const { data } = job;
-  const description =
-    typeof data.description === "string"
-      ? data.description
-          .replace(/<\/?(?:p|li|br|h[1-6])\b[^>]*>/gi, "\n")
-          .replace(/<[^>]*>/g, " ")
-          .trim()
-      : "";
-  const textItems = [
-    { label: "Company", value: data.company },
-    { label: "Job location", value: data.location },
-    { label: "Company type", value: data.companyType },
-    { label: "Contact person", value: data.contactName },
-    { label: "Role", value: data.contactRole },
-    { label: "Phone", value: data.contactPhone },
-  ].filter(({ value }) => typeof value === "string" && value.trim());
-
   const email =
     typeof data.contactEmail === "string" ? data.contactEmail.trim() : "";
 
@@ -208,6 +192,63 @@ export function JobDetails({ job }: { job: Row }) {
   );
 
   return (
+    <span className="match-meta-links">
+      {email ? (
+        <a
+          className="secondary match-meta-icon-btn"
+          href={`mailto:${email}`}
+          aria-label={`Email ${email}`}
+          title={email}
+        >
+          <EnvelopeSimple size={16} aria-hidden="true" />
+        </a>
+      ) : (
+        <span
+          className="secondary match-meta-icon-btn is-disabled"
+          aria-disabled="true"
+          title="Email not available"
+        >
+          <EnvelopeSimple size={16} aria-hidden="true" />
+        </span>
+      )}
+      {linkItems.map(({ label, value, Icon }) => (
+        <a
+          key={label}
+          className="secondary match-meta-icon-btn"
+          href={value}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={label}
+          title={label}
+        >
+          <Icon size={16} aria-hidden="true" />
+        </a>
+      ))}
+    </span>
+  );
+}
+
+export function JobDetails({ job, showLinks = true }: { job: Row; showLinks?: boolean }) {
+  const { data } = job;
+  const description =
+    typeof data.description === "string"
+      ? data.description
+          .replace(/<\/?(?:p|li|br|h[1-6])\b[^>]*>/gi, "\n")
+          .replace(/<[^>]*>/g, " ")
+          .trim()
+      : "";
+  const textItems = [
+    { label: "Company", value: data.company },
+    { label: "Job location", value: data.location },
+    { label: "Employment type", value: data.employmentType },
+    { label: "Salary", value: data.salary },
+    { label: "Company type", value: data.companyType },
+    { label: "Contact person", value: data.contactName },
+    { label: "Role", value: data.contactRole },
+    { label: "Phone", value: data.contactPhone },
+  ].filter(({ value }) => typeof value === "string" && value.trim());
+
+  return (
     <>
       <div className="match-job-meta-row">
         {textItems.map(({ label, value }) => (
@@ -216,39 +257,7 @@ export function JobDetails({ job }: { job: Row }) {
             <strong>{value}</strong>
           </span>
         ))}
-        <span className="match-meta-links">
-          {email ? (
-            <a
-              className="secondary match-meta-icon-btn"
-              href={`mailto:${email}`}
-              aria-label={`Email ${email}`}
-              title={email}
-            >
-              <EnvelopeSimple size={16} aria-hidden="true" />
-            </a>
-          ) : (
-            <span
-              className="secondary match-meta-icon-btn is-disabled"
-              aria-disabled="true"
-              title="Email not available"
-            >
-              <EnvelopeSimple size={16} aria-hidden="true" />
-            </span>
-          )}
-          {linkItems.map(({ label, value, Icon }) => (
-            <a
-              key={label}
-              className="secondary match-meta-icon-btn"
-              href={value}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={label}
-              title={label}
-            >
-              <Icon size={16} aria-hidden="true" />
-            </a>
-          ))}
-        </span>
+        {showLinks && <JobMetaLinks job={job} />}
       </div>
       <h4>Job description</h4>
       {description ? (
@@ -333,6 +342,7 @@ export function JobDetailsDrawer({
         <header>
           <h2 id={titleId}>{title}</h2>
           <div className="modal-header-actions">
+            <JobMetaLinks job={job} />
             <button
               type="button"
               className="icon-button"
@@ -344,7 +354,7 @@ export function JobDetailsDrawer({
             </button>
           </div>
         </header>
-        <JobDetails job={job} />
+        <JobDetails job={job} showLinks={false} />
         {children}
       </section>
     </div>

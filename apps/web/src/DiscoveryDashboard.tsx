@@ -74,18 +74,19 @@ export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics |
     return () => { active = false; clearInterval(timer); };
   }, []);
   if (!metrics) return <section className="panel" role={error ? "alert" : "status"}>{error || "Loading discovery activity…"}</section>;
+  const totalJobs = metrics.counts.discovered + metrics.counts.pending + metrics.counts.confirmed;
   return <div className="dashboard-charts jobs-dashboard-charts">
     {error && <p className="error" role="alert">{error}</p>}
     <DashboardMetrics label="Job counts" metrics={[
-        {label:"Leads", value:metrics.counts.discovered, detail:"Fetched jobs for review", Icon:Briefcase},
+        {label:"Leads", value:totalJobs, detail:"Saved jobs across all stages", Icon:Briefcase},
         {label:"Pitch", value:metrics.counts.pending, detail:"Awaiting client confirmation", Icon:Clock},
         {label:"Jobs", value:metrics.counts.confirmed, detail:"Vacancy confirmed", Icon:CheckCircle},
       ]} />
     <section className="panel vacancy-overview" aria-label="Vacancy pipeline">
       <div className="vacancy-heading"><h2>Vacancy pipeline</h2>
       {metrics.sources?.length ? <ul aria-label="Job source breakdown">{metrics.sources.map(({source,count}) => <li key={source}>{source} · {count}</li>)}</ul> : null}
-      </div><div className="vacancy-stages">{Object.entries({ Leads: metrics.counts.discovered, Pitch: metrics.counts.pending, Jobs: metrics.counts.confirmed })
-        .map(([stage, count]) => <div key={stage} className="workflow-meter"><span>{stage}</span><strong>{count}</strong><meter min={0} max={Math.max(1,metrics.counts.discovered+metrics.counts.pending+metrics.counts.confirmed)} value={count} aria-label={stage} /></div>)}</div>
+      </div><div className="vacancy-stages">{Object.entries({ Leads: totalJobs, Pitch: metrics.counts.pending, Jobs: metrics.counts.confirmed })
+        .map(([stage, count]) => <div key={stage} className="workflow-meter"><span>{stage}</span><strong>{count}</strong><meter min={0} max={Math.max(1,totalJobs)} value={count} aria-label={stage} /></div>)}</div>
     </section>
     <ActivityChart id="jobs" valueLabel="new jobs" title="Jobs added" description="Current saved jobs found in this period, across all stages. Deleted and rejected jobs are excluded." points={metrics.days.map(({day, jobs}) => ({day, value: jobs}))} color="#17191c" />
   </div>;

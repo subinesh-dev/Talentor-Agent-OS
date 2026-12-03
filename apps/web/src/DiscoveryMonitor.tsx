@@ -1,7 +1,6 @@
 import { SampleCompanyAvatar } from "./AgentAvatar";
 import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
-import { JobDetailsDrawer } from "./MatchRecords";
 import { pageLabel } from "./job-page-labels";
 import "./discovery.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -180,33 +179,6 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
       setJobListStatus({ url: jobsUrl });
       onJobCount?.(typeof result?.total === "number" ? result.total : null);
     } catch (cause) {
-      if (view === "review") {
-        try {
-          const [discovered, verification] = await Promise.all([
-            api("/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: "discovered" }).toString()),
-            api("/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: "verification" }).toString()),
-          ]);
-          if (sequence !== jobRequest.current.sequence) return;
-          const seen = new Set<string>();
-          const jobs = [...(discovered?.jobs ?? []), ...(verification?.jobs ?? [])].filter((job: { id?: string }) => {
-            if (!job?.id || seen.has(job.id)) return false;
-            seen.add(job.id);
-            return true;
-          });
-          const companies = Array.from(new Set([...(discovered?.companies ?? []), ...(verification?.companies ?? [])])).sort();
-          const providers = Array.from(new Set([...(discovered?.providers ?? []), ...(verification?.providers ?? [])])).sort();
-          const total = typeof discovered?.total === "number" || typeof verification?.total === "number"
-            ? (discovered?.total ?? 0) + (verification?.total ?? 0)
-            : jobs.length;
-          const merged = { ...(discovered ?? {}), jobs, companies, providers, total };
-          setJobList(merged);
-          setJobListStatus({ url: jobsUrl });
-          onJobCount?.(total);
-          return;
-        } catch {
-          // Fall through to report the primary request error.
-        }
-      }
       if (sequence !== jobRequest.current.sequence) return;
       const error = cause instanceof Error ? cause.message : "Could not load jobs.";
       setJobListStatus({ url: jobsUrl, error });
@@ -248,8 +220,6 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [openDetailsJobId, setOpenDetailsJobId] = useState<string | null>(null);
-  const [selectedDetailsJob, setSelectedDetailsJob] = useState<any>(null);
-  const closeDetails = useCallback(() => setSelectedDetailsJob(null), []);
   const [chats, setChats] = useState<
     Record<string, Array<{ sender: "agent" | "user"; text: string; time: string }>>
   >({});
@@ -854,14 +824,18 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                     className={`discovery-job-card ${expandedJobId === p.id ? "expanded" : ""}`}
                   >
                     <article
-                      className={`discovery-horizontal-row ${view !== "review" ? "is-clickable" : ""}`}
-                      onClick={view === "review" ? undefined : (e) => {
+                      className="discovery-horizontal-row is-clickable"
+                      onClick={(e) => {
                         if ((e.target as HTMLElement).closest(".discovery-row-actions")) return;
-                        setOpenDetailsJobId((prev) => (prev === p.id ? null : p.id));
+                        if (view === "review") {
+                          openJob(p);
+                        } else {
+                          setOpenDetailsJobId((prev) => (prev === p.id ? null : p.id));
+                        }
                       }}
                     >
                       <div className="discovery-row-lead">
-                        <SampleCompanyAvatar company={p.data.company} logoUrl={p.data.logoUrl ?? p.data.companyLogo} />
+                        <SampleCompanyAvatar company={p.data.company} logoUrl={p.data.logoUrl ?? p.data.companyLogo} size={68} />
                         <div className="discovery-row-main">
                         <div className="discovery-row-title-line">
                           <strong className="discovery-row-title">
@@ -950,18 +924,6 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                               expandedMedium={expandedJobId === p.id ? outreachMedium : undefined}
                               onOpen={() => openJob(p)}
                             />
-                            {view === "review" && (
-                              <button
-                                type="button"
-                                className="secondary job-row-action"
-                                aria-haspopup="dialog"
-                                aria-expanded={selectedDetailsJob?.id === p.id}
-                                aria-label={"View details for " + (p.data.title || "job")}
-                                onClick={() => setSelectedDetailsJob(p)}
-                              >
-                                View details <CaretRight size={16} aria-hidden="true" />
-                              </button>
-                            )}
                             {view === "review" && (
                               <button
                                 type="button"
@@ -1219,43 +1181,6 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
           activity={data.activity || []}
           onClose={() => setShowLogs(false)}
         />
-      )}
-      {view === "review" && selectedDetailsJob && (
-        <JobDetailsDrawer
-          job={selectedDetailsJob}
-          onClose={closeDetails}
-          id="discovered-job-details"
-        >
-          <div className="job-quality discovery-lead-drawer-extra">
-            <ul className="job-quality-checks">
-              {jobBasicDetails(selectedDetailsJob.data)
-                .filter(([label]) => label === "Employment type" || label === "Salary")
-                .map(([label, value]) => (
-                  <li key={label}>
-                    <span>{label}</span>
-                    <strong data-present={value !== "Not published"}>{value}</strong>
-                  </li>
-                ))}
-            </ul>
-            <div className="job-candidate-summary">
-              <span>Candidates needed</span>
-              <p>{candidateNeedSummary(selectedDetailsJob.data)}</p>
-            </div>
-            {Array.isArray(selectedDetailsJob.possible_duplicates) &&
-              selectedDetailsJob.possible_duplicates.length > 0 && (
-                <div className="discovery-lead-duplicates">
-                  <strong>Possible duplicates</strong>
-                  <ul>
-                    {selectedDetailsJob.possible_duplicates.map((other: { id: string; title: string; source?: string }) => (
-                      <li key={other.id}>
-                        {other.title} <JobSourceButton source={other.source} />
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-          </div>
-        </JobDetailsDrawer>
       )}
     </>
   );

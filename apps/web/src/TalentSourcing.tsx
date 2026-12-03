@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Briefcase, CaretDown, ChatCircleText, Clock, Globe, ListBullets, MapPin, Sparkle } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowRight, Briefcase, CaretDown, ChatCircleText, Clock, DeviceMobile, EnvelopeSimple, Globe, ListBullets, MapPin, SlidersHorizontal, Sparkle, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import { DiscoveryChat } from "./DiscoveryChat";
 import {
@@ -11,6 +11,7 @@ import {
 } from "./JobRequirementsPanel";
 import { JobDetailsDrawer } from "./MatchRecords";
 import { LinkedInCandidatesList } from "./CandidateRecords";
+import { PersonInitialsAvatar } from "./AgentAvatar";
 import type { SearchMode } from "./workspace-routes";
 import "./discovery-chat.css";
 import "./talent-sourcing.css";
@@ -44,9 +45,12 @@ type AutoFilters = {
   skills?: string;
   experience?: string;
   notes?: string;
+  relatedJobTitles?: string[];
+  targetCompanies?: string[];
 };
 type TargetingField = "searchQuery" | "location" | "experience" | "language";
 type AutoSettings = { job_id: string; filters: AutoFilters; enabled: boolean; search_key: string };
+type ProfileOnlyTargeting = { location: string; currentJobTitles: string[]; currentCompanies: string[] };
 type CandidateSearchParams = {
   searchQuery?: string;
   locations?: string[];
@@ -68,11 +72,128 @@ type CandidateSearchParams = {
   recentlyPostedOnLinkedIn?: boolean;
   maxProfiles: number;
 };
-type Run = { id: string; search_key?: string; job_id: string; title: string; company: string; status: string; error?: string; created_at: string; params: CandidateSearchParams; diagnostics?: { method?: string; phase?: string; httpStatus?: number; durationMs?: number; returned?: number; validProfiles?: number; openProfiles?: number; emailsFound?: number; phonesFound?: number; contactCompleteProfiles?: number } };
+const mindcaseSteps = [
+  ["profiles", "LinkedIn profile search"],
+  ["emails", "Email lookup"],
+  ["phones", "Phone lookup"],
+] as const;
+type MindcasePhase = (typeof mindcaseSteps)[number][0];
+type MindcaseRequest = { method: string; endpoint: string; body?: object };
+type MindcaseActivity = { request?: MindcaseRequest; resultCheck?: MindcaseRequest; response?: object };
+type Run = {
+  id: string; search_key?: string; job_id: string; title: string; company: string; status: string;
+  error?: string; created_at: string; params: CandidateSearchParams;
+  remote_id?: string | null; email_remote_id?: string | null; phone_remote_id?: string | null;
+  email_lookup_done?: boolean; phone_lookup_done?: boolean;
+  diagnostics?: {
+    phase?: string; httpStatus?: number; returned?: number; validProfiles?: number;
+    emailsFound?: number; phonesFound?: number;
+    profilesRunId?: string; emailsRunId?: string; phonesRunId?: string;
+    profilesHttpStatus?: number; emailsHttpStatus?: number; phonesHttpStatus?: number;
+    manualPhoneRequested?: boolean;
+    profileOnly?: boolean;
+    includeEmail?: boolean;
+    activity?: Partial<Record<MindcasePhase, MindcaseActivity>>;
+  };
+};
+
+function IntakeApiActivity({ run }: { run: Run }) {
+  const diagnostics = run.diagnostics;
+  const summaries = {
+    profiles: {
+      job_id: diagnostics?.profilesRunId ?? run.remote_id ?? undefined,
+      httpStatus: diagnostics?.profilesHttpStatus ?? (!diagnostics?.phase ? diagnostics?.httpStatus : undefined),
+      row_count: diagnostics?.returned,
+    },
+    emails: {
+      job_id: diagnostics?.emailsRunId ?? run.email_remote_id ?? undefined,
+      httpStatus: diagnostics?.emailsHttpStatus,
+      emailsFound: diagnostics?.emailsFound,
+    },
+    phones: {
+      job_id: diagnostics?.phonesRunId ?? run.phone_remote_id ?? undefined,
+      httpStatus: diagnostics?.phonesHttpStatus,
+      phonesFound: diagnostics?.phonesFound,
+    },
+  };
+  return (
+    <>
+      {mindcaseSteps.map(([phase, label]) => {
+        if (diagnostics?.profileOnly && phase !== "profiles") return null;
+        if (diagnostics?.includeEmail === false && phase === "emails") return null;
+        const activity = diagnostics?.activity?.[phase];
+        const summary = summaries[phase];
+        const hasSummary = Object.values(summary).some(value => value != null);
+        const requestStatus = activity?.request || activity?.resultCheck || (phase === "profiles" && run.params)
+          ? "Sent"
+          : "Waiting";
+        const responseStatus = activity?.response || hasSummary
+          ? "Completed"
+          : activity?.request || activity?.resultCheck
+            ? "In progress"
+            : "Waiting";
+        return (
+          <div className="intake-step-pair" key={phase}>
+            <section className="discovery-terminal" aria-label={`${label} request`}>
+              <header>
+                <div>
+                  <span className="discovery-terminal-dots" aria-hidden="true">
+                    <span className="discovery-terminal-dot is-red" />
+                    <span className="discovery-terminal-dot is-yellow" />
+                    <span className="discovery-terminal-dot is-green" />
+                  </span>
+                  <h3>{label} · Request</h3>
+                </div>
+                <span>{requestStatus}</span>
+              </header>
+              <div className="discovery-terminal-body intake-api-body">
+                <div className="intake-api-pane">
+                  {activity?.request ? (
+                    <>
+                      <p><code>{activity.request.method} {activity.request.endpoint}</code></p>
+                      {activity.request.body && <pre>{JSON.stringify(activity.request.body, null, 2)}</pre>}
+                    </>
+                  ) : phase === "profiles" && run.params ? (
+                    <>
+                      <p>Saved search parameters</p>
+                      <pre>{JSON.stringify({ params: run.params }, null, 2)}</pre>
+                    </>
+                  ) : <p className="terminal-empty">No request payload recorded.</p>}
+                  {activity?.resultCheck && <p><code>{activity.resultCheck.method} {activity.resultCheck.endpoint}</code></p>}
+                </div>
+              </div>
+            </section>
+            <section className="discovery-terminal" aria-label={`${label} response`}>
+              <header>
+                <div>
+                  <span className="discovery-terminal-dots" aria-hidden="true">
+                    <span className="discovery-terminal-dot is-red" />
+                    <span className="discovery-terminal-dot is-yellow" />
+                    <span className="discovery-terminal-dot is-green" />
+                  </span>
+                  <h3>{label} · {activity?.response ? "Response preview" : "Response"}</h3>
+                </div>
+                <span>{responseStatus}</span>
+              </header>
+              <div className="discovery-terminal-body intake-api-body">
+                <div className="intake-api-pane">
+                  {activity?.response ? <pre>{JSON.stringify(activity.response, null, 2)}</pre>
+                    : hasSummary ? <><p>Saved response summary</p><pre>{JSON.stringify(summary, null, 2)}</pre></>
+                    : <p className="terminal-empty">{activity?.request || activity?.resultCheck ? "No response received yet." : "No response recorded."}</p>}
+                </div>
+              </div>
+            </section>
+          </div>
+        );
+      })}
+    </>
+  );
+}
 type Result = {
   job_id: string; search_key?: string; source_id: string; title: string; company: string;
+  created_at?: string; updated_at?: string;
   scorecard_revision: number; current_revision: number;
-  profile: { name: string; headline: string; location: string; sourceUrl: string; skills: string[] };
+  profile: { name: string; headline: string; location: string; sourceUrl: string; skills: string[]; photoUrl?: string; openToWork?: boolean | null };
   assessment: {
     recommended: boolean;
     coverage: { required: number; supportedRequired: number; preferred: number; supportedPreferred: number };
@@ -119,9 +240,10 @@ export function TalentSourcing({
     kind === "job" && data.vacancyConfirmed && !data.removedByRecruiter && !data.retiredDiscoveryProvider
   );
   const [selectedJobId, setSelectedJobId] = useState("");
+  const [selectedBatchId, setSelectedBatchId] = useState("");
   const [showDetails, setShowDetails] = useState(false);
   const closeJobDetails = useCallback(() => setShowDetails(false), []);
-  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[] }>();
+  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; manualPhoneLookupAvailable?: boolean; profileOnlyTargeting?: ProfileOnlyTargeting }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const activeJobId = selectedJobId || jobs[0]?.id || "";
@@ -147,7 +269,8 @@ export function TalentSourcing({
   }, [activeJobId]);
   const activeSettings = data?.autoSettings?.find(item => item.job_id === activeJobId);
   const activeRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
-  const activeRun = activeSettings ? activeRuns.find(run => run.search_key === activeSettings.search_key) : activeRuns[0];
+  const activeRun = activeRuns.find(run => run.id === selectedBatchId)
+    ?? activeRuns.find(run => run.search_key === activeSettings?.search_key) ?? activeRuns[0];
   const pollActive = activeRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(activeRun.status) : false;
 
   useEffect(() => {
@@ -159,27 +282,31 @@ export function TalentSourcing({
     };
   }, [load, pollActive]);
 
-  async function retry(run: Run) {
+  async function runAction(run: Run, action: "retry" | "phones") {
     setBusy(run.id);
-    try { await api("/talent-sourcing/" + encodeURIComponent(run.id) + "/retry", "POST", {}); await load(); }
+    try { await api("/talent-sourcing/" + encodeURIComponent(run.id) + "/" + action, "POST", {}); await load(); }
     catch (cause) { setError((cause as Error).message); }
     finally { setBusy(""); }
   }
 
   const selectedJob = jobs.find(job => job.id === activeJobId);
   const settings = data?.autoSettings?.find(item => item.job_id === activeJobId);
-  const candidates = data?.candidates.filter(candidate =>
-    candidate.job_id === activeJobId && (!settings || candidate.search_key === settings.search_key),
-  ) ?? [];
   const selectedRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
-  const latestRun = settings ? selectedRuns.find(run => run.search_key === settings.search_key) : selectedRuns[0];
+  const latestRun =
+    (selectedBatchId ? selectedRuns.find(run => run.id === selectedBatchId) : undefined) ??
+    selectedRuns.find(run => run.search_key === settings?.search_key) ??
+    selectedRuns[0];
+  const activeBatchKey = latestRun?.search_key ?? settings?.search_key;
+  const candidates = data?.candidates.filter(candidate =>
+    candidate.job_id === activeJobId && (!activeBatchKey || candidate.search_key === activeBatchKey),
+  ) ?? [];
   const isWorking = latestRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(latestRun.status) : false;
   const isCompleted = latestRun?.status === "completed";
   const isFailed = latestRun?.status === "failed";
 
-  const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : isWorking
+  const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : latestRun.status === "queued" ? "Queued" : isWorking
     ? ({ profiles: "Searching profiles", emails: "Finding work emails", phones: "Finding phone numbers" }[latestRun.diagnostics?.phase ?? ""] ?? "Working")
-    : "Request activity";
+    : isCompleted ? "Completed" : "Waiting";
   const recommendedCount = candidates.filter(c => c.assessment.recommended).length;
 
   if (mode === "chat" || mode === "preloaded") {
@@ -197,7 +324,7 @@ export function TalentSourcing({
   }
 
   if (mode === null) {
-    const recentRuns = data?.runs?.slice(0, 6) ?? [];
+    const recentCandidates = (data?.candidates ?? []).slice(0, 5);
     return (
       <div className="discovery-chat-page">
         <div className="discovery-mode-grid" role="group" aria-label="Candidate intake options">
@@ -233,26 +360,43 @@ export function TalentSourcing({
             )}
           </div>
           {error && <p className="error" role="alert">{error}</p>}
-          {recentRuns.length > 0 ? (
+          {recentCandidates.length > 0 ? (
             <ul className="discovery-recent-list">
-              {recentRuns.map((item) => (
-                <li key={item.id}>
-                  <div className="discovery-recent-item">
-                    <span className="discovery-recent-copy">
-                      <strong>{item.title || "Candidate intake"}</strong>
-                      <span>
-                        {[item.company, statuses[item.status] ?? item.status, item.diagnostics?.returned != null ? `${item.diagnostics.returned} returned` : null]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    </span>
-                  </div>
-                  <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
-                </li>
-              ))}
+              {recentCandidates.map((item) => {
+                const skills = item.profile.skills ?? [];
+                const skillsLine = [
+                  ...skills.slice(0, 3),
+                  skills.length > 3 ? `+${skills.length - 3} more` : "",
+                ].filter(Boolean).join(" · ") || item.profile.headline;
+                const timestamp = item.updated_at || item.created_at;
+                const parsedTime = timestamp ? Date.parse(timestamp) : NaN;
+                return (
+                  <li key={`${item.job_id}:${item.source_id}`}>
+                    <div className="discovery-recent-lead">
+                      <PersonInitialsAvatar
+                        name={item.profile.name}
+                        photoUrl={item.profile.photoUrl}
+                        openToWork={item.profile.openToWork}
+                        className="intake-recent-avatar"
+                      />
+                      <div>
+                        <strong>{item.profile.name}</strong>
+                        {skillsLine && <p>{skillsLine}</p>}
+                      </div>
+                    </div>
+                    <div className="discovery-recent-meta">
+                      {Number.isFinite(parsedTime) && (
+                        <time dateTime={timestamp}>
+                          {new Intl.DateTimeFormat("en-SG", { dateStyle: "medium", timeStyle: "short" }).format(parsedTime)}
+                        </time>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
-            data && <p className="discovery-recent-status muted">No intake logs recorded yet.</p>
+            data && <p className="discovery-recent-status muted">No sourced candidates recorded yet.</p>
           )}
         </section>
       </div>
@@ -265,15 +409,18 @@ export function TalentSourcing({
       {selectedJob && (
         <AutoIntakeSettings key={activeJobId}
           job={selectedJob} settings={settings} jobs={jobs}
+          profileOnlyTargeting={data?.profileOnlyTargeting}
           activeJobId={activeJobId}
           showDetails={showDetails}
           onJobChange={jobId => {
             setSelectedJobId(jobId);
+            setSelectedBatchId("");
             setShowDetails(false);
           }}
           onToggleDetails={() => setShowDetails(value => !value)}
           onBack={() => onModeChange(null)}
-          completed={isCompleted} onSaved={load} />
+          onSaved={load}
+          canStartNewSearch={Boolean(settings?.enabled && !isWorking && data?.linkedinSearchEnabled !== false)} />
       )}
 
       {showDetails && selectedJob && (
@@ -284,20 +431,42 @@ export function TalentSourcing({
         />
       )}
 
-      {candidates.length > 0 && (
-        <section className="intake-candidates-section" aria-labelledby="intake-candidates-title">
-          <div className="discovery-api-heading">
-            <div>
-              <h2 id="intake-candidates-title">Sourced candidates</h2>
-            </div>
-            <span>{candidates.length} {candidates.length === 1 ? "candidate" : "candidates"}</span>
-          </div>
-          <div className={"intake-candidates-wrap" + (candidates.length > 4 ? " has-overflow" : "")}>
-            <div className="intake-candidates-scroll">
-              <LinkedInCandidatesList candidates={candidates} loaded={Boolean(data)} hasFilters={false} />
-            </div>
-          </div>
-        </section>
+      {(candidates.length > 0 || selectedRuns.length > 0) && (
+        <details className="discovery-api-section" aria-labelledby="intake-batch-title">
+          <summary className="discovery-api-heading">
+            <span className="discovery-api-title-btn">
+              <h2 id="intake-batch-title">Batch</h2>
+              <CaretDown size={18} className="discovery-api-arrow" aria-hidden="true" />
+            </span>
+            <span
+              className="intake-batch-controls"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {selectedRuns.length > 0 && (
+                <select
+                  className="intake-batch-select"
+                  aria-label="Select batch"
+                  value={latestRun?.id ?? ""}
+                  onChange={(event) => setSelectedBatchId(event.target.value)}
+                >
+                  {selectedRuns.map((run, index) => {
+                    const batchNumber = selectedRuns.length - index;
+                    const batchCount = data?.candidates.filter(
+                      candidate => candidate.job_id === activeJobId && candidate.search_key === run.search_key,
+                    ).length ?? 0;
+                    return (
+                      <option key={run.id} value={run.id}>
+                        Batch {batchNumber} · {new Date(run.created_at).toLocaleDateString()} ({batchCount})
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+              <span>{candidates.length} {candidates.length === 1 ? "candidate" : "candidates"}</span>
+            </span>
+          </summary>
+          <LinkedInCandidatesList candidates={candidates} loaded={Boolean(data)} hasFilters={false} />
+        </details>
       )}
 
       <details className="discovery-api-section" aria-labelledby="intake-api-console-title" open>
@@ -309,7 +478,7 @@ export function TalentSourcing({
         </summary>
 
         <div className="discovery-console-grid">
-          <section className="discovery-terminal discovery-worker-terminal" aria-label="Intake worker API console">
+          <section className="discovery-terminal discovery-worker-terminal" aria-label="Auto intake activity">
             <header>
               <div>
                 <span className="discovery-terminal-dots" aria-hidden="true">
@@ -317,114 +486,36 @@ export function TalentSourcing({
                   <span className="discovery-terminal-dot is-yellow" />
                   <span className="discovery-terminal-dot is-green" />
                 </span>
-                <h3>Intake worker</h3>
+                <h3>Auto intake</h3>
               </div>
-              <span>{workerStatus}</span>
+              <span>{latestRun ? workerStatus : settings?.enabled ? "Waiting" : "Off"}</span>
             </header>
-            <div className="discovery-terminal-body">
-              {!latestRun ? (
-                <p className="terminal-empty">
-                  {selectedJob ? "No intake run recorded for this job yet." : "Select a confirmed job to inspect intake activity."}
-                </p>
-              ) : (
+            <div className="discovery-terminal-body intake-api-body">
+              {!latestRun ? <p className="terminal-empty">{settings?.enabled ? "Waiting for a search to be queued." : "Auto intake is off."}</p> : (
                 <div className="discovery-log-entry">
-                  <div className="discovery-log-meta">
-                    <time dateTime={latestRun.created_at}>{new Date(latestRun.created_at).toLocaleTimeString()}</time>{" "}
-                    <span className={`discovery-log-kind is-${isFailed ? "error" : isCompleted ? "complete" : "request"}`}>
-                      {(statuses[latestRun.status] ?? latestRun.status).toUpperCase()}
-                    </span>
-                  </div>
-                  <pre>{JSON.stringify({
-                    job: latestRun.title,
-                    company: latestRun.company,
-                    status: latestRun.status,
-                    ...(latestRun.error ? { error: latestRun.error } : {}),
-                    ...(latestRun.diagnostics?.returned != null ? {
-                      returned: latestRun.diagnostics.returned,
-                      validProfiles: latestRun.diagnostics.validProfiles ?? null,
-                      openProfiles: latestRun.diagnostics.openProfiles ?? null,
-                    } : {}),
-                    ...(latestRun.diagnostics?.phase ? { phase: latestRun.diagnostics.phase } : {}),
-                    ...(latestRun.diagnostics?.contactCompleteProfiles != null
-                      ? { contactCompleteProfiles: latestRun.diagnostics.contactCompleteProfiles }
-                      : {}),
-                  }, null, 2)}</pre>
+                  <p role="status">{isFailed ? "Intake failed." : isCompleted ? "Intake completed."
+                    : latestRun.status === "queued" ? "Search queued. Waiting for the worker to submit it to Mindcase." : "Intake is in progress."}</p>
+                  {latestRun.error && <p className="error">{latestRun.error}</p>}
+                  {latestRun.diagnostics?.profileOnly && <p>Profile-only search. Email and phone lookups are skipped.</p>}
                   {latestRun.error && data?.linkedinSearchEnabled !== false && latestRun.error.startsWith("Mindcase balance is insufficient") && (
-                    <button type="button" className="secondary" disabled={busy === latestRun.id} onClick={() => void retry(latestRun)}>
-                      Retry search
+                    <button type="button" className="secondary" disabled={busy === latestRun.id} onClick={() => void runAction(latestRun, "retry")}>
+                      {latestRun.diagnostics?.manualPhoneRequested ? "Retry phone lookup" : "Retry search"}
                     </button>
+                  )}
+                  {data?.manualPhoneLookupAvailable && isCompleted && latestRun.email_lookup_done && !latestRun.phone_lookup_done && (
+                    <>
+                      <p>Look up phone numbers for profiles without an email or phone. Mindcase charges per number found.</p>
+                      <button type="button" className="secondary" disabled={busy === latestRun.id || data.linkedinSearchEnabled === false}
+                        onClick={() => void runAction(latestRun, "phones")}>
+                        {busy === latestRun.id ? "Starting phone lookup…" : "Run phone lookup"}
+                      </button>
+                    </>
                   )}
                 </div>
               )}
             </div>
           </section>
-
-          <section className="discovery-terminal" aria-label="LinkedIn API console">
-            <header>
-              <div>
-                <span className="discovery-terminal-dots" aria-hidden="true">
-                  <span className="discovery-terminal-dot is-red" />
-                  <span className="discovery-terminal-dot is-yellow" />
-                  <span className="discovery-terminal-dot is-green" />
-                </span>
-                <h3>LinkedIn</h3>
-              </div>
-              <span>{latestRun ? "Request activity" : "Waiting"}</span>
-            </header>
-            <div className="discovery-terminal-body">
-              {!latestRun ? (
-                <p className="terminal-empty">LinkedIn profile search requests will appear here.</p>
-              ) : (
-                <div className="discovery-log-entry">
-                  <div className="discovery-log-meta">
-                    <time dateTime={latestRun.created_at}>{new Date(latestRun.created_at).toLocaleTimeString()}</time>{" "}
-                    <span className="discovery-log-kind is-request">REQUEST</span>
-                  </div>
-                  <pre>{JSON.stringify({
-                    ...latestRun.params,
-                    ...(latestRun.diagnostics?.httpStatus ? {
-                      response: {
-                        httpStatus: latestRun.diagnostics.httpStatus,
-                        method: latestRun.diagnostics.method,
-                        durationMs: latestRun.diagnostics.durationMs,
-                      },
-                    } : {}),
-                  }, null, 2)}</pre>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="discovery-terminal" aria-label="Assessment API console">
-            <header>
-              <div>
-                <span className="discovery-terminal-dots" aria-hidden="true">
-                  <span className="discovery-terminal-dot is-red" />
-                  <span className="discovery-terminal-dot is-yellow" />
-                  <span className="discovery-terminal-dot is-green" />
-                </span>
-                <h3>Assessment</h3>
-              </div>
-              <span>{candidates.length ? "Request activity" : "Waiting"}</span>
-            </header>
-            <div className="discovery-terminal-body">
-              {!candidates.length ? (
-                <p className="terminal-empty">Candidate scorecard assessments will appear here.</p>
-              ) : (
-                <div className="discovery-log-entry">
-                  <div className="discovery-log-meta">
-                    <span className="discovery-log-kind is-complete">COMPLETE</span>
-                  </div>
-                  <pre>{JSON.stringify({
-                    jobId: activeJobId,
-                    savedCandidates: candidates.length,
-                    recommended: recommendedCount,
-                    needsAssessment: candidates.length - recommendedCount,
-                  }, null, 2)}</pre>
-                </div>
-              )}
-            </div>
-          </section>
+          {latestRun && <IntakeApiActivity key={latestRun.id} run={latestRun} />}
         </div>
       </details>
     </div>
@@ -484,7 +575,7 @@ function extractFromJd(job: JobRecord): AutoFilters {
 const LOCATION_PRESETS = ["Singapore", "Remote", "Malaysia", "India", "United States", "United Kingdom"] as const;
 const EXPERIENCE_PRESETS = ["1+ years", "3+ years", "5+ years", "7+ years", "10+ years"] as const;
 
-function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJobChange, onToggleDetails, onBack, completed, onSaved }: {
+function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJobChange, onToggleDetails, onBack, onSaved, canStartNewSearch, profileOnlyTargeting }: {
   job: JobRecord;
   settings?: AutoSettings;
   jobs: JobRecord[];
@@ -493,10 +584,18 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   onJobChange: (jobId: string) => void;
   onToggleDetails: () => void;
   onBack: () => void;
-  completed: boolean;
   onSaved: () => Promise<void>;
+  canStartNewSearch: boolean;
+  profileOnlyTargeting?: ProfileOnlyTargeting;
 }) {
   const jdDefaults = extractFromJd(job);
+  const [emailChoice, setEmailChoice] = useState<boolean>();
+  const [includeMobile, setIncludeMobile] = useState(false);
+  const includeWorkEmail = emailChoice ?? !profileOnlyTargeting;
+  const [relatedTitlesDraft, setRelatedTitlesDraft] = useState<string>();
+  const [targetEmployersDraft, setTargetEmployersDraft] = useState<string>();
+  const relatedTitles = relatedTitlesDraft ?? (settings?.filters.relatedJobTitles ?? profileOnlyTargeting?.currentJobTitles ?? []).join(", ");
+  const targetEmployers = targetEmployersDraft ?? (settings?.filters.targetCompanies ?? profileOnlyTargeting?.currentCompanies ?? []).join(", ");
   const [filters, setFilters] = useState<AutoFilters>(() => ({
     title: settings?.filters?.title || jdDefaults.title,
     searchQuery: settings?.filters?.searchQuery ?? jdDefaults.searchQuery,
@@ -549,6 +648,8 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   }, [jobId]);
   const enabled = optimisticEnabled ?? (settings?.enabled ?? false);
   const valid = Boolean(filters.title.trim());
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const preferencesDrawer = useRef<HTMLDialogElement>(null);
 
   async function handleAiSend(prompt: string): Promise<boolean> {
     if (chatBusy || busy) return false;
@@ -605,7 +706,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     }
   }
 
-  async function save(nextEnabled: boolean, nextFilters: AutoFilters) {
+  async function save(nextEnabled: boolean, nextFilters: AutoFilters, start = false) {
     const previousEnabled = settings?.enabled ?? false;
     setBusy(true);
     setMessage("");
@@ -614,9 +715,11 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     if (nextEnabled !== enabled) setOptimisticEnabled(nextEnabled);
     const lang = (nextFilters.language ?? "").trim();
     const isFrench = Boolean(nextFilters.french || /\bfrench\b/i.test(lang));
+    const parseList = (value: string, max: number) =>
+      [...new Set(value.split(",").map(item => item.trim().slice(0, 100)).filter(Boolean))].slice(0, max);
     try {
-      const savedResp: { linkedinSearchEnabled?: boolean; runQueued?: boolean } = await api(
-        "/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto",
+      const savedResp: { linkedinSearchEnabled?: boolean; runQueued?: boolean; runId?: string } = await api(
+        "/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto" + (start ? "?start=1" : ""),
         "PUT",
         {
           title: nextFilters.title.trim().slice(0, 100),
@@ -628,15 +731,25 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           experience: (nextFilters.experience ?? "").trim().slice(0, 200),
           notes: (nextFilters.notes ?? "").trim().slice(0, 1500),
           enabled: nextEnabled,
+          ...(relatedTitlesDraft !== undefined ? { relatedJobTitles: parseList(relatedTitles, 49) } : {}),
+          ...(targetEmployersDraft !== undefined ? { targetCompanies: parseList(targetEmployers, 50) } : {}),
+          ...(start ? { includeEmail: emailChoice, includeMobile } : {}),
         },
       );
       await onSaved();
+      if (savedResp.runQueued && start) {
+        setEmailChoice(undefined);
+        setIncludeMobile(false);
+      }
       if (nextEnabled && savedResp.linkedinSearchEnabled === false) {
         setSaveError("Auto intake saved, but live LinkedIn API search is paused on the server.");
+      } else if (start) {
+        if (savedResp.runId) setMessage(savedResp.runQueued ? "New search requested." : "A search is already active.");
+        else setSaveError("The server did not return a run for this search request.");
       } else {
         setMessage(
           nextEnabled !== previousEnabled
-            ? (nextEnabled ? "Auto intake is on. Searching profiles and checking contact details…" : "Auto intake is off.")
+            ? (nextEnabled ? (savedResp.runQueued ? "Auto intake is on. Search queued." : "Auto intake is on; no new search was queued.") : "Auto intake is off.")
             : "Search filters saved.",
         );
       }
@@ -677,7 +790,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           aria-label="Search query override"
           value={filters.searchQuery ?? ""}
           maxLength={4000}
-          placeholder="Auto from job details"
+          placeholder={profileOnlyTargeting ? "Optional keyword" : "Auto from job details"}
           disabled={busy}
           onFocus={() => { targetingValueAtFocus.current.searchQuery = filters.searchQuery ?? ""; }}
           onChange={event => updateTargetingField("searchQuery", event.target.value)}
@@ -699,7 +812,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           list="intake-location-options"
           value={filters.location}
           maxLength={100}
-          placeholder="Not specified"
+          placeholder={profileOnlyTargeting?.location || "Not specified"}
           disabled={busy}
           onFocus={() => { targetingValueAtFocus.current.location = filters.location; }}
           onChange={event => updateTargetingField("location", event.target.value)}
@@ -758,7 +871,6 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           }}
         />
       </label>
-      <small className="intake-target-hint">Defaults come from the job description. Edits save when you leave a field.</small>
       <datalist id="intake-location-options">
         {LOCATION_PRESETS.map(option => <option key={option} value={option} />)}
       </datalist>
@@ -814,28 +926,20 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
         Job details
       </button>
       <div className="intake-control-actions">
-        <details className="intake-preferences-dropdown">
-          <summary>
-            <span>Search preferences</span>
-            <CaretDown size={15} aria-hidden="true" />
-          </summary>
-          <div className="intake-preferences-menu">
-            {scorecardError ? <p role="alert">{scorecardError}</p> : (
-              <JobRequirementsPanel
-                job={job}
-                jobId={jobId}
-                scorecard={scorecard}
-                targetingBar={targetingBar}
-                searchFocus={filters.notes ?? ""}
-                onSaved={updated => {
-                  setScorecard(updated);
-                  if (enabled) void save(true, filters);
-                  else void onSaved();
-                }}
-              />
-            )}
-          </div>
-        </details>
+        <button
+          type="button"
+          className="secondary intake-preferences-btn"
+          aria-haspopup="dialog"
+          aria-expanded={preferencesOpen}
+          aria-controls="intake-preferences-drawer"
+          onClick={() => {
+            preferencesDrawer.current?.showModal();
+            setPreferencesOpen(true);
+          }}
+        >
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          <span>Search preferences</span>
+        </button>
         <button
           type="button"
           className="secondary intake-ai-icon-btn"
@@ -852,22 +956,111 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           aria-label="Automatic candidate intake"
           aria-checked={enabled}
           disabled={busy || (!enabled && !valid)}
-          onClick={() => void save(!enabled, filters)}
+          onClick={() => void save(!enabled, filters, !enabled)}
         >
           <span className="discovery-auto-track" aria-hidden="true"><span /></span>
           <span>{enabled ? "Auto On" : "Auto Off"}</span>
         </button>
+        {canStartNewSearch && (
+          <button type="button" className="secondary" disabled={busy || !valid}
+            onClick={() => void save(true, filters, true)}>Run new search</button>
+        )}
       </div>
     </div>
 
-    {completed && <p className="muted">This search is complete. Edit criteria or filters to queue a new search while automatic intake is on.</p>}
-    <p className="intake-contact-requirement">
-      Auto intake keeps only LinkedIn profiles with both a work email and an international phone number.
-      Phone lookups run only for profiles with a work email. Mindcase charges separately: US$0.004 per profile, US$0.025 per email, US$0.25 per phone number, plus US$0.05 per search page.
-      If all 25 profiles return both contacts, that is about US$7.03 for one search.
-    </p>
-    {saveError && <p className="error" role="alert">{saveError}</p>}
-    {message && <p className="muted" role="status">{message}</p>}
+    <dialog
+      id="intake-preferences-drawer"
+      ref={preferencesDrawer}
+      className="intake-preferences-drawer"
+      aria-labelledby="intake-preferences-title"
+      onClose={() => setPreferencesOpen(false)}
+      onClick={event => {
+        if (event.target === event.currentTarget) preferencesDrawer.current?.close();
+      }}
+    >
+      <header className="intake-preferences-header">
+        <div>
+          <h2 id="intake-preferences-title">Search preferences</h2>
+          <p>{job.data.title || "Untitled job"}</p>
+        </div>
+        <button type="button" className="icon-button" aria-label="Close search preferences" autoFocus
+          onClick={() => preferencesDrawer.current?.close()}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="intake-preferences-body">
+        {preferencesOpen && (
+          <>
+            <section className="intake-preferences-section" aria-labelledby="intake-search-filters-title">
+              <div className="intake-preferences-section-heading">
+                <h3 id="intake-search-filters-title">Search filters</h3>
+                <span className="muted">Up to 25 profiles per search</span>
+              </div>
+              {targetingBar}
+              {profileOnlyTargeting && !filters.searchQuery?.trim() && (
+                <p className="muted">Leave the keyword blank to search using the titles, employers, and other filters.</p>
+              )}
+            </section>
+            <section className="intake-preferences-section" aria-labelledby="intake-title-employer-title">
+              <h3 id="intake-title-employer-title">Titles and employers</h3>
+              <p className="muted">Separate entries with commas. These filters apply to the next search.</p>
+              <div className="intake-title-employer-fields">
+                <label>
+                  <span>Related job titles</span>
+                  <textarea value={relatedTitles} rows={4} onChange={event => setRelatedTitlesDraft(event.target.value)} />
+                </label>
+                <label>
+                  <span>Target employers</span>
+                  <textarea value={targetEmployers} rows={4} onChange={event => setTargetEmployersDraft(event.target.value)} />
+                </label>
+              </div>
+            </section>
+            <section className="intake-preferences-section" aria-labelledby="intake-contact-search-title">
+              <h3 id="intake-contact-search-title">Contact lookup</h3>
+              <p className="muted">Applies to the next search. Mindcase charges per result.</p>
+              <div className="intake-contact-buttons" role="group" aria-label="Contact lookup options">
+                <button type="button" className="secondary" aria-pressed={includeWorkEmail} disabled={busy}
+                  onClick={() => setEmailChoice(!includeWorkEmail)}>
+                  <EnvelopeSimple size={18} aria-hidden="true" />
+                  <span>Email search</span>
+                  <span className="intake-contact-state" aria-hidden="true">{includeWorkEmail ? "On" : "Off"}</span>
+                </button>
+                <button type="button" className="secondary" aria-pressed={includeMobile} disabled={busy}
+                  onClick={() => setIncludeMobile(on => !on)}>
+                  <DeviceMobile size={18} aria-hidden="true" />
+                  <span>Mobile search</span>
+                  <span className="intake-contact-state" aria-hidden="true">{includeMobile ? "On" : "Off"}</span>
+                </button>
+              </div>
+              {includeWorkEmail && includeMobile && <p className="muted">Mobile search checks profiles that still have no work email.</p>}
+            </section>
+            <section className="intake-preferences-section" aria-labelledby="intake-requirements-title">
+              <h3 id="intake-requirements-title">Job requirements</h3>
+              {scorecardError ? <p role="alert">{scorecardError}</p> : (
+                <JobRequirementsPanel
+                  job={job}
+                  jobId={jobId}
+                  scorecard={scorecard}
+                  searchFocus={filters.notes ?? ""}
+                  onSaved={updated => {
+                    setScorecard(updated);
+                    if (enabled) void save(true, filters);
+                    else void onSaved();
+                  }}
+                />
+              )}
+            </section>
+            {saveError && <p className="error" role="alert">{saveError}</p>}
+            {message && <p className="muted" role="status">{message}</p>}
+          </>
+        )}
+      </div>
+      <footer className="intake-preferences-footer">
+        <button type="button" className="secondary" onClick={() => preferencesDrawer.current?.close()}>Done</button>
+      </footer>
+    </dialog>
+    {!preferencesOpen && saveError && <p className="error" role="alert">{saveError}</p>}
+    {!preferencesOpen && message && <p className="muted" role="status">{message}</p>}
 
     <RefineSearchDrawer
       open={aiOpen}

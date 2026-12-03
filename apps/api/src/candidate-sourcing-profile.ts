@@ -47,6 +47,7 @@ export type CandidateSearchPreferences = Partial<Omit<
 >> & {
   location?: string;
   languages?: string[];
+  frenchFromEvidence?: boolean;
   seniorityLevel?: number[];
   function?: number[];
   industry?: number[];
@@ -60,6 +61,9 @@ export type CandidateProfile = {
   name: string;
   headline: string;
   location: string;
+  city?: string;
+  state?: string;
+  country?: string;
   email?: string;
   phone?: string;
   phoneType?: string;
@@ -96,7 +100,8 @@ export function isFrenchRequirement(value: string) {
 export function normalizeLinkedInProfileUrl(value: unknown): string | undefined {
   const rawUrl = boundedText(value, 300);
   const url = URL.parse(/^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl);
-  if (!url || url.protocol !== "https:" || !["linkedin.com", "www.linkedin.com"].includes(url.hostname.toLowerCase()) ||
+  const host = url?.hostname.toLowerCase() ?? "";
+  if (!url || url.protocol !== "https:" || !/^(?:[a-z]{2,3}\.)?linkedin\.com$/i.test(host) ||
       !/^\/in\/[^/]+\/?$/i.test(url.pathname)) return undefined;
   return "https://www.linkedin.com" + url.pathname.replace(/\/$/, "");
 }
@@ -365,6 +370,7 @@ export function buildCandidateSearch(
     ...profileLanguages,
     ...(preferences.profileLanguages ?? []),
   ]);
+  if (preferences.frenchFromEvidence) candidateLanguages.delete("French");
   const params = {
     ...(searchQuery ? { searchQuery } : {}),
     ...(locations.length ? { locations } : {}),
@@ -431,12 +437,18 @@ export function normalizeLinkedInCandidate(value: unknown): CandidateProfile | n
   const photoUrl = safeHttpsPhoto(
     row.profilePicture ?? row.profilePicUrl ?? row.photoUrl ?? row.pictureUrl ?? row.avatarUrl ?? row.photo ?? row.imageUrl ?? row.img,
   );
+  const city = boundedText(row.city, 100);
+  const state = boundedText(row.state, 100);
+  const country = boundedText(row.country, 100);
   return {
     sourceId: boundedText(row.profileId, 150) || sourceUrl.slice("https://www.linkedin.com".length).toLowerCase(),
     sourceUrl,
     name,
     headline: boundedText(row.headline, 300),
-    location: [row.city, row.state, row.country].map(part => boundedText(part, 100)).filter(Boolean).join(", "),
+    location: [city, state, country].filter(Boolean).join(", "),
+    ...(city ? { city } : {}),
+    ...(state ? { state } : {}),
+    ...(country ? { country } : {}),
     ...(photoUrl ? { photoUrl } : {}),
     openToWork: flag,
     skills,

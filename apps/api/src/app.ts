@@ -480,6 +480,32 @@ export function createApp(
     );
     const versions = (await db.query("SELECT id,version FROM record_versions"))
       .rows;
+    const sourcingProfiles = new Map<string, Record<string, unknown>>(
+      (
+        await db
+          .query<{ source_id: string; profile: Record<string, unknown> }>(
+            "SELECT DISTINCT ON (source_id) source_id, profile FROM candidate_sourcing_results ORDER BY source_id, updated_at DESC",
+          )
+          .catch(() => ({ rows: [] as Array<{ source_id: string; profile: Record<string, unknown> }> }))
+      ).rows.map((row) => [row.source_id, row.profile ?? {}]),
+    );
+    for (const record of records.rows) {
+      if (record.kind === "candidate" && record.data?.source === "linkedin") {
+        const key = String(record.data?.sourceId || record.id || "");
+        const sourced = sourcingProfiles.get(key);
+        if (sourced) {
+          record.data = {
+            ...record.data,
+            ...(!record.data.headline && sourced.headline ? { headline: sourced.headline } : {}),
+            ...(!record.data.location && sourced.location ? { location: sourced.location } : {}),
+            ...(!record.data.city && sourced.city ? { city: sourced.city } : {}),
+            ...(!record.data.state && sourced.state ? { state: sourced.state } : {}),
+            ...(!record.data.country && sourced.country ? { country: sourced.country } : {}),
+            ...(!record.data.evidence && Array.isArray(sourced.evidence) && sourced.evidence.length ? { evidence: sourced.evidence } : {}),
+          };
+        }
+      }
+    }
     const user = res.locals.user;
     const visibleMandates = new Set(
       (
