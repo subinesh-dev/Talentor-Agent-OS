@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildCandidateSearch } from "../src/candidate-sourcing-profile.js";
+import {
+  buildCandidateSearch,
+  normalizeInternationalPhone,
+  normalizeLinkedInCandidate,
+  normalizeLinkedInProfileUrl,
+} from "../src/candidate-sourcing-profile.js";
 
 test("candidate search derives role filters and includes every supported JD language", () => {
   assert.deepEqual(buildCandidateSearch({
@@ -150,4 +155,23 @@ test("candidate search accepts the optional structured filters supported by Mind
     recentlyPostedOnLinkedIn: false,
     maxProfiles: 25,
   });
+});
+
+test("contact enrichment accepts only valid LinkedIn profile URLs and international phone numbers", () => {
+  assert.equal(
+    normalizeLinkedInProfileUrl("https://www.linkedin.com/in/example-person/?trk=public_profile"),
+    "https://www.linkedin.com/in/example-person",
+  );
+  assert.equal(normalizeLinkedInProfileUrl("https://www.linkedin.com/company/example"), undefined);
+  assert.equal(normalizeInternationalPhone("+1 (415) 555-0111"), "+14155550111");
+  assert.equal(normalizeInternationalPhone("415-555-0111"), undefined);
+  const profile = normalizeLinkedInCandidate({
+    firstName: "Example",
+    profileUrl: "https://www.linkedin.com/in/example-person",
+    email: "work@example.test",
+    phone: "+14155550111",
+  });
+  assert.ok(profile);
+  assert.equal(profile.email, undefined);
+  assert.equal(profile.phone, undefined);
 });

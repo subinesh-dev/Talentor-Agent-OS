@@ -762,6 +762,12 @@ summary.agent-evidence-heading::after {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
+.candidate-contact-details {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
 .candidate-detail-section .agent-ai-summary-copy {
   margin: 0;
   max-width: none;

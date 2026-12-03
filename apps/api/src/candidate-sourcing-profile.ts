@@ -60,6 +60,9 @@ export type CandidateProfile = {
   name: string;
   headline: string;
   location: string;
+  email?: string;
+  phone?: string;
+  phoneType?: string;
   photoUrl?: string;
   openToWork: boolean | null;
   skills: string[];
@@ -88,6 +91,20 @@ export const frenchRequirement = "French language proficiency";
 
 export function isFrenchRequirement(value: string) {
   return /\b(?:french\s+(?:language|proficiency|fluency|speaking|speaker)|french[- ]speaking|(?:fluency|fluent|proficiency|proficient)\s+(?:in\s+)?french)\b/i.test(value);
+}
+
+export function normalizeLinkedInProfileUrl(value: unknown): string | undefined {
+  const rawUrl = boundedText(value, 300);
+  const url = URL.parse(/^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl);
+  if (!url || url.protocol !== "https:" || !["linkedin.com", "www.linkedin.com"].includes(url.hostname.toLowerCase()) ||
+      !/^\/in\/[^/]+\/?$/i.test(url.pathname)) return undefined;
+  return "https://www.linkedin.com" + url.pathname.replace(/\/$/, "");
+}
+
+export function normalizeInternationalPhone(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const compact = value.trim().replace(/[\s().-]/g, "");
+  return /^\+[1-9]\d{7,14}$/.test(compact) ? compact : undefined;
 }
 
 function jobTitle(value: unknown): string {
@@ -381,12 +398,8 @@ export function buildCandidateSearch(
 export function normalizeLinkedInCandidate(value: unknown): CandidateProfile | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
-  const rawUrl = boundedText(row.profileUrl, 300);
-  const url = URL.parse(/^https?:\/\//i.test(rawUrl) ? rawUrl : "https://" + rawUrl);
-  if (!url || url.protocol !== "https:" || !["linkedin.com", "www.linkedin.com"].includes(url.hostname.toLowerCase()) ||
-      !/^\/in\/[^/]+\/?$/i.test(url.pathname)) return null;
-  url.search = "";
-  url.hash = "";
+  const sourceUrl = normalizeLinkedInProfileUrl(row.profileUrl);
+  if (!sourceUrl) return null;
   const name = [boundedText(row.firstName, 80), boundedText(row.lastName, 80)].filter(Boolean).join(" ");
   if (!name) return null;
   const flag = typeof row.openToWork === "boolean" ? row.openToWork :
@@ -419,8 +432,8 @@ export function normalizeLinkedInCandidate(value: unknown): CandidateProfile | n
     row.profilePicture ?? row.profilePicUrl ?? row.photoUrl ?? row.pictureUrl ?? row.avatarUrl ?? row.photo ?? row.imageUrl ?? row.img,
   );
   return {
-    sourceId: boundedText(row.profileId, 150) || url.pathname.toLowerCase().replace(/\/$/, ""),
-    sourceUrl: url.origin + url.pathname.replace(/\/$/, ""),
+    sourceId: boundedText(row.profileId, 150) || sourceUrl.slice("https://www.linkedin.com".length).toLowerCase(),
+    sourceUrl,
     name,
     headline: boundedText(row.headline, 300),
     location: [row.city, row.state, row.country].map(part => boundedText(part, 100)).filter(Boolean).join(", "),

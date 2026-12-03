@@ -4,7 +4,13 @@ import { z } from "zod";
 import { requireRole } from "./auth.js";
 import { agentServerEnabled, config } from "./config.js";
 import type { Database } from "./db.js";
-import { buildCandidateSearch, normalizeLinkedInCandidate } from "./candidate-sourcing-profile.js";
+import {
+  buildCandidateSearch,
+  normalizeInternationalPhone,
+  normalizeLinkedInCandidate,
+  normalizeLinkedInProfileUrl,
+  type CandidateProfile,
+} from "./candidate-sourcing-profile.js";
 import { assessLinkedInCandidate, compareLinkedInAssessments } from "./candidate-sourcing-match.js";
 
 import { confirmedMatchJob, currentScorecard, draftJobScorecard, editJobScorecard, initializeMatchScorecards } from "./job-match-scorecard.js";
@@ -66,7 +72,7 @@ export async function initializeCandidateSourcing(db: Database) {
       await tx.query(statement);
     }
     if (db.mode === "postgres") await tx.query("REVOKE ALL ON TABLE candidate_sourcing_runs,candidate_sourcing_results,talent_drive_stages FROM anon,authenticated");
-    await tx.query("ALTER TABLE candidate_sourcing_runs ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS pending_profiles jsonb");
+    await tx.query("ALTER TABLE candidate_sourcing_runs ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS pending_profiles jsonb, ADD COLUMN IF NOT EXISTS email_remote_id text, ADD COLUMN IF NOT EXISTS phone_remote_id text, ADD COLUMN IF NOT EXISTS email_lookup_done boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS phone_lookup_done boolean NOT NULL DEFAULT false");
     await tx.query("ALTER TABLE candidate_sourcing_results ADD COLUMN IF NOT EXISTS search_key text NOT NULL DEFAULT ''");
     await tx.query("CREATE UNIQUE INDEX IF NOT EXISTS candidate_sourcing_search_key ON candidate_sourcing_runs(job_id,search_key) WHERE search_key<>''");
     await tx.query("ALTER TABLE candidate_sourcing_runs DROP CONSTRAINT IF EXISTS candidate_sourcing_runs_job_id_scorecard_revision_key");
@@ -144,6 +150,127 @@ export function formatMindcaseHttpError(status: number, responseText: string, he
   return (prefix + detailPrefix + boundedDetail + requestReference).slice(0, 200);
 }
 
+type MindcaseJobResult = {
+  job_id?: unknown;
+  status?: unknown;
+  data?: unknown;
+  row_count?: unknown;
+  truncated?: unknown;
+  error?: unknown;
+};
+
+type MindcaseStageResult = {
+  remoteId: string | null;
+  rows: unknown[];
+  pending: boolean;
+  httpStatus: number;
+  method: "new search" | "result check";
+};
+
+async function runMindcaseStage(
+  path: string,
+  params: Record<string, unknown>,
+  remoteId: string | null,
+  idempotencyKey: string,
+  apiKey: string,
+  fetcher: typeof fetch,
+): Promise<MindcaseStageResult> {
+  const response = await fetcher(
+    remoteId
+      ? "https://api.mindcase.co/v1/jobs/" + encodeURIComponent(remoteId) + "/results"
+      : "https://api.mindcase.co/v1/data/" + path + "/run?wait=true&wait_timeout=15",
+    {
+      method: remoteId ? "GET" : "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(25000),
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      ...(remoteId ? {} : { body: JSON.stringify({ params }) }),
+    },
+  );
+  const responseText = await response.text();
+  if (response.status === 402) throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
+  if (!response.ok) throw new Error(formatMindcaseHttpError(response.status, responseText, response.headers.get("x-request-id")));
+  const body = JSON.parse(responseText) as MindcaseJobResult;
+  const jobId = typeof body.job_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id)
+    ? body.job_id
+    : remoteId;
+  if (body.status === "queued" || body.status === "running") {
+    if (!jobId) throw new Error("Mindcase did not return a run identifier.");
+    return {
+      remoteId: jobId,
+      rows: [],
+      pending: true,
+      httpStatus: response.status,
+      method: remoteId ? "result check" : "new search",
+    };
+  }
+  if (body.status === "rejected_balance") throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
+  if (body.status === "failed" || body.status === "cancelled") {
+    const detail = typeof body.error === "string" && body.error.trim()
+      ? ": " + body.error.trim().slice(0, 160)
+      : "";
+    throw new Error("Mindcase " + path.split("/").pop() + " " + body.status + detail + ".");
+  }
+  if (body.status === "completed" && body.row_count === 0 && body.data == null) body.data = [];
+  if (body.status !== "completed" || body.truncated || !Array.isArray(body.data)) {
+    throw new Error("Mindcase " + path.split("/").pop() + " did not return complete results.");
+  }
+  return {
+    remoteId: null,
+    rows: body.data,
+    pending: false,
+    httpStatus: response.status,
+    method: remoteId ? "result check" : "new search",
+  };
+}
+
+function contactResults(rows: unknown[], key: "email" | "phone") {
+  const contacts = new Map<string, { email?: string; phone?: string; phoneType?: string }>();
+  for (const raw of rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as Record<string, unknown>;
+    const url = normalizeLinkedInProfileUrl(row.profileUrl);
+    if (!url) continue;
+    if (key === "email") {
+      const email = typeof row.email === "string" ? row.email.trim().toLowerCase() : "";
+      if (z.email().safeParse(email).success && !contacts.has(url)) contacts.set(url, { email });
+      continue;
+    }
+    const phone = normalizeInternationalPhone(row.phone);
+    if (phone && !contacts.has(url)) {
+      contacts.set(url, {
+        phone,
+        ...(typeof row.phoneType === "string" && row.phoneType.trim()
+          ? { phoneType: row.phoneType.trim().slice(0, 40) }
+          : {}),
+      });
+    }
+  }
+  return contacts;
+}
+
+function stageDiagnostics(
+  previous: Record<string, unknown> | undefined,
+  phase: string,
+  result: MindcaseStageResult,
+  started: number,
+  extra: Record<string, unknown> = {},
+) {
+  return JSON.stringify({
+    ...(previous ?? {}),
+    phase,
+    method: result.method,
+    httpStatus: result.httpStatus,
+    durationMs: Date.now() - started,
+    [phase + "HttpStatus"]: result.httpStatus,
+    ...extra,
+  });
+}
+
 export async function processCandidateSearch(db: Database, fetcher: typeof fetch = fetch) {
   if (!linkedinCandidateSearchEnabled()) return false;
   const key = process.env.MINDCASE_API_KEY;
@@ -173,68 +300,121 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
   });
   if (!run) return false;
   const started = Date.now();
-  let httpStatus: number | undefined;
   try {
-    let body: { job_id?: unknown; status?: unknown; data?: unknown; truncated?: unknown; row_count?: unknown };
-    if (Array.isArray(run.pending_profiles)) {
-      body = { status: "completed", data: run.pending_profiles };
-    } else {
-      const endpoint = run.remote_id
-        ? "https://api.mindcase.co/v1/jobs/" + encodeURIComponent(run.remote_id) + "/results"
-        : "https://api.mindcase.co/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15";
-      const response = await fetcher(endpoint, {
-        method: run.remote_id ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(25000),
-        headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "Idempotency-Key": run.idempotency_key },
-        ...(run.remote_id ? {} : { body: JSON.stringify({ params: run.params }) }),
+    if (!Array.isArray(run.pending_profiles)) {
+      const result = await runMindcaseStage("linkedin/profiles", run.params, run.remote_id, run.idempotency_key + ":profiles", key, fetcher);
+      if (result.pending) {
+        const diagnostics = stageDiagnostics(run.diagnostics, "profiles", result, started);
+        await db.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status='waiting',diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,result.remoteId,diagnostics]);
+        return true;
+      }
+      const profiles = result.rows.slice(0, 25)
+        .map(normalizeLinkedInCandidate)
+        .filter((profile: CandidateProfile | null): profile is CandidateProfile => Boolean(profile));
+      const diagnostics = stageDiagnostics(run.diagnostics, "profiles", result, started, {
+        returned: result.rows.length,
+        validProfiles: profiles.length,
+        openProfiles: profiles.filter(profile => profile.openToWork === true).length,
       });
-      httpStatus = response.status;
-      const responseText = await response.text();
-      if (response.status === 402) throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
-      if (!response.ok) throw new Error(formatMindcaseHttpError(response.status, responseText, response.headers.get("x-request-id")));
-      body = JSON.parse(responseText);
-    }
-    const remote = typeof body.job_id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.job_id) ? body.job_id : run.remote_id;
-    if (body.status === "queued" || body.status === "running") {
-      if (!remote) throw new Error("Mindcase did not return a run identifier.");
-      await db.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status='waiting',lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",[run.id,token,remote]);
+      await db.query("UPDATE candidate_sourcing_runs SET remote_id=NULL,status=$3,diagnostics=$4,pending_profiles=$5,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+        [run.id,token,profiles.length ? "processing" : "completed",diagnostics,profiles.length ? JSON.stringify(profiles) : null]);
       return true;
     }
-    if (body.status === "rejected_balance") throw new Error("Mindcase balance is insufficient. Top up before retrying this search.");
-    if (body.status === "failed" || body.status === "cancelled") throw new Error("Mindcase search " + body.status + ". Check the provider console.");
-    if (body.status === "completed" && body.row_count === 0 && body.data == null) body.data = [];
-    if (body.status !== "completed" || body.truncated || !Array.isArray(body.data)) throw new Error("Mindcase search did not return complete results.");
-    const rows = body.data.slice(0,25);
-    const limit = 25;
-    const remaining: unknown[] = [];
-    let validProfiles = Number(run.diagnostics?.validProfiles ?? 0);
-    let openProfiles = Number(run.diagnostics?.openProfiles ?? 0);
-    await db.transaction(async tx => {
-      const owned = await tx.query("SELECT id FROM candidate_sourcing_runs WHERE id=$1 AND lease_token=$2 FOR UPDATE",[run.id,token]);
-      if (!owned.rows.length) throw new Error("Candidate search lease expired.");
-      for (const raw of rows.slice(0,limit)) {
-        const profile = normalizeLinkedInCandidate(raw);
-        if (!profile) continue;
-        validProfiles++;
-        if (profile.openToWork === true) openProfiles++;
-        const assessment = assessLinkedInCandidate(profile,run.criteria);
-        await tx.query(`
-          INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision,search_key)
-          VALUES($1,$2,$3,$4,$5,$6)
-          ON CONFLICT(job_id,source_id) DO UPDATE SET profile=EXCLUDED.profile,assessment=EXCLUDED.assessment,
-            scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now(),search_key=EXCLUDED.search_key
-        `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision,run.search_key]);
+
+    const profiles = run.pending_profiles as CandidateProfile[];
+    if (!run.email_lookup_done) {
+      const result = await runMindcaseStage(
+        "linkedin/emails",
+        { urls: profiles.map(profile => profile.sourceUrl) },
+        run.email_remote_id ?? null,
+        run.idempotency_key + ":emails",
+        key,
+        fetcher,
+      );
+      if (result.pending) {
+        const diagnostics = stageDiagnostics(run.diagnostics, "emails", result, started);
+        await db.query("UPDATE candidate_sourcing_runs SET email_remote_id=$3,status='waiting',diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,result.remoteId,diagnostics]);
+        return true;
       }
-      const diagnostics = JSON.stringify({method:httpStatus ? (run.remote_id ? "result check" : "new search") : run.diagnostics?.method,
-        httpStatus:httpStatus ?? run.diagnostics?.httpStatus, durationMs:Date.now()-started,
-        returned:run.diagnostics?.returned ?? rows.length,validProfiles,openProfiles});
-      await tx.query("UPDATE candidate_sourcing_runs SET remote_id=$3,status=$5,diagnostics=$4,pending_profiles=$6,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
-        [run.id,token,remote,diagnostics,remaining.length ? "processing" : "completed",remaining.length ? JSON.stringify(remaining) : null]);
-    });
+      const emailByProfile = contactResults(result.rows, "email");
+      const enriched = profiles.map(profile => ({
+        ...profile,
+        ...(emailByProfile.get(profile.sourceUrl)?.email ? { email: emailByProfile.get(profile.sourceUrl)?.email } : {}),
+      }));
+      const diagnostics = stageDiagnostics(run.diagnostics, "emails", result, started, {
+        emailsFound: enriched.filter(profile => Boolean(profile.email)).length,
+      });
+      await db.query("UPDATE candidate_sourcing_runs SET email_remote_id=NULL,email_lookup_done=true,status='processing',diagnostics=$3,pending_profiles=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+        [run.id,token,diagnostics,JSON.stringify(enriched)]);
+      return true;
+    }
+
+    if (!run.phone_lookup_done) {
+      const emailMatchedProfiles = profiles.filter(profile => profile.email);
+      if (!emailMatchedProfiles.length) {
+        const diagnostics = JSON.stringify({
+          ...(run.diagnostics ?? {}),
+          phase: "phones",
+          phonesFound: 0,
+          contactCompleteProfiles: 0,
+        });
+        await db.query("UPDATE candidate_sourcing_runs SET phone_lookup_done=true,status='completed',diagnostics=$3,pending_profiles=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,diagnostics]);
+        return true;
+      }
+      const result = await runMindcaseStage(
+        "people/phone-lookup",
+        { linkedinUrls: emailMatchedProfiles.map(profile => profile.sourceUrl) },
+        run.phone_remote_id ?? null,
+        run.idempotency_key + ":phones",
+        key,
+        fetcher,
+      );
+      if (result.pending) {
+        const diagnostics = stageDiagnostics(run.diagnostics, "phones", result, started);
+        await db.query("UPDATE candidate_sourcing_runs SET phone_remote_id=$3,status='waiting',diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,result.remoteId,diagnostics]);
+        return true;
+      }
+      const phoneByProfile = contactResults(result.rows, "phone");
+      const enriched = profiles.map(profile => ({
+        ...profile,
+        ...(phoneByProfile.get(profile.sourceUrl)?.phone ? {
+          phone: phoneByProfile.get(profile.sourceUrl)?.phone,
+          ...(phoneByProfile.get(profile.sourceUrl)?.phoneType ? { phoneType: phoneByProfile.get(profile.sourceUrl)?.phoneType } : {}),
+        } : {}),
+      }));
+      const complete = enriched.filter(profile => profile.email && profile.phone);
+      const diagnostics = stageDiagnostics(run.diagnostics, "phones", result, started, {
+        phonesFound: enriched.filter(profile => Boolean(profile.phone)).length,
+        contactCompleteProfiles: complete.length,
+      });
+      await db.transaction(async tx => {
+        const owned = await tx.query("SELECT id FROM candidate_sourcing_runs WHERE id=$1 AND lease_token=$2 FOR UPDATE",[run.id,token]);
+        if (!owned.rows.length) throw new Error("Candidate search lease expired.");
+        for (const profile of complete) {
+          const assessment = assessLinkedInCandidate(profile,run.criteria);
+          await tx.query(`
+            INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision,search_key)
+            VALUES($1,$2,$3,$4,$5,$6)
+            ON CONFLICT(job_id,source_id) DO UPDATE SET profile=EXCLUDED.profile,assessment=EXCLUDED.assessment,
+              scorecard_revision=EXCLUDED.scorecard_revision,updated_at=now(),search_key=EXCLUDED.search_key
+          `,[run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision,run.search_key]);
+        }
+        await tx.query("UPDATE candidate_sourcing_runs SET phone_remote_id=NULL,status='completed',diagnostics=$3,pending_profiles=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+          [run.id,token,diagnostics]);
+      });
+      return true;
+    }
+
+    await db.query("UPDATE candidate_sourcing_runs SET status='completed',pending_profiles=NULL,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
+      [run.id,token]);
     return true;
   } catch (error) {
     const diagnostics = JSON.stringify({
       ...(run.diagnostics ?? {}),
-      ...(httpStatus ? { method: run.remote_id ? "result check" : "new search", httpStatus } : {}),
       durationMs: Date.now() - started,
     });
     await db.query("UPDATE candidate_sourcing_runs SET status='failed',error=$3,diagnostics=$4,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
@@ -569,6 +749,8 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
           WHERE r.data->>'vacancyConfirmed'='true'
             AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
             AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+            AND NULLIF(trim(c.profile->>'email'),'') IS NOT NULL
+            AND NULLIF(trim(c.profile->>'phone'),'') IS NOT NULL
           ORDER BY c.source_id, (c.stage = 'confirmed') DESC, c.updated_at DESC, c.job_id
         ) leads
         ORDER BY source_id
@@ -582,7 +764,10 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     const candidates = (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,
       (SELECT max(revision) FROM job_match_scorecards WHERE job_id=c.job_id) AS current_revision
       FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
-      WHERE ${confirmedMatchJob} AND ($1::text IS NULL OR c.job_id=$1)
+      WHERE ${confirmedMatchJob}
+        AND NULLIF(trim(c.profile->>'email'),'') IS NOT NULL
+        AND NULLIF(trim(c.profile->>'phone'),'') IS NOT NULL
+        AND ($1::text IS NULL OR c.job_id=$1)
       ORDER BY c.updated_at DESC,c.source_id LIMIT 250`, [jobId])).rows;
     if (jobId && candidates.length) {
       const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
@@ -616,7 +801,7 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     if (!linkedinCandidateSearchEnabled()) return res.status(409).json({error:"Live LinkedIn searches are paused."});
     const id=validId.parse(req.params.runId);
     const updated=await db.query(
-      "UPDATE candidate_sourcing_runs SET status='queued',error=NULL,remote_id=NULL,idempotency_key=$2,updated_at=now() WHERE id=$1 AND status='failed' AND error='Mindcase balance is insufficient. Top up before retrying this search.' RETURNING id",
+      "UPDATE candidate_sourcing_runs SET status='queued',error=NULL,idempotency_key=$2,updated_at=now() WHERE id=$1 AND status='failed' AND error='Mindcase balance is insufficient. Top up before retrying this search.' RETURNING id",
       [id,randomUUID()],
     );
     if (!updated.rows.length) return res.status(409).json({error:"This search cannot be retried automatically."});

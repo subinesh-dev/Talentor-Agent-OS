@@ -66,31 +66,69 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
     { scorecard_revision: 3, criteria },
   ]);
 
+  const profileRows = [
+    { name: "open", openToWork: true, languages: [{ name: "French", proficiency: "Elementary proficiency" }] },
+    { name: "passive", openToWork: false, languages: [{ name: "Français", proficiency: "Professional working proficiency" }] },
+    { name: "unknown", openToWork: null, languages: [{ name: "English", proficiency: "Native" }] },
+    ...Array.from({ length: 12 }, (_, i) => ({ name: "extra-" + i, openToWork: null, languages: [] })),
+  ].map(profile => ({
+    firstName: profile.name,
+    profileId: profile.name,
+    profileUrl: "https://www.linkedin.com/in/" + profile.name,
+    openToWork: profile.openToWork,
+    languages: profile.languages,
+  }));
   let fetches = 0;
+  let phonePosts = 0;
   const fetcher: typeof fetch = async (input, init) => {
     fetches++;
-    assert.equal(new URL(String(input)).hostname, "api.mindcase.co");
-    assert.deepEqual(JSON.parse(String(init?.body)), { params: {
-      searchQuery: "operations visa processing",
-      locations: ["Singapore"],
-      function: ["18"],
-      currentJobTitles: ["Operations Manager"],
-      profileLanguages: ["French"],
-      maxProfiles: 25,
-    } });
-    const profile = (name: string, openToWork: boolean | null, languages: unknown[]) => ({
-      firstName: name, profileId: name, profileUrl: "https://www.linkedin.com/in/" + name,
-      openToWork, languages,
-    });
-    return Response.json({ job_id: "fake-run", status: "completed", data: [
-      profile("open", true, [{ name: "French", proficiency: "Elementary proficiency" }]),
-      profile("passive", false, [{ name: "Français", proficiency: "Professional working proficiency" }]),
-      profile("unknown", null, [{ name: "English", proficiency: "Native" }]),
-      ...Array.from({ length: 12 }, (_, i) => profile("extra-" + i, null, [])),
-    ] });
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "api.mindcase.co");
+    const body = init?.body == null ? undefined : JSON.parse(String(init.body));
+    if (url.pathname === "/v1/data/linkedin/profiles/run") {
+      assert.deepEqual(body, { params: {
+        searchQuery: "operations visa processing",
+        locations: ["Singapore"],
+        function: ["18"],
+        currentJobTitles: ["Operations Manager"],
+        profileLanguages: ["French"],
+        maxProfiles: 25,
+      } });
+      return Response.json({ job_id: "fake-run", status: "completed", data: profileRows });
+    }
+    if (url.pathname === "/v1/data/linkedin/emails/run") {
+      assert.deepEqual(body, { params: { urls: profileRows.map(profile => profile.profileUrl) } });
+      return Response.json({ status: "completed", data: profileRows
+        .filter(profile => profile.profileId !== "extra-0")
+        .map(profile => ({ profileUrl: profile.profileUrl, email: profile.profileId + "@example.test" })) });
+    }
+    if (url.pathname === "/v1/data/people/phone-lookup/run") {
+      phonePosts++;
+      assert.deepEqual(body, { params: { linkedinUrls: profileRows
+        .filter(profile => profile.profileId !== "extra-0")
+        .map(profile => profile.profileUrl) } });
+      return Response.json({ job_id: "phone-run", status: "running" });
+    }
+    assert.equal(url.pathname, "/v1/jobs/phone-run/results");
+    assert.equal(init?.method, "GET");
+    return Response.json({ status: "completed", data: profileRows
+      .filter(profile => !["extra-0", "extra-1"].includes(profile.profileId))
+      .map((profile, index) => ({
+        profileUrl: profile.profileUrl,
+        phone: `+141555501${String(index).padStart(2, "0")}`,
+        phoneType: "mobile",
+      })) });
   };
   assert.equal(await processCandidateSearch(db, fetcher), true);
-  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 15);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 0);
+  await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
+  assert.equal(await processCandidateSearch(db, fetcher), true);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 0);
+  await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
+  assert.equal(await processCandidateSearch(db, fetcher), true);
+  await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
+  assert.equal(await processCandidateSearch(db, fetcher), true);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 13);
   assert.equal(await processCandidateSearch(db, fetcher), false);
   await saveAutoCandidateSearch(db, "drive-job:operations-manager", { ...search, enabled: false });
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
@@ -98,8 +136,9 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
   await saveAutoCandidateSearch(db, "drive-job:operations-manager", search);
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
   assert.equal(await processCandidateSearch(db, fetcher), false);
-  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 15);
-  assert.equal(fetches, 1);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_results")).rows[0].count, 13);
+  assert.equal(fetches, 4);
+  assert.equal(phonePosts, 1);
   const { rows } = await db.query("SELECT source_id,assessment FROM candidate_sourcing_results WHERE source_id NOT LIKE 'extra-%' ORDER BY source_id");
   assert.deepEqual(rows.map(({ source_id, assessment }) => [
     source_id, assessment.availability, assessment.checks[0].verdict, assessment.recommended,
@@ -109,4 +148,6 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
     ["unknown", "unknown", "not_found", false],
   ]);
   assert.equal(rows[1].assessment.checks[0].references[0].section, "Languages");
+  const completeProfiles = (await db.query("SELECT profile FROM candidate_sourcing_results")).rows;
+  assert.ok(completeProfiles.every(({ profile }) => profile.email && profile.phone && profile.phoneType === "mobile"));
 });

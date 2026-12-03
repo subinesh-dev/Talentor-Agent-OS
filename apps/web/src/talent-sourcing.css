@@ -203,6 +203,7 @@
 .intake-filter-input input { flex: 1 1 auto; width: 100%; min-width: 0; height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; outline: none; box-shadow: none; }
 .intake-filter-input input::placeholder { color: var(--muted); opacity: 1; }
 .intake-target-hint { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: .78rem; }
+.intake-contact-requirement { margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.5; }
 .intake-ai-chat { border-top: 1px solid var(--line); padding-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .intake-ai-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .intake-ai-chat-title { display: inline-flex; align-items: center; gap: 6px; font-size: .9rem; }

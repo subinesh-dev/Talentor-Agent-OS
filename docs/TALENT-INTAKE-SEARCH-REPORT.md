@@ -12,6 +12,8 @@ Talentor's Profiles API request includes structured search inputs that can be gr
 - other company, school, name, headquarters, language, and recency filters only when explicitly supplied;
 - a limit of 25 profiles.
 
+After profile search, Auto Intake now runs Mindcase's LinkedIn Email API for those profile URLs, then runs the Phone Number Lookup API only for profiles with a work email. A result is stored and shown only when both lookups return a valid work email and international phone number. Mindcase's listed rates are US$0.004 per profile, US$0.025 per email, US$0.25 per phone number, and US$0.05 per search page; if all 25 profiles return both contacts, a run is approximately US$7.03.
+
 The full job description, raw skills, notes, and complete scorecard are **not** sent to Mindcase. The builder generically ranks multiword phrases from each job's text against that job's preferred criteria, then falls back to structured skills/scorecard terms; it contains no industry-specific keyword list. It sends one inferred search cue of at most two terms; structured title filters carry the role/title separately. A recruiter can override the cue in Search preferences. The Profiles API has no separate domain-expertise filter. A search cue does not prove a candidate has the knowledge; that must be assessed against the job's scorecard after profiles are returned.
 
 ## End-to-end flow
@@ -20,8 +22,9 @@ The full job description, raw skills, notes, and complete scorecard are **not** 
 2. **Initialize editable defaults.** The web app derives a title, location, experience, language, skills, and notes from selected `job.data` fields and a few description headings. Location, experience, and language are editable in the Intake controls; the scorecard and search focus can be edited in Search preferences. The AI refinement action can also update saved fields.
 3. **Build the provider parameters.** The backend calls `buildCandidateSearch` with job fields, scorecard criteria, and saved preferences. It maps recognized role, seniority, function, location, experience, and language values to Mindcase's structured inputs, omitting unsupported or ambiguous values.
 4. **Queue the run.** Search settings are saved per job. If Auto is enabled and Mindcase sourcing is available, a run is queued and processing starts. The run stores the exact `params`, criteria snapshot, scorecard revision, and an idempotency key.
-5. **Call Mindcase.** The API key is used only by the backend. A new search is a POST; if Mindcase returns a queued/running job, Talentor later fetches its results by remote job ID.
-6. **Normalize and assess.** Talentor validates returned LinkedIn profiles, stores supported profile evidence, and assesses each profile against the saved scorecard. This assessment is separate from the provider search request.
+5. **Call Mindcase.** The API key is used only by the backend. A new profile search is a POST; if Mindcase returns a queued/running job, Talentor later fetches its results by remote job ID.
+6. **Enrich contacts.** Talentor submits the normalized profile URLs to the LinkedIn Email API, then sends only email matches to the Phone Number Lookup API. These resumable stages keep their own remote job IDs and idempotency keys.
+7. **Normalize and assess.** Talentor stores a LinkedIn profile only when both a valid work email and an international phone number match that profile URL, then assesses it against the saved scorecard.
 
 The Intake UI defaults Auto to off when no setting exists. In local development, automatic enqueueing has additional feature-flag requirements; saving preferences only starts a live search if the backend reports LinkedIn search enabled.
 
@@ -102,7 +105,19 @@ Language detection includes each supported language found in job fields, scoreca
 
 The request uses a 25-second client timeout and rejects redirects. The `Idempotency-Key` is generated and persisted with the run so retries do not create an accidental duplicate search.
 
-If Mindcase returns a `job_id` with `queued` or `running`, Talentor stores that ID and later calls:
+Once the profile search completes, Talentor makes two additional, resumable calls using the exact normalized LinkedIn profile URLs:
+
+```http
+POST https://api.mindcase.co/v1/data/linkedin/emails/run?wait=true&wait_timeout=15
+{"params":{"urls":["https://www.linkedin.com/in/example"]}}
+
+POST https://api.mindcase.co/v1/data/people/phone-lookup/run?wait=true&wait_timeout=15
+{"params":{"linkedinUrls":["https://www.linkedin.com/in/example"]}}
+```
+
+Email results are matched by `profileUrl` and validated as email addresses. Phone results are matched by `profileUrl` and retained only when they normalize to an international `+` number. Each API stage has a distinct idempotency key and saved remote job ID. A failed balance check can be retried from its current stage without repeating completed profile or contact lookups.
+
+If any Mindcase stage returns a `job_id` with `queued` or `running`, Talentor stores that stage's ID and later calls:
 
 ```http
 GET https://api.mindcase.co/v1/jobs/<remote-job-id>/results
@@ -125,6 +140,7 @@ The polling request has no body. A completed response must contain a non-truncat
 | Company, title, school, name, HQ, and recency filters | Optional | Passed when explicitly supplied; not inferred from unrelated JD data. |
 | `profileLanguages` | Optional | Every detected supported language name; omitted when none are found. |
 | `maxProfiles: 25` | Yes | Maximum requested results. |
+| Profile URLs | Yes, after search | Sent to the email and phone lookup APIs; these are separate paid enrichments. |
 | `mustHaves` / `niceToHaves` | No | Stored with the run and used for profile assessment; language names within criteria can contribute to `profileLanguages`. |
 | Skills, notes, and raw JD text | Partially | Full text is not included. Concise terms inferred from job text/skills/scorecard can appear in `searchQuery`; the scorecard determines whether profile evidence supports the requirement. |
 | Hiring company | No | Not used as `currentCompanies`; that would search current employees of the hiring company rather than the wider candidate pool. |
@@ -148,12 +164,12 @@ The response is normalized by [`normalizeLinkedInCandidate`](../apps/api/src/can
 - About text (up to 4,000 characters);
 - up to 30 entries each for experience, education, and projects, with bounded text per entry.
 
-These are response fields, not search filters. Talentor assesses the stored About/experience/education/projects and skills against the run's scorecard using [`assessLinkedInCandidate`](../apps/api/src/candidate-sourcing-match.ts#L9). It does not send candidate profile data back to Mindcase in this flow.
+These are response fields, not search filters. Talentor also stores the email and phone number returned by the dedicated lookup APIs, plus phone type when provided. It assesses the stored About/experience/education/projects and skills against the run's scorecard using [`assessLinkedInCandidate`](../apps/api/src/candidate-sourcing-match.ts#L9). Only the LinkedIn profile URL is sent to contact lookup; profile biography and evidence are not sent back to Mindcase.
 
 ## Enablement and queueing
 
 - `linkedinCandidateSearchEnabled()` requires `MINDCASE_API_KEY`. In production, the search feature is enabled when the key is configured; outside production, `TALENTOR_LINKEDIN_SOURCING_DEV=false` pauses live searches. See [`candidate-sourcing.ts`](../apps/api/src/candidate-sourcing.ts#L13).
-- The Intake Auto switch saves settings through `PUT /api/talent-sourcing/jobs/:jobId/auto`. When enabled and sourcing is available, the backend queues/starts a run. The AI refinement endpoint is `POST /api/talent-sourcing/jobs/:jobId/auto/chat`.
+- The Intake Auto switch saves settings through `PUT /api/talent-sourcing/jobs/:jobId/auto`. When enabled and sourcing is available, the backend queues/starts a run. Auto Intake shows the separate contact lookup rates before enabling. The AI refinement endpoint is `POST /api/talent-sourcing/jobs/:jobId/auto/chat`.
 - [`enqueueCandidateSearches`](../apps/api/src/candidate-sourcing.ts#L82) is a separate development auto-enqueue path, gated by the Agent Server, `TALENTOR_IMMEDIATE_MATCH_DEV=true`, and `TALENTOR_LINKEDIN_SOURCING_DEV=true`. It considers confirmed jobs with a scorecard containing must-haves and no saved settings/run for that revision.
 - The Talent Intake run panel displays the stored request params and sanitized diagnostics; it does not display the API key. See [`TalentSourcing.tsx`](../apps/web/src/TalentSourcing.tsx#L369).
 

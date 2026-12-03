@@ -459,6 +459,9 @@ type LinkedInCandidate = {
     headline: string;
     location?: string;
     sourceUrl: string;
+    email?: string;
+    phone?: string;
+    phoneType?: string;
     skills?: string[];
     photoUrl?: string;
     openToWork?: boolean | null;
@@ -683,7 +686,7 @@ export function LinkedInCandidatesList({
                 <LinkedInIcon size={16} /> LinkedIn profile
               </a>
               <div className="candidate-row-end">
-                <ContactActions phone={undefined} email={undefined} />
+                <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} />
                 {onPitch && (
                   <button
                     type="button"
@@ -694,6 +697,8 @@ export function LinkedInCandidatesList({
                         name: displayName,
                         role: [candidate.title, candidate.company].filter(Boolean).join(" · "),
                         skillsLine,
+                        email: candidate.profile.email,
+                        phone: candidate.profile.phone,
                         profileUrl: candidate.profile.sourceUrl,
                         source: "api",
                       })
@@ -830,6 +835,24 @@ function CandidateLeadDetailsDrawer({
         <div className="candidate-lead-drawer-body">
           <div className="candidate-profile-details candidate-details-structured has-resume candidate-lead-drawer-content">
             <div className="candidate-details-main">
+              {(candidate.profile.email || candidate.profile.phone) && (
+                <section className="candidate-detail-section" aria-label="Contact details">
+                  <span className="candidate-detail-label">Contact details</span>
+                  <div className="candidate-contact-details">
+                    {candidate.profile.email && (
+                      <a href={`mailto:${encodeURIComponent(candidate.profile.email).replace("%40", "@")}`}>
+                        {candidate.profile.email}
+                      </a>
+                    )}
+                    {candidate.profile.phone && (
+                      <a href={`tel:${candidate.profile.phone}`}>
+                        {candidate.profile.phone}
+                        {candidate.profile.phoneType ? ` · ${candidate.profile.phoneType}` : ""}
+                      </a>
+                    )}
+                  </div>
+                </section>
+              )}
               {skills.length > 0 && (
                 <section className="candidate-detail-section" aria-label="Skills and expertise">
                   <span className="candidate-detail-label">Skills &amp; expertise</span>

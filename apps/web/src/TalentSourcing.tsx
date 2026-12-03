@@ -68,7 +68,7 @@ type CandidateSearchParams = {
   recentlyPostedOnLinkedIn?: boolean;
   maxProfiles: number;
 };
-type Run = { id: string; search_key?: string; job_id: string; title: string; company: string; status: string; error?: string; created_at: string; params: CandidateSearchParams; diagnostics?: { method?: string; httpStatus?: number; durationMs?: number; returned?: number; validProfiles?: number; openProfiles?: number } };
+type Run = { id: string; search_key?: string; job_id: string; title: string; company: string; status: string; error?: string; created_at: string; params: CandidateSearchParams; diagnostics?: { method?: string; phase?: string; httpStatus?: number; durationMs?: number; returned?: number; validProfiles?: number; openProfiles?: number; emailsFound?: number; phonesFound?: number; contactCompleteProfiles?: number } };
 type Result = {
   job_id: string; search_key?: string; source_id: string; title: string; company: string;
   scorecard_revision: number; current_revision: number;
@@ -89,7 +89,7 @@ type Result = {
 };
 
 const statuses: Record<string, string> = {
-  queued: "Queued", processing: "Processing profiles", submitting: "Starting", waiting: "Awaiting results",
+  queued: "Queued", processing: "Enriching profiles", submitting: "Starting", waiting: "Awaiting results",
   completed: "Completed", failed: "Failed", working: "Working", idle: "Idle",
 };
 const verdicts: Record<string, string> = {
@@ -177,7 +177,9 @@ export function TalentSourcing({
   const isCompleted = latestRun?.status === "completed";
   const isFailed = latestRun?.status === "failed";
 
-  const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : isWorking ? "Working" : "Request activity";
+  const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : isWorking
+    ? ({ profiles: "Searching profiles", emails: "Finding work emails", phones: "Finding phone numbers" }[latestRun.diagnostics?.phase ?? ""] ?? "Working")
+    : "Request activity";
   const recommendedCount = candidates.filter(c => c.assessment.recommended).length;
 
   if (mode === "chat" || mode === "preloaded") {
@@ -342,6 +344,10 @@ export function TalentSourcing({
                       validProfiles: latestRun.diagnostics.validProfiles ?? null,
                       openProfiles: latestRun.diagnostics.openProfiles ?? null,
                     } : {}),
+                    ...(latestRun.diagnostics?.phase ? { phase: latestRun.diagnostics.phase } : {}),
+                    ...(latestRun.diagnostics?.contactCompleteProfiles != null
+                      ? { contactCompleteProfiles: latestRun.diagnostics.contactCompleteProfiles }
+                      : {}),
                   }, null, 2)}</pre>
                   {latestRun.error && data?.linkedinSearchEnabled !== false && latestRun.error.startsWith("Mindcase balance is insufficient") && (
                     <button type="button" className="secondary" disabled={busy === latestRun.id} onClick={() => void retry(latestRun)}>
@@ -630,7 +636,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
       } else {
         setMessage(
           nextEnabled !== previousEnabled
-            ? (nextEnabled ? "Auto intake is on. Searching LinkedIn profiles…" : "Auto intake is off.")
+            ? (nextEnabled ? "Auto intake is on. Searching profiles and checking contact details…" : "Auto intake is off.")
             : "Search filters saved.",
         );
       }
@@ -855,6 +861,11 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     </div>
 
     {completed && <p className="muted">This search is complete. Edit criteria or filters to queue a new search while automatic intake is on.</p>}
+    <p className="intake-contact-requirement">
+      Auto intake keeps only LinkedIn profiles with both a work email and an international phone number.
+      Phone lookups run only for profiles with a work email. Mindcase charges separately: US$0.004 per profile, US$0.025 per email, US$0.25 per phone number, plus US$0.05 per search page.
+      If all 25 profiles return both contacts, that is about US$7.03 for one search.
+    </p>
     {saveError && <p className="error" role="alert">{saveError}</p>}
     {message && <p className="muted" role="status">{message}</p>}
 
