@@ -13,18 +13,8 @@
 // history shows an empty wizard, a missing camera uses the configured lens, a
 // missing layout shelf is an empty dropdown — never a failed boot.
 //
-// Five modules used to state that rule for themselves, each with its own
-// try/catch and its own comment about private mode: src/office/office.js,
-// src/office/recent.js, src/editor/layouts.js, src/scene/camera-view.js and
-// src/debug/debuglog.js. Stating it once is what makes it a rule instead of five
-// habits, and it means a refusal cannot be handled correctly in four places and
-// forgotten in the fifth.
-//
-// `storage` is an optional override on every reader and writer, for tests that
-// hand in a shim (test/camera-view.test.js passes one that throws, which is the
-// only way to exercise a refusal in Node). Omitted, it means this browser's own
-// `localStorage`; reaching for that is itself inside the try, because a page in a
-// sandboxed frame throws on the *property* rather than on the call.
+// Tests can override storage. This helper handles access to the browser’s
+// localStorage because accessing the property can itself throw.
 
 function shelfFor(storage) {
   if (storage !== undefined) return storage;

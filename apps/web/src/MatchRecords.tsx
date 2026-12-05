@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FormattedRoleDescription } from "./FormattedRoleDescription";
 import {
   ArrowLeft,
@@ -8,7 +8,6 @@ import {
   CaretDown,
   CircleNotch,
   EnvelopeSimple,
-  FileText,
   Globe,
   MagnifyingGlass,
   Sparkle,
@@ -17,7 +16,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 
-import { api as request, apiUrl } from "./api";
+import { apiUrl } from "./api";
 import { mergePlacementRecords } from "./agent-placements";
 import { CandidateAiSummary, ResumePreviewCard } from "./CandidateAiSummary";
 import "./agent-match.css";
@@ -366,8 +365,6 @@ export function MatchRecords({
   records,
   initialJobId,
   onOpen,
-  onCandidates,
-  onMatchSaved,
   accountId,
   api,
   vectorSearchAvailable: vectorSearchAvailableProp,
@@ -439,14 +436,6 @@ export function MatchRecords({
   const searchPage = view === "Suggested matches";
   const vectorSearchAvailable =
     searchPage && (vectorSearchAvailableProp ?? !!api);
-  const savedCandidates = records.filter(
-    (r) =>
-      r.kind === "candidate" &&
-      (r.data.consent === true || r.data.consent === "true"),
-  );
-  const matchableJobs = confirmedJobs.filter(
-    (r) => r.data.serviceAgreed === true,
-  );
   const jobId = currentJob?.id ?? "";
   const storageKey = `talentor.dev.match.${accountId}.${jobId}`;
   const initialScorecard = useMemo(() => {
@@ -504,10 +493,6 @@ export function MatchRecords({
     persist("shortlist", next);
   };
   const displayMatches = searchedJobId === jobId ? vectorMatches : [];
-  const selectedMatch =
-    displayMatches.find(
-      (candidate) => candidate.resumeHash === selectedResume,
-    ) ?? displayMatches[0];
 
   const handleRunVectorMatch = async (override?: {
     criteria?: { mustHaves: string[]; niceToHaves: string[] };
@@ -1219,122 +1204,5 @@ export function MatchRecords({
         </div>
       )}
     </section>
-  );
-}
-
-function SavedMatchForm({
-  candidates,
-  jobs,
-  onSaved,
-}: {
-  candidates: Row[];
-  jobs: Row[];
-  onSaved: () => Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (busy) return;
-        const form = new FormData(event.currentTarget);
-        setBusy(true);
-        setMessage("");
-        try {
-          await request("/matches", "POST", {
-            candidateId: form.get("candidate"),
-            jobId: form.get("job"),
-          });
-          setMessage("Suggested match saved.");
-          await onSaved().catch(() =>
-            setMessage("Suggested match saved. Refresh to see it."),
-          );
-        } catch (error) {
-          setMessage(
-            error instanceof Error
-              ? error.message
-              : "Could not prepare the match.",
-          );
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <div className="match-criteria-fields">
-        <label>
-          Candidate
-          <select name="candidate" defaultValue="" required>
-            <option value="" disabled>
-              Select a candidate
-            </option>
-            {candidates.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.data.name || "Unnamed candidate"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Confirmed job
-          <select name="job" defaultValue="" required>
-            <option value="" disabled>
-              Select a job
-            </option>
-            {jobs.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.data.title}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="match-scorecard-actions">
-        <button className="secondary" type="submit" disabled={busy}>
-          {busy ? "Preparing matchâ€¦" : "Compare documented evidence"}
-        </button>
-      </div>
-      {message && <p role="status">{message}</p>}
-    </form>
-  );
-}
-
-function RecordListSection({
-  collapsed,
-  children,
-}: {
-  collapsed: boolean;
-  children: React.ReactNode;
-}) {
-  return collapsed ? (
-    <details className="match-saved">
-      <summary>Saved matches</summary>
-      {children}
-    </details>
-  ) : (
-    <>{children}</>
-  );
-}
-
-function Evidence({
-  excerpt,
-  candidate,
-}: {
-  excerpt: ResumeExcerpt;
-  candidate: ShortlistedResume;
-}) {
-  return (
-    <figure className="resume-match-evidence">
-      <blockquote>{excerpt.text}</blockquote>
-      <figcaption>
-        <a
-          href={resumeUrl(candidate, excerpt.page)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Resume page {excerpt.page}
-        </a>
-      </figcaption>
-    </figure>
   );
 }

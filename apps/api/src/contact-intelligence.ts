@@ -28,15 +28,6 @@ export type ContactEvidence = {
 };
 
 // Patterns indicating application or recruitment inquiries
-const APPLICATION_CONTEXT_PATTERNS = [
-  /\bhow\s+to\s+apply\b/i,
-  /\bsend\s+(?:your\s+)?(?:resume|cv|application|profile)\b/i,
-  /\bapply\s+(?:at|to|via|by|with)\b/i,
-  /\bforward\s+(?:your\s+)?(?:resume|cv)\b/i,
-  /\b(?:contact|reach\s+out|email|e-mail)\s+(?:us|our\s+team|hiring|recruitment|to|at)?\b/i,
-  /\b(?:recruitment|hiring|job|career|application)s?\s*(?:inquiries|queries|questions|contact)\b/i,
-  /\bplease\s+(?:contact|write\s+to|reach\s+out)\b/i,
-];
 
 // Domains/emails to ignore as false positives
 const IGNORED_DOMAINS = new Set([
@@ -77,9 +68,6 @@ export function extractPublishedContacts(
     const evidenceSnippet = description.slice(start, end).trim();
 
     // Check if nearby context mentions application/hiring
-    const hasApplicationContext = APPLICATION_CONTEXT_PATTERNS.some((pattern) =>
-      pattern.test(evidenceSnippet)
-    );
 
     // Context classification:
     // Important distinction: We never invent a contact name from an email username (e.g. sean.lim -> Sean Lim).

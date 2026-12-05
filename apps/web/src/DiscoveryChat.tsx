@@ -159,18 +159,6 @@ function deriveSearchSteps(run: Run, runEvents: Event[]): Array<{ label: string;
   ];
 }
 
-function savedReviewCount(run: Run, savedJobsCount: number, runRequests: ChatRequestRecord[], runEvents: Event[]): number | null {
-  if (runRequests.length > 0 && runRequests.some((r) => r.summary && typeof r.summary.staged === "number")) {
-    return runRequests.reduce((sum, r) => sum + Number(r.summary?.staged || 0), 0);
-  }
-  const replyMatch = run.reply?.match(/(\d+)\s+new\s+jobs?\s+saved/i);
-  if (replyMatch) return Number(replyMatch[1]);
-  const stagedEvents = runEvents.filter((e) => e.kind === "result" && typeof e.payload?.staged === "number");
-  if (stagedEvents.length > 0) {
-    return stagedEvents.reduce((sum, e) => sum + Number(e.payload.staged || 0), 0);
-  }
-  return savedJobsCount > 0 ? savedJobsCount : null;
-}
 
 type CompactJob = {
   id: string;
@@ -338,11 +326,7 @@ function readIntakeRunIds(): Set<string> {
 export function DiscoveryChat({ api, saved, records, onResults, initialMode = null, routedMode, onModeChange, onBack, scope = "discovery" }: DiscoveryChatProps) {
   const promptStorageKey = scope === "intake" ? "talentor.intake.prompts" : "talentor.discovery.prompts";
   const [runs, setRuns] = useState<Run[]>([]),
-    [capabilities, setCapabilities] = useState<Capability[]>([]),
-    [gemini, setGemini] = useState<{
-      configured: boolean;
-      model: string;
-    } | null>(null);
+    [capabilities, setCapabilities] = useState<Capability[]>([]);
   const [localMode, setLocalMode] = useState<(typeof discoveryModes)[number]["id"] | null>(initialMode);
   const mode = routedMode === undefined ? localMode : routedMode;
   const setMode = onModeChange ?? setLocalMode;
@@ -425,7 +409,6 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
     setAuto(!!result.auto?.enabled);
     setAutoError(typeof result.auto?.last_error === "string" ? result.auto.last_error : "");
     setCapabilities(result.capabilities || []);
-    setGemini(result.gemini || null);
     setWorkerRequired(
       !!result.workerRequired || result.workerEnabled === false,
     );
@@ -738,7 +721,6 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
           {(expanded ? runs : runs.slice(-1)).map((run) => {
             const isCurrentRun = current?.id === run.id;
             const runEvents = isCurrentRun ? events : [];
-            const activeRequests = isCurrentRun ? runRequests : [];
             const activeJobs = isCurrentRun ? runJobs : [];
             const steps = deriveSearchSteps(run, runEvents);
             const compactRows = isCurrentRun ? compactJobsForRun(run, activeJobs) : [];

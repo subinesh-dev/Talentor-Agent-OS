@@ -14,13 +14,26 @@ type DashboardMetric = {
   value: number;
   detail: string;
   Icon: typeof Briefcase;
+  onClick?: () => void;
 };
 
 export function DashboardMetrics({ metrics, label }: { metrics: DashboardMetric[]; label: string }) {
   return (
     <div className={"job-counts" + (metrics.length === 4 ? " job-counts-four" : "")} role="group" aria-label={label}>
-      {metrics.map(({ label, value, detail, Icon }) => (
-        <section className="metric job-count" key={label}>
+      {metrics.map(({ label, value, detail, Icon, onClick }) => (
+        <section
+          className={"metric job-count" + (onClick ? " is-clickable" : "")}
+          key={label}
+          role={onClick ? "button" : undefined}
+          tabIndex={onClick ? 0 : undefined}
+          onClick={onClick}
+          onKeyDown={onClick ? (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onClick();
+            }
+          } : undefined}
+        >
           <div>
             <span>{label}</span>
             <Icon size={21} aria-hidden="true" />
@@ -63,7 +76,13 @@ export function ActivityChart({
   </section>;
 }
 
-export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics | null}) {
+export function DiscoveryDashboard({
+  initialMetrics,
+  onNavigate,
+}: {
+  initialMetrics?: Metrics | null;
+  onNavigate?: (stage: "Leads" | "Pitch" | "Jobs") => void;
+}) {
   const [metrics, setMetrics] = useState<Metrics | null>(initialMetrics ?? null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -78,9 +97,9 @@ export function DiscoveryDashboard({initialMetrics}: {initialMetrics?: Metrics |
   return <div className="dashboard-charts jobs-dashboard-charts">
     {error && <p className="error" role="alert">{error}</p>}
     <DashboardMetrics label="Job counts" metrics={[
-        {label:"Leads", value:totalJobs, detail:"Saved jobs across all stages", Icon:Briefcase},
-        {label:"Pitch", value:metrics.counts.pending, detail:"Awaiting client confirmation", Icon:Clock},
-        {label:"Jobs", value:metrics.counts.confirmed, detail:"Vacancy confirmed", Icon:CheckCircle},
+        {label:"Leads", value:totalJobs, detail:"Saved jobs across all stages", Icon:Briefcase, onClick: onNavigate ? () => onNavigate("Leads") : undefined},
+        {label:"Pitch", value:metrics.counts.pending, detail:"Awaiting client confirmation", Icon:Clock, onClick: onNavigate ? () => onNavigate("Pitch") : undefined},
+        {label:"Jobs", value:metrics.counts.confirmed, detail:"Vacancy confirmed", Icon:CheckCircle, onClick: onNavigate ? () => onNavigate("Jobs") : undefined},
       ]} />
     <section className="panel vacancy-overview" aria-label="Vacancy pipeline">
       <div className="vacancy-heading"><h2>Vacancy pipeline</h2>

@@ -1,4 +1,6 @@
-import { Briefcase, CheckCircle, Clock, UsersThree } from "@phosphor-icons/react";
+import { useEffect, useState } from "react";
+import { CheckCircle, Clock, Robot, UsersThree } from "@phosphor-icons/react";
+import { api } from "./api";
 import { mergePlacementRecords } from "./agent-placements";
 import { ActivityChart, DashboardMetrics } from "./DiscoveryDashboard";
 
@@ -29,15 +31,62 @@ function recentRecordCounts(records: DashboardRecord[], now: Date) {
 export function WorkspaceDashboard({
   workflow,
   records,
+  onNavigate,
 }: {
   workflow: "match" | "candidates";
   records: DashboardRecord[];
+  onNavigate?: (target: string) => void;
 }) {
   const isMatch = workflow === "match";
 
-  const confirmed = records.filter(
-    (record) => record.kind === "job" && record.data.vacancyConfirmed === true,
-  ).length;
+  const confirmedJobs = records.filter(
+    (record) =>
+      record.kind === "job" &&
+      record.data.vacancyConfirmed === true &&
+      !record.data.removedByRecruiter &&
+      !record.data.retiredDiscoveryProvider,
+  );
+  const confirmed = confirmedJobs.length;
+  const confirmedJobKey = JSON.stringify(
+    confirmedJobs.map((job) => job.id).filter((id): id is string => Boolean(id)),
+  );
+  const [rankedCount, setRankedCount] = useState(0);
+  useEffect(() => {
+    if (!isMatch) return;
+    const ids: string[] = JSON.parse(confirmedJobKey);
+    if (!ids.length) {
+      setRankedCount(0);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      let total = 0;
+      for (let offset = 0; offset < ids.length && !cancelled; offset += 4) {
+        const counts = await Promise.all(
+          ids.slice(offset, offset + 4).map(async (id) => {
+            try {
+              const result = await api("/jobs/" + encodeURIComponent(id) + "/agent-match");
+              const linkedIn = typeof result?.linkedInCount === "number" ? result.linkedInCount : 0;
+              const matched =
+                result?.report?.recommendedCount ??
+                (Array.isArray(result?.report?.matches) ? result.report.matches.length : 0);
+              const needsReview =
+                result?.report?.needsReviewCount ??
+                (Array.isArray(result?.report?.needsReview) ? result.report.needsReview.length : 0);
+              return linkedIn + matched + needsReview;
+            } catch {
+              return 0;
+            }
+          }),
+        );
+        total += counts.reduce((sum, n) => sum + n, 0);
+      }
+      if (!cancelled) setRankedCount(total);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isMatch, confirmedJobKey]);
   const candidates = records.filter((record) => record.kind === "candidate");
   const resumes = records.filter((record) => record.kind === "resume");
   const matches = records.filter((record) => record.kind === "match");
@@ -57,14 +106,14 @@ export function WorkspaceDashboard({
   ).length;
   const metrics = isMatch
     ? [
-        { label: "Vacancies", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle },
-        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree },
-        { label: "Placements", detail: "Recorded placements", value: placements.length, Icon: Briefcase },
+        { label: "Vacancies", detail: "Client-confirmed vacancies", value: confirmed, Icon: CheckCircle, onClick: onNavigate ? () => onNavigate("Confirmed jobs") : undefined },
+        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: UsersThree, onClick: onNavigate ? () => onNavigate("Candidates") : undefined },
+        { label: "Rank", detail: `${placements.length} selected to jobs`, value: rankedCount, Icon: Robot, onClick: onNavigate ? () => onNavigate("Agent’s Match") : undefined },
       ]
     : [
-        { label: "Leads", detail: "Sourced candidate leads", value: talentLeadsCount, Icon: UsersThree },
-        { label: "Pitch", detail: "Awaiting candidate outreach", value: talentPitchCount, Icon: Clock },
-        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle },
+        { label: "Leads", detail: "Sourced candidate leads", value: talentLeadsCount, Icon: UsersThree, onClick: onNavigate ? () => onNavigate("leads") : undefined },
+        { label: "Pitch", detail: "Awaiting candidate outreach", value: talentPitchCount, Icon: Clock, onClick: onNavigate ? () => onNavigate("pitch") : undefined },
+        { label: "Talent", detail: "Saved candidate profiles", value: talentSavedCount, Icon: CheckCircle, onClick: onNavigate ? () => onNavigate("talent") : undefined },
       ];
   const charts = isMatch
     ? [

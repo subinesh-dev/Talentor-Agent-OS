@@ -1,0 +1,748 @@
+/* Candidate drawer palette and layout from Talentor's Stitch reference. */
+.modal-backdrop:has(> .modal-linkedin-drawer) {
+  background: rgb(20 24 27 / 40%);
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer {
+  --profile-canvas: #f4f2ee;
+  --profile-surface: #fff;
+  --profile-wash: #f5f5f3;
+  --profile-line: #dce0e5;
+  --profile-ink: #1b1c1a;
+  --profile-muted: #505865;
+  --profile-accent: #0a66c2;
+  --profile-gutter: 24px;
+  --profile-header-offset: 68px;
+  width: min(816px, 100vw);
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--profile-line);
+  border-radius: 0;
+  background: var(--profile-canvas);
+  color: var(--profile-ink);
+  overscroll-behavior: contain;
+  scroll-padding-top: var(--profile-header-offset);
+}
+
+:root[data-theme="dark"] .modal.modal-linkedin-drawer {
+  --profile-canvas: #181d23;
+  --profile-surface: #222932;
+  --profile-wash: #2a3440;
+  --profile-line: #3b4652;
+  --profile-ink: #f4f6f8;
+  --profile-muted: #c2cbd6;
+  --profile-accent: #a8c8ff;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer > header {
+  z-index: 4;
+  gap: 12px;
+  margin: 0;
+  padding: 10px var(--profile-gutter);
+  background: var(--profile-surface);
+  border-bottom: 1px solid var(--profile-line);
+  backdrop-filter: none;
+}
+
+.modal-linkedin-drawer :is(.modal-header-title-wrap, .modal-header-title-wrap > div) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer :is(.modal-header-title-wrap h2, .modal-subtitle) {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .modal-header-title-wrap h2 {
+  flex-shrink: 0;
+  max-width: 100%;
+  color: var(--profile-ink);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 700;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .modal-subtitle {
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.modal-linkedin-drawer .modal-subtitle::before {
+  content: "· ";
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .modal-header-actions .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  margin: 0;
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--profile-line);
+  border-radius: 5px;
+  background: var(--profile-surface);
+  color: var(--profile-muted);
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .modal-header-actions .icon-button:is(:hover, .is-active) {
+  background: var(--profile-wash);
+  color: var(--profile-accent);
+}
+
+.li-header-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #0a66c2;
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.li-profile-stack {
+  display: grid;
+  gap: 8px;
+  max-width: 816px;
+  margin-inline: auto;
+  padding: var(--profile-gutter);
+}
+
+.li-card {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--profile-line);
+  border-radius: 8px;
+  background: var(--profile-surface);
+}
+
+.li-cover-banner {
+  display: block;
+  width: 100%;
+  height: 176px;
+  object-fit: cover;
+  object-position: center 56%;
+  background: #2e5265;
+}
+
+/*! Default cover by Giuseppe Milo, cropped in the drawer, CC BY 2.0.
+   https://commons.wikimedia.org/wiki/File:Manhattan_Skyline_at_sunset_-_New_York.jpg
+   https://creativecommons.org/licenses/by/2.0/ */
+.li-cover-banner.is-default {
+  background: #2e5265 url("./assets/candidate-profile-cover.jpg") center 56% / cover no-repeat;
+}
+
+.li-hero-body {
+  position: relative;
+  padding: 0 var(--profile-gutter) var(--profile-gutter);
+}
+
+.li-avatar-ring {
+  width: 128px;
+  height: 128px;
+  margin: -64px 0 12px;
+  padding: 4px;
+  border-radius: 50%;
+  background: var(--profile-surface);
+  box-sizing: border-box;
+}
+
+.li-avatar-ring .person-avatar-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .list-card-avatar.is-person.li-hero-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  font-size: 34px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-avatar:not(.has-photo) {
+  background: var(--profile-wash);
+  color: var(--profile-muted);
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.li-avatar-ring .open-to-work-dot {
+  inset: auto 7% 7% auto;
+}
+
+.li-hero-grid {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+.li-hero-grid.has-company {
+  grid-template-columns: minmax(0, 2fr) minmax(124px, 1fr);
+}
+
+.li-hero-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0;
+  color: var(--profile-ink);
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-name svg {
+  display: inline-block;
+  flex-shrink: 0;
+  color: var(--profile-muted);
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-headline {
+  margin: 0;
+  color: var(--profile-ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-meta {
+  margin: 3px 0 0;
+  color: var(--profile-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.li-hero-company {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 3px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.li-hero-company .li-structured-badge {
+  width: 32px;
+  height: 32px;
+}
+
+.li-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 15px;
+  border: 1px solid var(--profile-line);
+  border-radius: 999px;
+  color: var(--profile-ink);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+  text-decoration: none;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-actions .li-btn-primary {
+  background: #0a66c2;
+  border-color: #0a66c2;
+  color: #fff;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-actions .li-btn-primary:hover {
+  background: #004e99;
+  border-color: #004e99;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-actions .li-btn-secondary {
+  border-color: var(--profile-accent);
+  color: var(--profile-accent);
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-hero-actions a:not(.li-btn-primary):hover {
+  background: var(--profile-wash);
+}
+
+.li-card-header {
+  padding: 22px var(--profile-gutter) 8px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-card-header h2 {
+  margin: 0;
+  color: var(--profile-ink);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+}
+
+.li-about-copy,
+.li-resume-content {
+  padding: 2px var(--profile-gutter) 20px;
+}
+
+.li-profile-copy {
+  white-space: pre-line;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.li-text-action {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--profile-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.li-text-action:hover {
+  text-decoration: underline;
+}
+
+.li-top-skills-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 var(--profile-gutter) 20px;
+  color: var(--profile-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-top-skills-row a {
+  padding: 3px 10px;
+  border: 1px solid var(--profile-line);
+  border-radius: 999px;
+  background: var(--profile-wash);
+  color: var(--profile-ink);
+  text-decoration: none;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-top-skills-row a:hover {
+  color: var(--profile-accent);
+}
+
+.li-card .li-structured-list {
+  display: block;
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--profile-gutter) 4px;
+}
+
+.li-structured-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--profile-line);
+}
+
+.li-structured-row:last-child {
+  border-bottom: 0;
+}
+
+.li-structured-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--profile-line);
+  border-radius: 5px;
+  background: var(--profile-wash);
+  color: var(--profile-muted);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.li-structured-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+}
+
+.li-structured-content {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-structured-title {
+  margin: 0;
+  color: var(--profile-ink);
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 700;
+}
+
+.li-structured-subtitle,
+.li-structured-meta {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.li-structured-meta {
+  color: var(--profile-muted);
+}
+
+.li-present {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #d5f4e5;
+  color: #005236;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
+.li-text-action.li-contact-toggle {
+  margin-left: 0;
+}
+
+.li-contact-details {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--profile-line);
+}
+
+.li-contact-details > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+}
+
+.li-contact-details dd {
+  margin: 0;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .li-contact-details a {
+  color: var(--profile-accent);
+}
+
+.li-card .li-structured-bullets {
+  display: block;
+  margin: 5px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.li-structured-bullets li + li {
+  margin-top: 4px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer a.li-row-link {
+  justify-self: start;
+  color: var(--profile-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.li-card-footer {
+  border-top: 1px solid var(--profile-line);
+}
+
+.li-card-footer button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px var(--profile-gutter);
+  border: 0;
+  background: transparent;
+  color: var(--profile-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.li-card-footer button:hover {
+  background: var(--profile-wash);
+  color: var(--profile-ink);
+}
+
+.modal-linkedin-drawer :is(a, button):focus-visible {
+  outline: 2px solid var(--profile-accent);
+  outline-offset: 2px;
+}
+
+.li-card-footer button:focus-visible {
+  outline-offset: -3px;
+}
+
+.li-structured-badge:has(> img) {
+  background: #fff;
+  border-color: transparent;
+}
+.li-exp-timeline {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.li-exp-timeline-item {
+  position: relative;
+}
+
+.li-exp-timeline-item::before {
+  content: "";
+  position: absolute;
+  left: -30px;
+  top: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #b6b9be;
+}
+
+.li-exp-timeline-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: -27px;
+  top: 20px;
+  bottom: -20px;
+  width: 2px;
+  background: var(--profile-line);
+}
+
+.li-exp-timeline-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* LinkedIn Job Sidebar Cards */
+.li-job-hero-card {
+  padding: 20px var(--profile-gutter) 22px;
+  display: grid;
+  gap: 8px;
+}
+
+.li-job-company-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.li-job-company-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--profile-ink);
+}
+
+.li-job-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.li-job-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border: 1px solid var(--profile-line);
+  border-radius: 9999px;
+  background: var(--profile-surface);
+  color: var(--profile-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.li-job-pill.is-good {
+  background: #e6f4ea;
+  border-color: #b7dfc2;
+  color: #01754f;
+}
+
+.li-job-pill.is-warn {
+  background: #fef3c7;
+  border-color: #fde68a;
+  color: #92400e;
+}
+
+.li-job-hero-card .li-hero-actions {
+  margin-top: 8px;
+}
+
+.li-job-about-body {
+  padding: 4px var(--profile-gutter) 22px;
+  display: grid;
+  gap: 14px;
+}
+
+.li-job-summary-block {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--profile-ink);
+}
+
+.li-job-req-block h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--profile-ink);
+}
+
+.li-job-description-wrap .candidate-exp-list {
+  display: grid;
+  gap: 0;
+}
+
+.li-job-description-wrap .candidate-exp-role {
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--profile-line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.li-job-description-wrap .candidate-exp-role:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.li-job-details-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin: 0;
+  padding: 4px var(--profile-gutter) 18px;
+}
+
+.li-job-detail-item {
+  display: grid;
+  grid-template-columns: 185px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--profile-line);
+  min-width: 0;
+}
+
+.li-job-detail-item:last-child {
+  border-bottom: 0;
+}
+
+.li-job-detail-item dt {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--profile-muted);
+}
+
+.li-job-detail-item dd {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--profile-ink);
+  overflow-wrap: anywhere;
+}
+
+.li-job-company-card-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 4px var(--profile-gutter) 22px;
+}
+
+.li-job-company-card-lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.li-job-company-card-lead strong {
+  display: block;
+  font-size: 15px;
+  color: var(--profile-ink);
+}
+
+.li-job-company-card-body a.li-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  border: 1px solid var(--profile-accent);
+  border-radius: 9999px;
+  color: var(--profile-accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.li-job-company-card-body a.li-btn-secondary:hover {
+  background: var(--profile-wash);
+}
+
+@media (max-width: 1023px) {
+  :is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer {
+    width: min(100vw, 768px);
+    --profile-gutter: 16px;
+  }
+}
+
+@media (max-width: 600px) {
+  :is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+  :is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .modal-subtitle {
+    display: none;
+  }
+  .li-cover-banner {
+    height: 136px;
+  }
+  .li-avatar-ring {
+    width: 104px;
+    height: 104px;
+    margin-top: -52px;
+  }
+  .li-hero-grid.has-company {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+}

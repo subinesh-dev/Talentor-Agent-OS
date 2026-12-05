@@ -5,8 +5,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ShieldCheck,
-  UsersThree,
-  Briefcase,
   FileText,
   X,
 } from "@phosphor-icons/react";

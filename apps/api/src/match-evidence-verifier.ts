@@ -1,10 +1,18 @@
 import type { CandidateMatchResult, ResumeExcerpt } from "./resume-index.js";
+import {
+  classifyEvidenceStrength,
+  mapEvidenceState,
+  type EvidenceState,
+  type EvidenceStrength,
+} from "./match-evaluation.js";
 
 export type CriterionVerdict = "supported" | "partial" | "not_found" | "unassessable";
 export type VerifiedCriterion = {
   criterion: string;
   priority: "must" | "nice" | "focus";
   verdict: CriterionVerdict;
+  evidenceState?: EvidenceState;
+  evidenceStrength?: EvidenceStrength;
   reason: string;
   evidence: ResumeExcerpt | null;
   score: number | null;
@@ -69,8 +77,7 @@ const danglingTail = /\b(?:and|or|by|to|of|in|for|with|on|at|from|the|using|acro
 const headerBoundary = /\b(?:City\s*,\s*State|Company Name\s*[–-]\s*City\s*,\s*State)\s+/gi;
 
 function normalize(text: string) {
-  const input = process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? text.replace(/\bapis\b/gi, "api").replace(/\bfull[- ]stack engineer\b/gi, "software engineering") : text;
-  return aliases.reduce((value, [pattern, alias]) => value.replace(pattern, alias), input.toLowerCase());
+  return aliases.reduce((value, [pattern, alias]) => value.replace(pattern, alias), text.toLowerCase());
 }
 function terms(text: string) {
   return [...new Set((normalize(text).match(/[\p{L}\d]+/gu) ?? [])
@@ -123,17 +130,7 @@ export function evidencePassages({ page, text }: ResumeExcerpt) {
   return paragraphs
     .flatMap((value) => {
       const sections = value.split(headerBoundary);
-      const sentences = sections.flatMap((section) => {
-        const parts = Array.from(sentence.segment(section), ({ segment }) => segment);
-        if (process.env.TALENTOR_IMMEDIATE_MATCH_DEV !== "true") return parts;
-        const merged: string[] = [];
-        for (const part of parts) {
-          if (merged.length && /\bb\.\s*eng\.\s*$/i.test(merged[merged.length - 1]) && /^\s*software engineering\b/i.test(part)) {
-            merged[merged.length - 1] += part;
-          } else merged.push(part);
-        }
-        return merged;
-      });
+      const sentences = sections.flatMap(section => Array.from(sentence.segment(section), ({ segment }) => segment));
       return lines.length === 1 && sections.length > 1
         ? sentences.flatMap((quote) => quote.split(legacyBulletBoundary))
         : sentences;
@@ -180,7 +177,8 @@ function criterionGroups(text: string) {
     .replace(/\bprompt and context engineering\b/giu, "prompt engineering and context engineering")
     .replace(/\([^)]*\)/gu, (value) => " " + value.slice(1, -1).replace(/\//g, " or ") + " ")
     .replace(/\bsuch as\b/gi, " ")
-    .replace(/\bor\s+(?:(?:a\s+)?related field|similar frameworks?)\b/gi, "");
+    .replace(/,\s+or\s+/gi, " or ")
+    .replace(/\bor\s+(?:(?:a\s+)?related field|similar frameworks?|equivalent(?:\s+experience)?)\b/gi, "");
   return cleaned.split(/,\s*(?:and\s+)?|\s+and\s+/iu)
     .map((group) => group.split(/\s+or\s+|\//iu).map((label) => ({ label: label.trim(), tokens: terms(label) })).filter(({ tokens }) => tokens.length))
     .filter((group) => group.length);
@@ -188,40 +186,43 @@ function criterionGroups(text: string) {
 
 export function verifyCriterion(criterion: CandidateMatchResult["criteria"][number], excerpts: ResumeExcerpt[]): VerifiedCriterion {
   const base = { criterion: criterion.criterion, priority: criterion.priority };
-  const devEvidence = process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true";
-  const input = devEvidence ? base.criterion.replace(/\b(supporting|growing)\s+or\s+(supporting|growing)\b/gi, "$1").replace(/^Experience building backend services using Node\.js, Python \(FastAPI\), or similar frameworks$/i, "Node.js or FastAPI") : base.criterion;
-  const groups = criterionGroups(input);
-  if (!groups.length || !excerpts.length) return { ...base, verdict: "unassessable", score: null,
+  const groups = criterionGroups(base.criterion);
+  if (!groups.length || !excerpts.length) return { ...base, verdict: "unassessable", evidenceState: "unknown", score: null,
     reason: "No readable passage could be evaluated for this requirement.", evidence: null };
 
   const years = duration(base.criterion)[0];
   const requiresCredential = credential.test(base.criterion);
   const fragments = excerpts.flatMap(evidencePassages);
-  const supported = new Map<number, { passage: ResumeExcerpt; label: string; direct: boolean }>();
+  const supported = new Map<number, { passage: ResumeExcerpt; label: string; direct: boolean; strength: EvidenceStrength }>();
   let limited: ResumeExcerpt | null = null;
   let limitedReason = "";
+  let limitedContradicted = false;
+  let limitedStrength: EvidenceStrength = "none";
   for (const passage of fragments) {
     if (!passage.text || instruction.test(passage.text)) continue;
-    const indirectEvidence = indirect.test(passage.text) || /\b(?:no|not|without|never|zero|lacks?|lacking)\b/i.test(passage.text);
-    const direct = requiresCredential ? issued.test(passage.text) || (devEvidence && /\bb\.?\s*eng\.?\s+(?:in\s+)?software engineering\b/i.test(passage.text)) : workAction.test(passage.text);
-    const explicit = direct || (!requiresCredential && experienceClaim.test(passage.text));
+    const strength = classifyEvidenceStrength(passage.text);
+    const hasExplicitNegation = /\b(?:no|not|without|never|zero|lacks?|lacking)\b/i.test(passage.text);
+    const contradicted = strength === "contradicted" || hasExplicitNegation;
+    const indirectEvidence = indirect.test(passage.text) || contradicted;
+    const isGenericBoilerplate = !requiresCredential && strength === "generic_duty" && !/\b(?:led|managed|directed|built|designed|implemented|delivered|launched|architected|achieved|increased|reduced|improved|resolved|automated|scaled)\b/i.test(passage.text);
+    const direct = requiresCredential ? issued.test(passage.text) : workAction.test(passage.text) && !isGenericBoilerplate;
+    const explicit = direct || (!requiresCredential && experienceClaim.test(passage.text) && !isGenericBoilerplate);
     const enoughYears = years === undefined || duration(passage.text).some((value) => value >= years);
     groups.forEach((group, index) => {
       const previous = supported.get(index);
       if (previous && (previous.direct || !direct)) return;
-      const matched = group.find(({ label, tokens }) => {
-        if (devEvidence && /bachelor.s degree in computer science or a related field/i.test(base.criterion)) {
-          return /\b(?:b\.?\s*eng\.?|bachelor(?:'s)?(?: of)? engineering)\s+(?:in\s+)?software engineering\b/i.test(passage.text) || matchesSkill(passage.text, label, tokens, requiresCredential);
-        }
-        return matchesSkill(passage.text, label, tokens, requiresCredential);
-      });
+      const matched = group.find(({ label, tokens }) => matchesSkill(passage.text, label, tokens, requiresCredential));
       if (!matched) return;
       if (explicit && !indirectEvidence && enoughYears) {
-        supported.set(index, { passage, label: modelDeployment.test(matched.label) ? "Model deployment" : matched.label, direct });
+        supported.set(index, { passage, label: modelDeployment.test(matched.label) ? "Model deployment" : matched.label, direct, strength });
       } else if (!limited) {
         limited = passage;
-        limitedReason = indirectEvidence ? "The résumé mentions the criterion in an indirect or negative context."
+        limitedContradicted = contradicted;
+        limitedStrength = strength;
+        limitedReason = contradicted ? "The résumé explicitly contradicts or lacks this requirement."
+          : indirectEvidence ? "The résumé mentions the criterion in an indirect context."
           : !enoughYears ? "The passage does not establish the requested duration."
+          : isGenericBoilerplate ? "The résumé states generic duties without demonstrating personal achievement."
           : "The résumé lists the skill without describing how it was applied.";
       }
     });
@@ -230,24 +231,46 @@ export function verifyCriterion(criterion: CandidateMatchResult["criteria"][numb
   if (supported.size) {
     const complete = supported.size === groups.length;
     const evidence = [...new Map([...supported.values()].map(({ passage }) => [passage.page + ":" + passage.text, passage])).values()];
-    return { ...base, verdict: complete ? "supported" : "partial", score: complete ? 10 : 6,
+    const verdict = complete ? "supported" : "partial";
+    const firstStrength = [...supported.values()][0]?.strength ?? "achievement";
+    return { ...base, verdict, evidenceState: verdict, evidenceStrength: firstStrength, score: complete ? 10 : 6,
       reason: complete
         ? requiresCredential ? "The résumé documents the requested qualification." : "The résumé describes work that demonstrates this criterion."
         : "The résumé documents one or more skills in this requirement. The remaining skills need follow-up.",
       matchedSkills: [...supported.values()].map(({ label }) => label), evidence: evidence[0], ...(evidence.length > 1 ? { citations: evidence } : {}) };
   }
-  if (limited) return { ...base, verdict: "partial", score: 0, reason: limitedReason, evidence: limited };
-  return { ...base, verdict: "not_found", score: 0, reason: "No matching evidence was found in the indexed résumé text.", evidence: null };
+  if (limited) {
+    return {
+      ...base,
+      verdict: "partial",
+      evidenceState: limitedContradicted ? "contradicted" : "partial",
+      evidenceStrength: limitedStrength,
+      score: 0,
+      reason: limitedReason,
+      evidence: limited,
+    };
+  }
+  return { ...base, verdict: "not_found", evidenceState: "unknown", evidenceStrength: "none", score: 0, reason: "No matching evidence was found in the indexed résumé text.", evidence: null };
 }
 
 export function verifyCandidate(candidate: CandidateMatchResult, passages = candidate.excerpts) {
   const criteria = candidate.criteria.map((criterion) =>
     verifyCriterion(criterion, passages));
+  return scoreVerifiedCandidate(candidate, criteria);
+}
+
+export function scoreVerifiedCandidate(candidate: CandidateMatchResult, criteria: VerifiedCriterion[]) {
   const required = criteria.filter(({ priority }) => priority === "must");
   const preferred = criteria.filter(({ priority }) => priority === "nice");
   const supportedRequired = required.filter(({ verdict }) => verdict === "supported").length;
   const supportedPreferred = preferred.filter(({ verdict }) => verdict === "supported").length;
   const partialRequired = required.filter(({ verdict, matchedSkills }) => verdict === "partial" && matchedSkills?.length).length;
+  const unknownCount = criteria.filter((criterion) =>
+    (criterion.evidenceState ?? mapEvidenceState(criterion.verdict, criterion.reason)) === "unknown"
+  ).length;
+  const contradictedCount = criteria.filter((criterion) =>
+    (criterion.evidenceState ?? mapEvidenceState(criterion.verdict, criterion.reason)) === "contradicted"
+  ).length;
   const weight = (criterion: VerifiedCriterion) => criterion.priority === "must" ? 2 : 1;
   const assessed = criteria.filter(({ score }) => score !== null);
   const totalWeight = assessed.reduce((total, criterion) => total + weight(criterion), 0);
@@ -255,7 +278,15 @@ export function verifyCandidate(candidate: CandidateMatchResult, passages = cand
     total + (criterion.score ?? 0) * weight(criterion), 0) / totalWeight) / 10 : null;
   return {
     resumeHash: candidate.resumeHash, fileName: candidate.fileName, candidateName: candidate.candidateName, cvScore,
-    coverage: { supportedRequired, required: required.length, supportedPreferred, preferred: preferred.length, partialRequired },
+    coverage: {
+      supportedRequired,
+      required: required.length,
+      supportedPreferred,
+      preferred: preferred.length,
+      partialRequired,
+      unknownCount,
+      contradictedCount,
+    },
     criteria,
   };
 }

@@ -3,6 +3,7 @@
 .dashboard-charts > .error { grid-column:1 / -1; }
 .job-counts { grid-column:1 / -1; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px; }
 .job-count { margin:0; }
+.job-count.is-clickable { cursor:pointer; }
 .chart-panel { min-width:0; margin:0; padding:28px; }
 .chart-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
 .chart-heading-end { display:flex; align-items:center; gap:14px; flex-wrap:nowrap; justify-content:flex-end; flex-shrink:0; }

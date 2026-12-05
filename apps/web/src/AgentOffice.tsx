@@ -3,7 +3,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { ArrowCounterClockwise, ArrowLeft, ArrowUpRight, CaretDown, Minus, Play, Plus, SlidersHorizontal, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import type { CameraAction, Station } from "./AgentOfficeScene";
-import type { DeskOfficeWork, DiscoveryOfficeWork, RoomSceneSnapshot, WorldCameraMode, WorldController } from "./roving-world/talentor-world.js";
+import type { DeskOfficeWork, DiscoveryOfficeWork, RoomSceneSnapshot, WorldController } from "./roving-world/talentor-world.js";
 import "./agent-office.css";
 
 const Scene = lazy(() => import("./AgentOfficeScene"));
@@ -249,7 +249,6 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
     setSelected(id);
   }
   const [action, setAction] = useState<CameraAction | null>(null);
-  const [touchMode, setTouchMode] = useState<WorldCameraMode>("orbit");
   const logsPanel = useRef<HTMLElement>(null);
   const [sceneState, setSceneState] = useState<"loading" | "ready" | "failed">("loading");
   const [reduced, setReduced] = useState(() => window.matchMedia(motionPreference).matches);
@@ -673,7 +672,7 @@ export function AgentOffice({ onBack, initialAgent = null }: { onBack: () => voi
       <div className="agent-office-stage">
         <SceneBoundary onFailure={() => setSceneState("failed")}>
           <Suspense fallback={<p className="agent-office-fallback">Loading the office…</p>}>
-            <Scene stations={stations} selected={selected} action={action} touchMode={touchMode} logsPanel={logsPanel} reduced={reduced}
+            <Scene stations={stations} selected={selected} action={action} touchMode="orbit" logsPanel={logsPanel} reduced={reduced}
               onSelect={openAgentLogs} onSelectObject={setObjectKey}
               onSceneChange={setRoom} onReady={(controller) => { setWorld(controller); setSceneState("ready"); }} />
           </Suspense>

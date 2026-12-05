@@ -1,18 +1,26 @@
 import {
+  ArrowsDownUp,
   CaretDown,
   CaretLeft,
   CaretRight,
+  CaretUp,
   CheckSquare,
   MagnifyingGlass,
   FileText,
   EnvelopeSimple,
   Phone,
+  SlidersHorizontal,
+  Sparkle,
+  Stack,
+  UserPlus,
+  X,
 } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
 import { api, apiUrl } from "./api";
 import { ResumePreviewCard } from "./CandidateAiSummary";
 import type { TalentStage } from "./workspace-routes";
+import { CandidateSidebarProfile } from "./CandidateSidebarProfile";
 import { PitchContacts } from "./PitchContacts";
 import "./agent-match.css";
 type Row = Record<string, any>;
@@ -234,15 +242,40 @@ export function deriveMatchedJobs(
   return results.slice(0, 3);
 }
 
-export function SkillTagsList({ skills }: { skills: string[] }) {
+export function SkillTagsList({ skills, singleRow = false }: { skills: string[]; singleRow?: boolean }) {
   const [showAll, setShowAll] = useState(false);
-  const limit = 4;
+  const defaultLimit = 4;
+  const [visibleCount, setVisibleCount] = useState(() => Math.min(skills.length, defaultLimit));
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setShowAll(false);
+    setVisibleCount(Math.min(skills.length, defaultLimit));
+  }, [skills, singleRow]);
+
+  useLayoutEffect(() => {
+    if (!singleRow || showAll || visibleCount <= 1) return;
+    const el = containerRef.current;
+    if (!el || el.children.length === 0) return;
+    const firstTop = (el.children[0] as HTMLElement).offsetTop;
+    const wrapped = Array.from(el.children).some(
+      (child) => (child as HTMLElement).offsetTop > firstTop + 2 || el.scrollWidth > el.clientWidth + 1,
+    );
+    if (wrapped) {
+      setVisibleCount((count) => Math.max(1, count - 1));
+    }
+  }, [singleRow, showAll, visibleCount, skills]);
+
+  const limit = singleRow ? visibleCount : defaultLimit;
   const visible = showAll ? skills : skills.slice(0, limit);
   const remaining = skills.length - visible.length;
   return (
-    <div className="candidate-skill-tags">
+    <div
+      ref={containerRef}
+      className={"candidate-skill-tags" + (singleRow && !showAll ? " is-single-row" : "")}
+    >
       {visible.map((skill) => (
-        <span key={skill} className="candidate-skill-tag">{skill}</span>
+        <span key={skill} className="candidate-skill-tag" title={skill}>{skill}</span>
       ))}
       {remaining > 0 && (
         <button
@@ -276,158 +309,42 @@ function extractLinkedInUrl(data: Row | undefined): string | undefined {
   return undefined;
 }
 
-function CandidateProfileDetails({
+export function CandidateResumeProfile({
   name,
-  role,
-  phone,
-  email,
   filename,
   resumeUrl,
-  profileUrl,
   excerpt,
   record,
-  records,
-  isPitched,
-  onOpenMatch,
 }: {
   name: string;
-  role?: string;
-  phone?: unknown;
-  email?: unknown;
   filename: string;
-  resumeUrl?: string;
-  profileUrl?: string;
+  resumeUrl: string;
   excerpt?: string;
-  record?: Row;
-  records?: Row[];
-  isPitched?: boolean;
-  onOpenMatch?: () => void;
+  record: Row;
 }) {
-  void role;
-  void phone;
-  void email;
-  void profileUrl;
-  void records;
-  void isPitched;
-  void onOpenMatch;
-  const candidateId = record?.id as string | undefined;
-  const hasResume = Boolean(resumeUrl);
-  const [details, setDetails] = useState<{ id: string; text: string }>();
+  const candidateId = record.data?.localOnly ? undefined : record.id as string | undefined;
+  const [details, setDetails] = useState<{ id: string; data: Row }>();
   useEffect(() => {
-    if (!candidateId || !hasResume) return;
+    if (!candidateId) return;
     let active = true;
     void api(`/records/${encodeURIComponent(candidateId)}`).then((result) => {
-      if (active && typeof result.data?.experience === "string") {
-        setDetails({ id: candidateId, text: result.data.experience });
-      }
-    }).catch(() => { /* The saved profile remains available if details cannot load. */ });
+      if (active && result.kind === "candidate") setDetails({ id: candidateId, data: result.data });
+    }).catch(() => { /* The résumé and saved candidate data remain available. */ });
     return () => { active = false; };
-  }, [candidateId, hasResume]);
-  const { summary, skills } = parseCandidateProfile(excerpt, record, details?.id === candidateId ? details?.text : undefined);
-  const data = record?.data ?? {};
-  const headline =
-    (typeof data.headline === "string" && data.headline.trim()) ||
-    (typeof data.role === "string" && data.role.trim()) ||
-    summary;
-  const locationText =
-    [data.city, data.state, data.country]
-      .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
-      .join(", ") ||
-    (typeof data.location === "string" ? data.location.trim() : "");
-  const evidence = Array.isArray(data.evidence)
-    ? (data.evidence as Array<{ section?: string; text?: string }>)
-    : [];
-  const sectionTexts = (section: string) =>
-    evidence
-      .filter(
-        (item) =>
-          item?.section?.toLowerCase() === section.toLowerCase() &&
-          typeof item.text === "string" &&
-          Boolean(item.text.trim()),
-      )
-      .map((item) => item.text!.trim());
-  const aboutItems =
-    typeof data.about === "string" && data.about.trim()
-      ? [data.about.trim()]
-      : sectionTexts("About");
-  const experienceItems = sectionTexts("experience").length
-    ? sectionTexts("experience")
-    : typeof data.experience === "string" && data.experience.trim()
-      ? [data.experience.trim()]
-      : [];
-  const educationItems = sectionTexts("education");
-  const projectItems = sectionTexts("projects");
+  }, [candidateId]);
+  const data = { ...record.data, ...(details?.id === candidateId ? details?.data : undefined) };
+  const { summary, skills } = parseCandidateProfile(excerpt, { ...record, data });
 
   return (
-    <div className={"agent-match-evidence candidate-profile-details candidate-details-structured" + (resumeUrl ? " has-resume" : "")} onClick={(event) => event.stopPropagation()}>
-      <div className="candidate-details-main">
-        {skills.length > 0 && (
-          <section className="candidate-detail-section" aria-label="Skills and expertise">
-            <span className="candidate-detail-label">Skills &amp; expertise</span>
-            <SkillTagsList skills={skills} />
-          </section>
-        )}
-        {headline && (
-          <section className="candidate-detail-section" aria-label="Headline">
-            <span className="candidate-detail-label">Headline</span>
-            <p className="agent-ai-summary-copy">{headline}</p>
-          </section>
-        )}
-        {locationText && (
-          <section className="candidate-detail-section" aria-label="Location">
-            <span className="candidate-detail-label">Location</span>
-            <p className="agent-ai-summary-copy">{locationText}</p>
-          </section>
-        )}
-        {aboutItems.length > 0 && (
-          <section className="candidate-detail-section" aria-label="About">
-            <span className="candidate-detail-label">About</span>
-            {aboutItems.map((text, index) => (
-              <p key={index} className="agent-ai-summary-copy">{text}</p>
-            ))}
-          </section>
-        )}
-        {experienceItems.length > 0 && (
-          <section className="candidate-detail-section" aria-label="Experience">
-            <span className="candidate-detail-label">Experience</span>
-            <ul className="candidate-evidence-list">
-              {experienceItems.map((text, index) => (
-                <li key={index}>{text}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {educationItems.length > 0 && (
-          <section className="candidate-detail-section" aria-label="Education">
-            <span className="candidate-detail-label">Education</span>
-            <ul className="candidate-evidence-list">
-              {educationItems.map((text, index) => (
-                <li key={index}>{text}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {projectItems.length > 0 && (
-          <section className="candidate-detail-section" aria-label="Projects">
-            <span className="candidate-detail-label">Projects</span>
-            <ul className="candidate-evidence-list">
-              {projectItems.map((text, index) => (
-                <li key={index}>{text}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
-      {resumeUrl && (
-        <div className="candidate-details-resume">
-          <ResumePreviewCard candidateName={name} fileName={filename} url={resumeUrl} />
-        </div>
-      )}
-    </div>
+    <CandidateSidebarProfile
+      data={{ ...data, name, skills: data.skills || skills, summary: data.summary || summary }}
+      recordId={data.source === "linkedin" ? candidateId : undefined}
+      resume={<ResumePreviewCard candidateName={name} fileName={filename} url={resumeUrl} />}
+    />
   );
 }
 
-function ContactActions({ phone, email }: { phone: unknown; email: unknown }) {
+function ContactActions({ phone, email, profileUrl }: { phone: unknown; email: unknown; profileUrl?: string }) {
   const number =
     typeof phone === "string" ? phone.trim().replace(/[\s().-]/g, "") : "";
   const address = typeof email === "string" ? email.trim() : "";
@@ -447,6 +364,19 @@ function ContactActions({ phone, email }: { phone: unknown; email: unknown }) {
   ];
   return (
     <div className="candidate-contact">
+      {profileUrl && (
+        <a
+          className="candidate-contact-action"
+          href={profileUrl}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open LinkedIn profile"
+          title="Open LinkedIn profile"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <LinkedInIcon size={18} aria-hidden="true" />
+        </a>
+      )}
           {actions.map(({ label, Icon, href }) =>
         href ? (
           <a
@@ -522,18 +452,15 @@ export function LinkedInCandidatesList({
   hasFilters,
   pitchedIds,
   onPitch,
-  records = [],
-  onOpenMatch,
+  onOpen,
 }: {
   candidates: LinkedInCandidate[];
   loaded: boolean;
   hasFilters: boolean;
   pitchedIds?: Set<string>;
   onPitch?: (candidate: PitchCandidate) => void;
-  records?: Row[];
-  onOpenMatch?: () => void;
+  onOpen: (record: { id: string; kind: string; data: Record<string, unknown> }) => void;
 }) {
-  const [expandedId, setExpandedId] = useState("");
   if (!loaded) {
     return (
       <div className="empty" role="status">
@@ -551,7 +478,6 @@ export function LinkedInCandidatesList({
   return (
     <ul className="workspace-record-list" aria-label="LinkedIn candidates">
       {candidates.map((candidate) => {
-        const expanded = expandedId === candidate.source_id;
         const displayName = candidate.profile.name.toUpperCase();
         const skills = Array.isArray(candidate.profile.skills)
           ? candidate.profile.skills.filter((s) => typeof s === "string" && s.trim())
@@ -565,19 +491,23 @@ export function LinkedInCandidatesList({
               .join(" · ")
           : candidate.profile.headline;
 
+        const openProfile = () => onOpen({
+          id: candidate.source_id,
+          kind: "candidate",
+          data: { ...candidate.profile, source: "linkedin" },
+        });
         return (
           <li
             className="workspace-record-row candidate-record-row agent-result-row"
             key={candidate.source_id}
             role="button"
             tabIndex={0}
-            aria-expanded={expanded}
-            aria-label={(expanded ? "Hide details for " : "View details for ") + candidate.profile.name}
-            onClick={() => setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id))}
+            aria-label={"View details for " + candidate.profile.name}
+            onClick={openProfile}
             onKeyDown={(event) => {
               if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                 event.preventDefault();
-                setExpandedId((prev) => (prev === candidate.source_id ? "" : candidate.source_id));
+                openProfile();
               }
             }}
           >
@@ -592,17 +522,8 @@ export function LinkedInCandidatesList({
                 {skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
               </div>
             </div>
-            <a
-              className="candidate-resume-link"
-              href={candidate.profile.sourceUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <LinkedInIcon size={16} /> LinkedIn profile
-            </a>
             <div className="candidate-row-end">
-              <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} />
+              <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} profileUrl={candidate.profile.sourceUrl} />
               {onPitch && (
                 <button
                   type="button"
@@ -625,31 +546,7 @@ export function LinkedInCandidatesList({
                   {pitchedIds?.has(candidate.source_id) ? "Pitched" : "Pitch"}
                 </button>
               )}
-              <CaretDown size={16} className={"candidate-row-caret" + (expanded ? " is-open" : "")} aria-hidden="true" />
             </div>
-            {expanded && (
-              <CandidateProfileDetails
-                name={displayName}
-                role={[candidate.title, candidate.company].filter(Boolean).join(" · ") || candidate.profile.headline}
-                phone={candidate.profile.phone}
-                email={candidate.profile.email}
-                filename=""
-                profileUrl={candidate.profile.sourceUrl}
-                record={{
-                  id: candidate.source_id,
-                  kind: "candidate",
-                  data: {
-                    name: candidate.profile.name,
-                    skills,
-                    summary: candidate.profile.headline || undefined,
-                    location: candidate.profile.location || undefined,
-                  },
-                }}
-                records={records}
-                isPitched={Boolean(pitchedIds?.has(candidate.source_id))}
-                onOpenMatch={onOpenMatch}
-              />
-            )}
           </li>
         );
       })}
@@ -662,7 +559,6 @@ function CandidateList({
   library,
   indexStatus,
   onOpen,
-  onOpenMatch,
   onRefresh,
   showStageTabs = true,
   sourceTab = "talent",
@@ -678,11 +574,77 @@ function CandidateList({
   sourceTab?: TalentStage;
   onSourceTabChange?: (stage: TalentStage) => void;
 }) {
-  const pitchRecords = useMemo(() => records.filter(r => r.kind === "candidate" && r.data?.workflowStage === "pitch")
+  const pitchRecords = useMemo(() => records.filter(r => r.kind === "candidate" && (r.data?.workflowStage === "pitch" || r.data?.inPitch === true))
     .map(r => ({ id: String(r.id), kind: "candidate" as const, data: r.data as Record<string, any> })), [records]);
-  const pitchedIds = useMemo(() => new Set(pitchRecords.map(r => r.id)), [pitchRecords]);
   const [stageError, setStageError] = useState("");
+  const [stageNotice, setStageNotice] = useState("");
   const [movingId, setMovingId] = useState("");
+  const [copyingLeads, setCopyingLeads] = useState(false);
+  const [copyingPitch, setCopyingPitch] = useState(false);
+  async function copyContactLeadsToPitch() {
+    if (copyingPitch) return;
+    setCopyingPitch(true);
+    setStageError("");
+    setStageNotice("");
+    try {
+      let count = 0;
+      try {
+        const result: { updatedCount?: number } = await api("/candidate-records/copy-contact-leads-to-pitch", "POST", {});
+        count = result.updatedCount ?? 0;
+      } catch {
+        const eligible = records.filter((r) => {
+          if (r.kind !== "candidate" || r.data?.workflowStage === "pitch") return false;
+          const hasEmail = typeof r.data?.email === "string" && r.data.email.trim().length > 0;
+          const hasPhone = [r.data?.phone, r.data?.mobile, r.data?.mobileNumber]
+            .some((v) => typeof v === "string" && v.trim().length > 0);
+          return hasEmail || hasPhone;
+        });
+        for (const r of eligible) {
+          if (r.data?.source === "private_drive" || r.data?.workflowStage === "talent" || r.data?.movedToTalent === true) continue;
+          await api(`/candidate-records/${encodeURIComponent(r.id)}/stage`, "PUT", { stage: "pitch" });
+          count += 1;
+        }
+      }
+      await onRefresh?.();
+      setStageNotice(count > 0 ? `Copied ${count} ${count === 1 ? "lead" : "leads"} with contact info to Pitch.` : "No remaining leads with contact info to copy.");
+    } catch (error) {
+      setStageError(error instanceof Error ? error.message : "Could not copy leads to Pitch.");
+    } finally {
+      setCopyingPitch(false);
+    }
+  }
+  async function copyMissingLeadsToTalent() {
+    if (copyingLeads) return;
+    setCopyingLeads(true);
+    setStageError("");
+    setStageNotice("");
+    try {
+      let count = 0;
+      try {
+        const result: { updatedCount?: number } = await api("/candidate-records/copy-leads-to-talent", "POST", {});
+        count = result.updatedCount ?? 0;
+      } catch {
+        const missing = records.filter(
+          (r) =>
+            r.kind === "candidate" &&
+            r.data?.workflowStage !== "pitch" &&
+            r.data?.workflowStage !== "talent" &&
+            r.data?.movedToTalent !== true,
+        );
+        for (const r of missing) {
+          await api(`/candidate-records/${encodeURIComponent(r.id)}/stage`, "PUT", { stage: "pitch" });
+          await api(`/candidate-records/${encodeURIComponent(r.id)}/stage`, "PUT", { stage: "talent" });
+          count += 1;
+        }
+      }
+      await onRefresh?.();
+      setStageNotice(count > 0 ? `Copied ${count} ${count === 1 ? "profile" : "profiles"} to Talent.` : "All leads are already in Talent.");
+    } catch (error) {
+      setStageError(error instanceof Error ? error.message : "Could not copy leads to Talent.");
+    } finally {
+      setCopyingLeads(false);
+    }
+  }
   async function moveCandidate(id: string, stage: "pitch" | "talent") {
     setMovingId(id);
     setStageError("");
@@ -697,11 +659,157 @@ function CandidateList({
     }
   }
   const [query, setQuery] = useState("");
-  const [skill, setSkill] = useState("");
-  const [roleQuery, setRoleQuery] = useState("");
+  const [selectedBatchKey, setSelectedBatchKey] = useState("");
+  const [sortBy, setSortBy] = useState<"recent" | "name_asc" | "name_desc" | "experience_desc">("recent");
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [showFilterDrawer, setShowFilterDrawer] = useState(false);
+  const [locationFilter, setLocationFilter] = useState("");
+  const [skillFilter, setSkillFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
   const [minimumYears, setMinimumYears] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "linkedin" | "resume">("all");
+  const [openToWorkOnly, setOpenToWorkOnly] = useState(false);
+  const [showAiDrawer, setShowAiDrawer] = useState(false);
+  const [aiInput, setAiInput] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiExpanded, setAiExpanded] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiMatchedIds, setAiMatchedIds] = useState<string[] | null>(null);
+  const [aiMatchReasons, setAiMatchReasons] = useState<Record<string, string>>({});
+  const [aiMessages, setAiMessages] = useState<Array<{ id: string; role: "user" | "assistant"; text: string }>>([]);
+  const [sourcingBatches, setSourcingBatches] = useState<{
+    runs: Array<{ id: string; search_key: string; created_at: string }>;
+    candidates: Array<{ source_id: string; search_key?: string }>;
+  }>({ runs: [], candidates: [] });
 
-  const hasFilters = Boolean(skill.trim() || roleQuery.trim() || minimumYears);
+  useEffect(() => {
+    if (!showStageTabs) return;
+    let active = true;
+    api("/talent-sourcing")
+      .then((res: {
+        runs?: Array<{ id: string; search_key: string; created_at: string }>;
+        candidates?: Array<{ source_id: string; search_key?: string }>;
+      }) => {
+        if (!active) return;
+        setSourcingBatches({
+          runs: Array.isArray(res?.runs) ? res.runs : [],
+          candidates: Array.isArray(res?.candidates) ? res.candidates : [],
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [showStageTabs, records.length]);
+
+  const batchSourceIdsByKey = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const item of sourcingBatches.candidates) {
+      if (!item.search_key) continue;
+      let set = map.get(item.search_key);
+      if (!set) {
+        set = new Set();
+        map.set(item.search_key, set);
+      }
+      set.add(item.source_id);
+    }
+    return map;
+  }, [sourcingBatches.candidates]);
+
+  const batchRuns = useMemo(() => {
+    const seen = new Set<string>();
+    return sourcingBatches.runs.filter((run) => {
+      if (!run.search_key || seen.has(run.search_key)) return false;
+      seen.add(run.search_key);
+      return true;
+    });
+  }, [sourcingBatches.runs]);
+
+  const activeDrawerFilterCount = [
+    locationFilter.trim(),
+    skillFilter.trim(),
+    roleFilter.trim(),
+    minimumYears,
+    sourceFilter !== "all" ? sourceFilter : "",
+    openToWorkOnly ? "open" : "",
+  ].filter(Boolean).length;
+  const hasFilters = Boolean(selectedBatchKey || activeDrawerFilterCount > 0 || aiMatchedIds !== null);
+  const clearDrawerFilters = () => {
+    setLocationFilter("");
+    setSkillFilter("");
+    setRoleFilter("");
+    setMinimumYears("");
+    setSourceFilter("all");
+    setOpenToWorkOnly(false);
+  };
+
+  useEffect(() => {
+    if (!showFilterDrawer && !showAiDrawer && !sortMenuOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowFilterDrawer(false);
+        setShowAiDrawer(false);
+        setSortMenuOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showFilterDrawer, showAiDrawer, sortMenuOpen]);
+
+  const availableLocations = useMemo(() => {
+    const locs = new Set<string>();
+    for (const record of records) {
+      if (record.kind !== "candidate") continue;
+      const loc = typeof record.data?.location === "string" ? record.data.location.trim() : "";
+      if (loc) locs.add(loc);
+    }
+    return [...locs].sort((a, b) => a.localeCompare(b));
+  }, [records]);
+
+  async function handleCandidateAiSend(promptText: string) {
+    const trimmed = promptText.trim();
+    if (aiBusy || !trimmed) return;
+    setAiBusy(true);
+    setAiError("");
+    if (/^(?:reset|clear(?:\s+all|\s+filters|\s+ai)?|show\s+all)$/i.test(trimmed)) {
+      setAiMatchedIds(null);
+      setAiMatchReasons({});
+      clearDrawerFilters();
+      setSortBy("recent");
+      setAiMessages(prev => [
+        ...prev,
+        { id: `${Date.now()}-u`, role: "user", text: trimmed },
+        { id: `${Date.now()}-a`, role: "assistant", text: "Cleared AI results and restored the full candidate list." },
+      ]);
+      setAiInput("");
+      setAiBusy(false);
+      return;
+    }
+    try {
+      const result = await api("/candidate-records/ai-search", "POST", {
+        prompt: trimmed,
+        stage: showStageTabs ? sourceTab : "all",
+        history: aiMessages.slice(-8).map(({ role, text }) => ({ role, text })),
+      }) as { reply?: string; matches?: Array<{ id: string; reason: string }> };
+      const matches = Array.isArray(result.matches) ? result.matches : [];
+      setAiMatchedIds(matches.map(m => m.id));
+      const reasons: Record<string, string> = {};
+      for (const m of matches) reasons[m.id] = m.reason;
+      setAiMatchReasons(reasons);
+      setAiMessages(prev => [
+        ...prev,
+        { id: `${Date.now()}-u`, role: "user", text: trimmed },
+        {
+          id: `${Date.now()}-a`,
+          role: "assistant",
+          text: result.reply?.trim() || `Found ${matches.length} matching ${matches.length === 1 ? "candidate" : "candidates"}.`,
+        },
+      ]);
+      setAiInput("");
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "Could not search candidates with Gemini.");
+    } finally {
+      setAiBusy(false);
+    }
+  }
   const search = query.trim();
   const saved = useMemo(() => {
     const resumes = records.filter((record) => record.kind === "resume");
@@ -746,37 +854,65 @@ function CandidateList({
       })
       .filter(({ record, resume, name, role, filename, email, profileUrl, skills, years }) => {
         if (showStageTabs && sourceTab !== "leads") {
-          if (record.data?.workflowStage === "pitch") return false;
           const isApi =
             record.data?.source === "linkedin" ||
             record.data?.source === "linkedin_api" ||
             (!resume && Boolean(profileUrl));
           const movedToTalent =
             record.data?.workflowStage === "talent" || record.data?.movedToTalent === true;
+          if (record.data?.workflowStage === "pitch" && !movedToTalent) return false;
           if (sourceTab === "talent" && isApi && !movedToTalent) return false;
+          if (selectedBatchKey) {
+            const batchIds = batchSourceIdsByKey.get(selectedBatchKey);
+            const sourceId = typeof record.data?.sourceId === "string" ? record.data.sourceId : "";
+            if (!batchIds || (!batchIds.has(String(record.id)) && (!sourceId || !batchIds.has(sourceId)))) {
+              return false;
+            }
+          }
         }
+        if (showStageTabs && sourceTab === "leads" && selectedBatchKey) {
+          const batchIds = batchSourceIdsByKey.get(selectedBatchKey);
+          const sourceId = typeof record.data?.sourceId === "string" ? record.data.sourceId : "";
+          if (!batchIds || (!batchIds.has(String(record.id)) && (!sourceId || !batchIds.has(sourceId)))) {
+            return false;
+          }
+        }
+        const location = typeof record.data?.location === "string" ? record.data.location : "";
+        const isLinkedIn = record.data?.source === "linkedin" || record.data?.source === "linkedin_api" || (!resume && Boolean(profileUrl));
+        if (sourceFilter === "linkedin" && !isLinkedIn) return false;
+        if (sourceFilter === "resume" && isLinkedIn) return false;
+        if (openToWorkOnly && record.data?.openToWork !== true) return false;
+        if (locationFilter.trim() && !location.toLowerCase().includes(locationFilter.trim().toLowerCase())) return false;
+        if (skillFilter.trim() && !skills.some((value) => value.toLowerCase().includes(skillFilter.trim().toLowerCase()))) return false;
+        if (roleFilter.trim() && !role.toLowerCase().includes(roleFilter.trim().toLowerCase())) return false;
+        if (minimumYears && (years === undefined || years < Number(minimumYears))) return false;
+        if (aiMatchedIds !== null && !aiMatchedIds.includes(String(record.id))) return false;
         return (
-          [name, role, filename, email, ...skills].join(" ").toLowerCase().includes(phrase) &&
-          (!skill.trim() || skills.some((value) => value.toLowerCase().includes(skill.trim().toLowerCase()))) &&
-          role.toLowerCase().includes(roleQuery.trim().toLowerCase()) &&
-          (!minimumYears || (years !== undefined && years >= Number(minimumYears)))
+          [name, role, location, filename, email, profileUrl, ...skills].join(" ").toLowerCase().includes(phrase)
         );
       })
       .sort((a, b) => {
-        if (sourceTab === "leads") {
-          const aContact = Number(Boolean(a.record.data?.email || a.record.data?.phone));
-          const bContact = Number(Boolean(b.record.data?.email || b.record.data?.phone));
-          if (bContact !== aContact) return bContact - aContact;
+        if (aiMatchedIds !== null && sortBy === "recent") {
+          const aiIndexA = aiMatchedIds.indexOf(String(a.record.id));
+          const aiIndexB = aiMatchedIds.indexOf(String(b.record.id));
+          if (aiIndexA !== aiIndexB) return aiIndexA - aiIndexB;
+        }
+        if (sortBy === "name_asc") return a.name.localeCompare(b.name) || a.filename.localeCompare(b.filename);
+        if (sortBy === "name_desc") return b.name.localeCompare(a.name) || b.filename.localeCompare(a.filename);
+        if (sortBy === "experience_desc") {
+          const ay = a.years ?? -1;
+          const by = b.years ?? -1;
+          if (by !== ay) return by - ay;
         }
         const timeOf = (r: Row) =>
-          Date.parse(String(r.data?.updatedAt || r.created_at || r.data?.createdAt || "")) || 0;
+          Date.parse(String(r.data?.updatedAt || r.data?.createdAt || r.created_at || r.data?.retrievedAt || r.data?.capturedAt || "")) || 0;
         return (
           timeOf(b.record) - timeOf(a.record) ||
           a.name.localeCompare(b.name) ||
           a.filename.localeCompare(b.filename)
         );
       });
-  }, [records, search, skill, roleQuery, minimumYears, showStageTabs, sourceTab]);
+  }, [records, search, selectedBatchKey, batchSourceIdsByKey, showStageTabs, sourceTab, sortBy, locationFilter, skillFilter, roleFilter, minimumYears, sourceFilter, openToWorkOnly, aiMatchedIds]);
   const shown = saved;
   const { result: indexed, retry } = useLibraryPage<IndexedCandidate>(
     library && !hasFilters && (!showStageTabs || sourceTab === "talent" || sourceTab === "leads"),
@@ -823,6 +959,270 @@ function CandidateList({
     return (
       <section className="panel candidate-records">
         {stageError && <p role="alert" className="error">{stageError}</p>}
+      {stageNotice && <p role="status" className="muted">{stageNotice}</p>}
+      {showFilterDrawer && (
+        <div className="modal-backdrop" onClick={() => setShowFilterDrawer(false)}>
+          <section
+            id="candidate-filter-drawer"
+            className="modal job-details-drawer rank-filter-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="candidate-filter-drawer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header>
+              <div>
+                <h2 id="candidate-filter-drawer-title">Filters</h2>
+                <p className="modal-subtitle">
+                  Showing {shown.length} {shown.length === 1 ? "candidate" : "candidates"}
+                </p>
+              </div>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close filters"
+                  onClick={() => setShowFilterDrawer(false)}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+            <div className="rank-filter-drawer-body">
+              <label className="rank-filter-drawer-field">
+                <span>Location</span>
+                <input
+                  list="candidate-filter-locations"
+                  value={locationFilter}
+                  placeholder="e.g. Singapore, London"
+                  onChange={(event) => setLocationFilter(event.target.value)}
+                />
+                {availableLocations.length > 0 && (
+                  <datalist id="candidate-filter-locations">
+                    {availableLocations.map((loc) => (
+                      <option key={loc} value={loc} />
+                    ))}
+                  </datalist>
+                )}
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Skill</span>
+                <input
+                  value={skillFilter}
+                  placeholder="e.g. Python, SQL"
+                  onChange={(event) => setSkillFilter(event.target.value)}
+                />
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Role</span>
+                <input
+                  value={roleFilter}
+                  placeholder="e.g. Operations Manager"
+                  onChange={(event) => setRoleFilter(event.target.value)}
+                />
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Experience</span>
+                <select
+                  value={minimumYears}
+                  onChange={(event) => setMinimumYears(event.target.value)}
+                >
+                  <option value="">Any</option>
+                  <option value="1">1+ yrs</option>
+                  <option value="3">3+ yrs</option>
+                  <option value="5">5+ yrs</option>
+                  <option value="10">10+ yrs</option>
+                </select>
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Source</span>
+                <select
+                  value={sourceFilter}
+                  onChange={(event) => setSourceFilter(event.target.value as "all" | "linkedin" | "resume")}
+                >
+                  <option value="all">All sources</option>
+                  <option value="linkedin">LinkedIn profiles</option>
+                  <option value="resume">Résumés</option>
+                </select>
+              </label>
+              <label className="rank-filter-drawer-checkbox">
+                <input
+                  type="checkbox"
+                  checked={openToWorkOnly}
+                  onChange={(event) => setOpenToWorkOnly(event.target.checked)}
+                />
+                <span>Open to work only</span>
+              </label>
+              <div className="rank-filter-drawer-actions">
+                {activeDrawerFilterCount > 0 && (
+                  <button type="button" className="secondary" onClick={clearDrawerFilters}>
+                    Clear filters
+                  </button>
+                )}
+                <button type="button" className="primary" onClick={() => setShowFilterDrawer(false)}>
+                  Done
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+      {showAiDrawer && (
+        <div className="modal-backdrop" onClick={() => setShowAiDrawer(false)}>
+          <section
+            id="candidate-ai-drawer"
+            className={"modal job-details-drawer rank-preferences-drawer" + (aiExpanded ? " has-expanded-chat" : "")}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="candidate-ai-drawer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="intake-preferences-header">
+              <div>
+                <h2 id="candidate-ai-drawer-title">AI List Assistant</h2>
+                <p>Showing {shown.length} {shown.length === 1 ? "candidate" : "candidates"}</p>
+              </div>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close AI assistant"
+                  onClick={() => setShowAiDrawer(false)}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+            <div className="intake-preferences-body">
+              <div className="agent-search-summary">
+                <span className="agent-search-section-label">Active view</span>
+                <p>
+                  {aiMatchedIds !== null
+                    ? `AI matched ${shown.length} ${shown.length === 1 ? "candidate" : "candidates"}`
+                    : `Showing all ${shown.length} ${shown.length === 1 ? "candidate" : "candidates"}`}
+                </p>
+                {aiMatchedIds !== null && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setAiMatchedIds(null);
+                      setAiMatchReasons({});
+                    }}
+                  >
+                    Clear AI results
+                  </button>
+                )}
+              </div>
+              {aiMatchedIds !== null && shown.length > 0 && (
+                <section className="intake-preferences-section" aria-label="Matched candidates">
+                  <h3>Matching candidates ({shown.length})</h3>
+                  <ul className="candidate-ai-results-list">
+                    {shown.map(({ record, name, role }) => (
+                      <li key={record.id}>
+                        <button
+                          type="button"
+                          className="candidate-ai-result-card"
+                          onClick={() => {
+                            setShowAiDrawer(false);
+                            onOpen?.(record);
+                          }}
+                        >
+                          <strong>{name}</strong>
+                          {role && <span>{role}</span>}
+                          {aiMatchReasons[String(record.id)] && (
+                            <small>{aiMatchReasons[String(record.id)]}</small>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {!aiExpanded && aiError && <p className="error" role="alert">{aiError}</p>}
+              {!aiExpanded && aiMessages.length > 0 && (
+                <section className="intake-preferences-chat-log" aria-label="AI updates">
+                  {aiMessages.slice(-4).map((entry) => (
+                    <div key={entry.id} className={`intake-preferences-chat-msg is-${entry.role}`}>
+                      <strong>{entry.role === "user" ? "You" : "AI"}</strong>
+                      <span>{entry.text}</span>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </div>
+            {aiExpanded && (
+              <section className="intake-preferences-chat-expanded" aria-label="AI chat">
+                <div className="intake-preferences-chat-expanded-head">
+                  <span>
+                    <Sparkle size={14} weight="fill" aria-hidden="true" /> AI Assistant
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Collapse AI chat"
+                    onClick={() => setAiExpanded(false)}
+                  >
+                    <CaretDown size={16} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="intake-preferences-chat-expanded-body" role="log" aria-label="AI conversation">
+                  {aiMessages.length === 0 ? (
+                    <p className="muted">Ask Gemini to search your full candidate list (for example, "Find airport operations managers in Singapore" or "Candidates with Python and SQL").</p>
+                  ) : (
+                    aiMessages.map((entry) => (
+                      <div key={entry.id} className={`intake-preferences-chat-msg is-${entry.role}`}>
+                        <strong>{entry.role === "user" ? "You" : "AI"}</strong>
+                        <span>{entry.text}</span>
+                      </div>
+                    ))
+                  )}
+                  {aiError && <p className="error" role="alert">{aiError}</p>}
+                </div>
+              </section>
+            )}
+            <footer className="intake-preferences-footer">
+              <button
+                type="button"
+                className="icon-button intake-preferences-chat-toggle"
+                aria-expanded={aiExpanded}
+                aria-label={aiExpanded ? "Collapse AI chat" : "Expand AI chat"}
+                title={aiExpanded ? "Collapse AI chat" : "Expand AI chat"}
+                onClick={() => setAiExpanded((open) => !open)}
+              >
+                {aiExpanded ? <CaretDown size={16} aria-hidden="true" /> : <CaretUp size={16} aria-hidden="true" />}
+              </button>
+              <form
+                className="intake-preferences-chat-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleCandidateAiSend(aiInput);
+                }}
+              >
+                <input
+                  type="text"
+                  aria-label="Chat with AI to sort or filter candidates"
+                  placeholder="Ask AI to sort or filter (e.g. only Singapore candidates)…"
+                  maxLength={16000}
+                  value={aiInput}
+                  disabled={aiBusy}
+                  onChange={(event) => setAiInput(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="primary intake-preferences-chat-send"
+                  disabled={aiBusy || !aiInput.trim()}
+                >
+                  <Sparkle size={15} weight="fill" aria-hidden="true" />
+                  <span>{aiBusy ? "Updating…" : "Ask AI"}</span>
+                </button>
+              </form>
+              <button type="button" className="secondary" onClick={() => setShowAiDrawer(false)}>Done</button>
+            </footer>
+          </section>
+        </div>
+      )}
         <PitchContacts
           records={pitchRecords}
           kind="candidate"
@@ -848,54 +1248,388 @@ function CandidateList({
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
-          {showStageTabs && <div className="candidate-filters" role="group" aria-label="Candidate filters">
-              <label className="candidate-filter-field">
-                <span className="sr-only">Skill</span>
-                <input
-                  value={skill}
-                  placeholder="Skill"
-                  onChange={(event) => setSkill(event.target.value)}
-                />
-              </label>
-              <label className="candidate-filter-field">
-                <span className="sr-only">Role</span>
-                <input
-                  value={roleQuery}
-                  placeholder="Role"
-                  onChange={(event) => setRoleQuery(event.target.value)}
-                />
-              </label>
-              <label className="candidate-filter-field">
-                <span className="sr-only">Experience</span>
-                <select
-                  value={minimumYears}
-                  onChange={(event) => setMinimumYears(event.target.value)}
-                >
-                  <option value="">Experience: Any</option>
-                  <option value="1">Experience: 1+ yrs</option>
-                  <option value="3">Experience: 3+ yrs</option>
-                  <option value="5">Experience: 5+ yrs</option>
-                  <option value="10">Experience: 10+ yrs</option>
-                </select>
-              </label>
-              {hasFilters && (
-                <button
-                  className="secondary candidate-clear-filters"
-                  type="button"
-                  onClick={() => {
-                    setSkill("");
-                    setRoleQuery("");
-                    setMinimumYears("");
-                  }}
-                >
-                  Clear
-                </button>
-              )}
-            </div>}
+          <div className="candidate-sort-wrap">
+            <button
+              type="button"
+              className={"icon-button candidate-toolbar-icon-btn" + (sortBy !== "recent" ? " is-active" : "")}
+              aria-label="Sort candidates"
+              title="Sort candidates"
+              aria-expanded={sortMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setSortMenuOpen((open) => !open)}
+            >
+              <ArrowsDownUp size={18} aria-hidden="true" />
+            </button>
+            {sortMenuOpen && (
+              <div className="candidate-sort-menu" role="menu" aria-label="Sort candidates">
+                {([
+                  ["recent", "Most recent"],
+                  ["name_asc", "Name (A–Z)"],
+                  ["name_desc", "Name (Z–A)"],
+                  ["experience_desc", "Experience (High–Low)"],
+                ] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={sortBy === value}
+                    className={sortBy === value ? "is-selected" : ""}
+                    onClick={() => {
+                      setSortBy(value);
+                      setSortMenuOpen(false);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className={"icon-button candidate-toolbar-icon-btn" + (activeDrawerFilterCount > 0 ? " is-active" : "")}
+            aria-label="Filter candidates"
+            title="Filter candidates"
+            aria-expanded={showFilterDrawer}
+            aria-controls="candidate-filter-drawer"
+            onClick={() => setShowFilterDrawer(true)}
+          >
+            <SlidersHorizontal size={18} aria-hidden="true" />
+            {activeDrawerFilterCount > 0 && (
+              <span className="candidate-icon-badge">{activeDrawerFilterCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={"icon-button candidate-toolbar-icon-btn" + (aiMatchedIds !== null ? " is-active" : "")}
+            aria-label="AI candidate search"
+            title="AI candidate search"
+            aria-expanded={showAiDrawer}
+            aria-controls="candidate-ai-drawer"
+            onClick={() => setShowAiDrawer(true)}
+          >
+            <Sparkle size={18} weight="fill" aria-hidden="true" />
+            {aiMatchedIds !== null && (
+              <span className="candidate-icon-badge">{shown.length}</span>
+            )}
+          </button>
+          {showStageTabs && (sourceTab === "leads" || sourceTab === "talent") && (
+            <span
+              className={"icon-button candidate-toolbar-icon-btn candidate-batch-icon-wrap" + (selectedBatchKey ? " is-active" : "")}
+              title={selectedBatchKey ? "Filtered by batch" : "Filter by batch"}
+            >
+              <Stack size={18} aria-hidden="true" />
+              <select
+                className="candidate-batch-icon-select"
+                aria-label="Filter by batch"
+                value={selectedBatchKey}
+                onChange={(event) => setSelectedBatchKey(event.target.value)}
+              >
+                <option value="">All batches</option>
+                {batchRuns.map((run, index) => {
+                  const batchNumber = batchRuns.length - index;
+                  const batchCount = batchSourceIdsByKey.get(run.search_key)?.size ?? 0;
+                  return (
+                    <option key={run.id} value={run.search_key}>
+                      Batch {batchNumber} · {new Date(run.created_at).toLocaleDateString()} ({batchCount})
+                    </option>
+                  );
+                })}
+              </select>
+            </span>
+          )}
+          {showStageTabs && sourceTab === "leads" && (
+            <>
+              <button
+                type="button"
+                className="icon-button candidate-toolbar-icon-btn"
+                aria-label="Copy leads with contact info to Pitch"
+                title="Copy leads with contact info to Pitch"
+                disabled={copyingPitch}
+                onClick={() => void copyContactLeadsToPitch()}
+              >
+                <EnvelopeSimple size={18} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="icon-button candidate-toolbar-icon-btn"
+                aria-label="Copy missing to Talent"
+                title="Copy missing to Talent"
+                disabled={copyingLeads}
+                onClick={() => void copyMissingLeadsToTalent()}
+              >
+                <UserPlus size={18} aria-hidden="true" />
+              </button>
+            </>
+          )}
         </div>
       </div>
       {indexStatus}
       {stageError && <p role="alert" className="error">{stageError}</p>}
+      {stageNotice && <p role="status" className="muted">{stageNotice}</p>}
+      {showFilterDrawer && (
+        <div className="modal-backdrop" onClick={() => setShowFilterDrawer(false)}>
+          <section
+            id="candidate-filter-drawer"
+            className="modal job-details-drawer rank-filter-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="candidate-filter-drawer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header>
+              <div>
+                <h2 id="candidate-filter-drawer-title">Filters</h2>
+                <p className="modal-subtitle">
+                  Showing {shown.length} {shown.length === 1 ? "candidate" : "candidates"}
+                </p>
+              </div>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close filters"
+                  onClick={() => setShowFilterDrawer(false)}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+            <div className="rank-filter-drawer-body">
+              <label className="rank-filter-drawer-field">
+                <span>Location</span>
+                <input
+                  list="candidate-filter-locations"
+                  value={locationFilter}
+                  placeholder="e.g. Singapore, London"
+                  onChange={(event) => setLocationFilter(event.target.value)}
+                />
+                {availableLocations.length > 0 && (
+                  <datalist id="candidate-filter-locations">
+                    {availableLocations.map((loc) => (
+                      <option key={loc} value={loc} />
+                    ))}
+                  </datalist>
+                )}
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Skill</span>
+                <input
+                  value={skillFilter}
+                  placeholder="e.g. Python, SQL"
+                  onChange={(event) => setSkillFilter(event.target.value)}
+                />
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Role</span>
+                <input
+                  value={roleFilter}
+                  placeholder="e.g. Operations Manager"
+                  onChange={(event) => setRoleFilter(event.target.value)}
+                />
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Experience</span>
+                <select
+                  value={minimumYears}
+                  onChange={(event) => setMinimumYears(event.target.value)}
+                >
+                  <option value="">Any</option>
+                  <option value="1">1+ yrs</option>
+                  <option value="3">3+ yrs</option>
+                  <option value="5">5+ yrs</option>
+                  <option value="10">10+ yrs</option>
+                </select>
+              </label>
+              <label className="rank-filter-drawer-field">
+                <span>Source</span>
+                <select
+                  value={sourceFilter}
+                  onChange={(event) => setSourceFilter(event.target.value as "all" | "linkedin" | "resume")}
+                >
+                  <option value="all">All sources</option>
+                  <option value="linkedin">LinkedIn profiles</option>
+                  <option value="resume">Résumés</option>
+                </select>
+              </label>
+              <label className="rank-filter-drawer-checkbox">
+                <input
+                  type="checkbox"
+                  checked={openToWorkOnly}
+                  onChange={(event) => setOpenToWorkOnly(event.target.checked)}
+                />
+                <span>Open to work only</span>
+              </label>
+              <div className="rank-filter-drawer-actions">
+                {activeDrawerFilterCount > 0 && (
+                  <button type="button" className="secondary" onClick={clearDrawerFilters}>
+                    Clear filters
+                  </button>
+                )}
+                <button type="button" className="primary" onClick={() => setShowFilterDrawer(false)}>
+                  Done
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+      {showAiDrawer && (
+        <div className="modal-backdrop" onClick={() => setShowAiDrawer(false)}>
+          <section
+            id="candidate-ai-drawer"
+            className={"modal job-details-drawer rank-preferences-drawer" + (aiExpanded ? " has-expanded-chat" : "")}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="candidate-ai-drawer-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="intake-preferences-header">
+              <div>
+                <h2 id="candidate-ai-drawer-title">AI List Assistant</h2>
+                <p>Showing {shown.length} {shown.length === 1 ? "candidate" : "candidates"}</p>
+              </div>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close AI assistant"
+                  onClick={() => setShowAiDrawer(false)}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+            <div className="intake-preferences-body">
+              <div className="agent-search-summary">
+                <span className="agent-search-section-label">Active view</span>
+                <p>
+                  {aiMatchedIds !== null
+                    ? `AI matched ${shown.length} ${shown.length === 1 ? "candidate" : "candidates"}`
+                    : `Showing all ${shown.length} ${shown.length === 1 ? "candidate" : "candidates"}`}
+                </p>
+                {aiMatchedIds !== null && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    style={{ marginTop: 8 }}
+                    onClick={() => {
+                      setAiMatchedIds(null);
+                      setAiMatchReasons({});
+                    }}
+                  >
+                    Clear AI results
+                  </button>
+                )}
+              </div>
+              {aiMatchedIds !== null && shown.length > 0 && (
+                <section className="intake-preferences-section" aria-label="Matched candidates">
+                  <h3>Matching candidates ({shown.length})</h3>
+                  <ul className="candidate-ai-results-list">
+                    {shown.map(({ record, name, role }) => (
+                      <li key={record.id}>
+                        <button
+                          type="button"
+                          className="candidate-ai-result-card"
+                          onClick={() => {
+                            setShowAiDrawer(false);
+                            onOpen?.(record);
+                          }}
+                        >
+                          <strong>{name}</strong>
+                          {role && <span>{role}</span>}
+                          {aiMatchReasons[String(record.id)] && (
+                            <small>{aiMatchReasons[String(record.id)]}</small>
+                          )}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {!aiExpanded && aiError && <p className="error" role="alert">{aiError}</p>}
+              {!aiExpanded && aiMessages.length > 0 && (
+                <section className="intake-preferences-chat-log" aria-label="AI updates">
+                  {aiMessages.slice(-4).map((entry) => (
+                    <div key={entry.id} className={`intake-preferences-chat-msg is-${entry.role}`}>
+                      <strong>{entry.role === "user" ? "You" : "AI"}</strong>
+                      <span>{entry.text}</span>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </div>
+            {aiExpanded && (
+              <section className="intake-preferences-chat-expanded" aria-label="AI chat">
+                <div className="intake-preferences-chat-expanded-head">
+                  <span>
+                    <Sparkle size={14} weight="fill" aria-hidden="true" /> AI Assistant
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Collapse AI chat"
+                    onClick={() => setAiExpanded(false)}
+                  >
+                    <CaretDown size={16} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="intake-preferences-chat-expanded-body" role="log" aria-label="AI conversation">
+                  {aiMessages.length === 0 ? (
+                    <p className="muted">Ask Gemini to search your full candidate list (for example, "Find airport operations managers in Singapore" or "Candidates with Python and SQL").</p>
+                  ) : (
+                    aiMessages.map((entry) => (
+                      <div key={entry.id} className={`intake-preferences-chat-msg is-${entry.role}`}>
+                        <strong>{entry.role === "user" ? "You" : "AI"}</strong>
+                        <span>{entry.text}</span>
+                      </div>
+                    ))
+                  )}
+                  {aiError && <p className="error" role="alert">{aiError}</p>}
+                </div>
+              </section>
+            )}
+            <footer className="intake-preferences-footer">
+              <button
+                type="button"
+                className="icon-button intake-preferences-chat-toggle"
+                aria-expanded={aiExpanded}
+                aria-label={aiExpanded ? "Collapse AI chat" : "Expand AI chat"}
+                title={aiExpanded ? "Collapse AI chat" : "Expand AI chat"}
+                onClick={() => setAiExpanded((open) => !open)}
+              >
+                {aiExpanded ? <CaretDown size={16} aria-hidden="true" /> : <CaretUp size={16} aria-hidden="true" />}
+              </button>
+              <form
+                className="intake-preferences-chat-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleCandidateAiSend(aiInput);
+                }}
+              >
+                <input
+                  type="text"
+                  aria-label="Chat with AI to sort or filter candidates"
+                  placeholder="Ask AI to sort or filter (e.g. only Singapore candidates)…"
+                  maxLength={16000}
+                  value={aiInput}
+                  disabled={aiBusy}
+                  onChange={(event) => setAiInput(event.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="primary intake-preferences-chat-send"
+                  disabled={aiBusy || !aiInput.trim()}
+                >
+                  <Sparkle size={15} weight="fill" aria-hidden="true" />
+                  <span>{aiBusy ? "Updating…" : "Ask AI"}</span>
+                </button>
+              </form>
+              <button type="button" className="secondary" onClick={() => setShowAiDrawer(false)}>Done</button>
+            </footer>
+          </section>
+        </div>
+      )}
       {(() => {
         const visibleRecords = shown;
         const showIndexed = localRows;
@@ -903,7 +1637,7 @@ function CandidateList({
           <>
           {(visibleRecords.length > 0 || showIndexed.length > 0) && (
         <ul className="workspace-record-list" aria-label="Candidates">
-          {visibleRecords.map(({ record, resume, name, role, filename, phone, email, profileUrl, skills, years }) => {
+          {visibleRecords.map(({ record, resume, name, role, phone, email, profileUrl, skills, years }) => {
             const resumeHref = resume ? apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`) : undefined;
             const skillsSummary = [...skills.slice(0, 2), skills.length > 2 ? `+${skills.length - 2} more` : "", years === undefined ? "" : years + "+ years"].filter(Boolean).join(" · ");
             const rawRetrieved = record.data?.retrievedAt || record.data?.updatedAt || record.created_at || record.data?.createdAt;
@@ -927,7 +1661,6 @@ function CandidateList({
                 <div className="list-card-lead">
                   <PersonInitialsAvatar
                     name={name}
-                    sampleFile={filename}
                     photoUrl={typeof record.data.photoUrl === "string" ? record.data.photoUrl : undefined}
                     openToWork={record.data.openToWork === true || record.data.openToWork === "true"}
                   />
@@ -944,14 +1677,9 @@ function CandidateList({
                     onClick={(event) => event.stopPropagation()}>
                     <FileText size={18} aria-hidden="true" /> Resume Link
                   </a>
-                ) : profileUrl ? (
-                  <a className="candidate-resume-link"
-                    href={profileUrl}
-                    target="_blank" rel="noreferrer"
-                    onClick={(event) => event.stopPropagation()}>
-                    <LinkedInIcon size={16} /> LinkedIn profile
-                  </a>
-                ) : <span className="muted">No résumé</span>}
+                ) : !profileUrl ? (
+                  <span className="muted">No résumé</span>
+                ) : null}
                 <div className="candidate-row-end">
                   {retrievedLabel && (
                     <div className="discovery-row-meta">
@@ -959,7 +1687,7 @@ function CandidateList({
                       <strong>{retrievedLabel}</strong>
                     </div>
                   )}
-                  <ContactActions phone={phone} email={email} />
+                  <ContactActions phone={phone} email={email} profileUrl={profileUrl} />
                   {showStageTabs && sourceTab === "leads" && (() => {
                     const isInPitch = record.data?.workflowStage === "pitch";
                     const isInTalent =
@@ -1025,7 +1753,7 @@ function CandidateList({
                 }}
               >
                 <div className="list-card-lead">
-                  <PersonInitialsAvatar name={displayName} sampleFile={candidate.filename} />
+                  <PersonInitialsAvatar name={displayName} />
                   <div className="workspace-record-copy"><strong>{displayName}</strong></div>
                 </div>
                 <a className="candidate-resume-link" href={resumeHref}
@@ -1122,7 +1850,6 @@ function ResumeRecords({
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
-  const [expandedId, setExpandedId] = useState("");
   const search = query.trim();
   const saved = records.filter(
     (record) =>

@@ -1,4 +1,4 @@
-import { SampleCompanyAvatar } from "./AgentAvatar";
+import { EmployerAvatar } from "./AgentAvatar";
 import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
 import { pageLabel } from "./job-page-labels";
@@ -11,7 +11,6 @@ import {
   CaretLeft,
   CaretRight,
   CaretUp,
-  Briefcase,
   CheckSquare,
   MagnifyingGlass,
   Plus,
@@ -25,9 +24,7 @@ import {
   CircleNotch,
   Trash,
   User,
-  PaperPlaneRight,
   PencilSimple,
-  Robot,
 } from "@phosphor-icons/react";
 
 type Props = {
@@ -214,82 +211,10 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
   const [formBoard, setFormBoard] = useState("");
   const [formWindowDays, setFormWindowDays] = useState(30);
   const [formTargetUrl, setFormTargetUrl] = useState("");
-  const [contactActions, setContactActions] = useState<any[]>([]);
-  const [contactError, setContactError] = useState('');
   const descTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [openDetailsJobId, setOpenDetailsJobId] = useState<string | null>(null);
-  const [chats, setChats] = useState<
-    Record<string, Array<{ sender: "agent" | "user"; text: string; time: string }>>
-  >({});
-  const [chatInputs, setChatInputs] = useState<Record<string, string>>({});
-
-  const toggleJobChat = (p: any) => {
-    if (expandedJobId === p.id) {
-      setExpandedJobId(null);
-      return;
-    }
-    setExpandedJobId(p.id);
-    if (!chats[p.id]) {
-      const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      const initialAgentMsg = {
-        sender: "agent" as const,
-        text: `Local verification helper for ${p.data.title} at ${p.data.company}. Use the saved evidence and contact the employer to confirm the vacancy. Drafts are templates for human review; no message is sent.`,
-        time: now,
-      };
-      setChats((prev) => ({ ...prev, [p.id]: [initialAgentMsg] }));
-    }
-  };
-
-  const generateAgentAnswer = (job: any, query: string): string => {
-    const j = job.data || {};
-    if (/outreach|draft|email|message/i.test(query)) return `Draft for human review:\nDear ${j.contactName || "Hiring team"},\nWe saw your posting for ${j.title} at ${j.company}. Is the vacancy still open, and would you consider recruitment support from Talentor?`;
-    return `Saved listing: ${j.title} at ${j.company}.\nLocation: ${j.location || "Not published"}.\nSalary: ${j.salary || "Not published"}.\n${(j.requirements || []).join("\n")}\nThis is a local summary of saved data, not an independent verification. Record the employer’s confirmation in the job details.`;
-  };
-
-  const handleSendChat = (p: any, textToSend?: string) => {
-    const msgText = (textToSend || chatInputs[p.id] || "").trim();
-    if (!msgText) return;
-    const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const userMsg = { sender: "user" as const, text: msgText, time: now };
-
-    setChats((prev) => ({
-      ...prev,
-      [p.id]: [...(prev[p.id] || []), userMsg],
-    }));
-    setChatInputs((prev) => ({ ...prev, [p.id]: "" }));
-
-    setTimeout(() => {
-      const agentReplyText = generateAgentAnswer(p, msgText);
-      const replyTime = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setChats((prev) => ({
-        ...prev,
-        [p.id]: [...(prev[p.id] || []), { sender: "agent" as const, text: agentReplyText, time: replyTime }],
-      }));
-    }, 350);
-  };
-
-  const handleQuickApprove = (p: any) => {
-    if (p.kind === "record") { onRecord?.(p); return; }
-    void act(async () => {
-      await api("/discovery/proposals/" + p.id + "/review", "POST", {
-        decision: "approved",
-        job: p.data,
-      });
-      await saved();
-    });
-  };
-
-  const handleQuickReject = (p: any) => {
-    if (p.kind === "record") { onRecord?.(p); return; }
-    void act(async () => {
-      await api("/discovery/proposals/" + p.id + "/review", "POST", {
-        decision: "rejected",
-      });
-      await saved();
-    });
-  };
 
   useEffect(() => {
     if (descTextareaRef.current) {
@@ -835,7 +760,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                       }}
                     >
                       <div className="discovery-row-lead">
-                        <SampleCompanyAvatar company={p.data.company} logoUrl={p.data.logoUrl ?? p.data.companyLogo} size={68} />
+                        <EmployerAvatar company={p.data.company} logoUrl={p.data.logoUrl ?? p.data.companyLogo} size={68} />
                         <div className="discovery-row-main">
                         <div className="discovery-row-title-line">
                           <strong className="discovery-row-title">

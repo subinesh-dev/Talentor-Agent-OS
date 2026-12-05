@@ -17,7 +17,6 @@ import {
   validateSearchPlan,
   type Planner,
 } from "./discovery-planner.js";
-const active = ["queued", "planning", "running", "waiting"];
 const fail = (message: string, status = 409) =>
   Object.assign(new Error(message), { status });
 async function event(
@@ -106,7 +105,7 @@ export async function enqueueDiscoveryChat(
 export async function discoveryChatTick(
   db: Database,
   planner: Planner = planDiscovery,
-  fetcher = fetchPublicBoard,
+  fetcher: NonNullable<Parameters<typeof discoveryTick>[1]> = fetchPublicBoard,
   targetRunId?: string,
   officeTrace?: import("@langchain/core/runnables").RunnableConfig,
 ) {

@@ -1,7 +1,7 @@
 import { createHash, createSign, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import { audit, type Database, type Sql } from "./db.js";
+import { audit, type Database } from "./db.js";
 import { fingerprint, jobSchema } from "./recruitment.js";
 import { root } from "./config.js";
 import path from "node:path";
@@ -89,8 +89,8 @@ const fail = (message: string, status = 400): never => {
 const idSchema = z
   .string()
   .regex(
-    /^[a-zA-Z0-9_-]{1,100}$/,
-    "IDs must contain only letters, numbers, underscores or hyphens",
+    /^[a-zA-Z0-9_:-]{1,120}$/,
+    "IDs must contain only letters, numbers, colons, underscores or hyphens",
   );
 const url = z
   .url()
@@ -115,7 +115,12 @@ function list(value: unknown) {
         .map((v) => v.trim())
         .filter(Boolean);
 }
-export function validateRecord(kind: string, input: Record<string, unknown>) {
+export function validateRecord(
+  kind: string,
+  input: Record<string, unknown>,
+  mode: "import" | "edit" = "import",
+) {
+  const isEdit = mode === "edit";
   const d: Record<string, any> = {};
   const tab =
     Object.keys(kinds).find((t) => kinds[t] === kind) ||
@@ -128,7 +133,7 @@ export function validateRecord(kind: string, input: Record<string, unknown>) {
   idSchema.parse(d.id);
   for (const key of ["clientId", "jobId", "candidateId", "resumeId"])
     if (d[key]) idSchema.parse(d[key]);
-  for (const [key, value] of Object.entries(d))
+  for (const value of Object.values(d))
     if (typeof value === "string" && value.length > 30000)
       fail("Field exceeds size limit");
   for (const key of [
@@ -142,10 +147,11 @@ export function validateRecord(kind: string, input: Record<string, unknown>) {
     if (d[key]) z.email().parse(d[key]);
   if (kind === "job") {
     d.requirements = list(d.requirements);
-    Object.assign(d, jobSchema.parse(d));
+    if (!isEdit) Object.assign(d, jobSchema.parse(d));
     d.vacancyConfirmed = bool(d.vacancyConfirmed);
     d.serviceAgreed = bool(d.serviceAgreed);
     if (
+      !isEdit &&
       (d.vacancyConfirmed || d.serviceAgreed) &&
       String(d.confirmationNotes || "").length < 10
     )
@@ -158,7 +164,7 @@ export function validateRecord(kind: string, input: Record<string, unknown>) {
   if (kind === "candidate") {
     if (d.email) z.email().parse(d.email);
     d.consent = bool(d.consent);
-    if (!d.consent) fail("Candidate consent must be recorded before import");
+    if (!isEdit && !d.consent) fail("Candidate consent must be recorded before import");
     d.skills = list(d.skills);
     d.classification = "confidential";
     d.status = d.status || "Needs recruiter review";
@@ -173,6 +179,7 @@ export function validateRecord(kind: string, input: Record<string, unknown>) {
       ? "Published evidence — recruiter review required"
       : "Missing evidence";
     if (
+      !isEdit &&
       (d.contactEmail ||
         d.contactPhone ||
         d.contactName ||
@@ -192,9 +199,10 @@ export async function saveRecords(
   expectedVersion?: number,
 ) {
   if (entries.length > 2000) fail("Maximum 2,000 records per import");
+  const mode = expectedVersion !== undefined && source === "dashboard" ? "edit" : "import";
   const rows = entries.map((e) => ({
     kind: e.kind,
-    data: validateRecord(e.kind, e.data),
+    data: validateRecord(e.kind, e.data, mode),
   }));
   const ids = new Set<string>();
   for (const r of rows) {

@@ -272,6 +272,11 @@ details.discovery-api-section > summary::-webkit-details-marker {
 details.discovery-api-section:not([open]) > summary {
   margin-bottom: 0;
 }
+details.discovery-api-section + details.discovery-api-section {
+  margin-top: 14px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
 .discovery-api-title-btn {
   display: inline-flex;
   align-items: center;

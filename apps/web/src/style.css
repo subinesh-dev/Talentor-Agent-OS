@@ -627,6 +627,10 @@ tbody tr:last-child td {
   align-items: center;
   gap: 10px;
 }
+.candidate-record-row > .candidate-row-end {
+  grid-column: -2 / -1;
+  justify-self: end;
+}
 .candidate-view-details-btn {
   display: inline-flex;
   align-items: center;
@@ -1470,12 +1474,295 @@ a:focus-visible {
 }
 .candidate-sidebar-photo {
   flex: 0 0 auto;
-  padding-top: 8px;
+  padding-top: 2px;
 }
 .list-card-avatar.is-person.candidate-sidebar-avatar {
-  width: 172px;
-  height: 172px;
-  font-size: 2.75rem;
+  width: 148px;
+  height: 148px;
+  font-size: 2.5rem;
+}
+.candidate-sidebar-redesigned {
+  display: grid;
+  gap: 20px;
+}
+.candidate-sidebar-profile-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+.candidate-sidebar-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.candidate-sidebar-name {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.candidate-sidebar-location {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.candidate-sidebar-headline {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.candidate-sidebar-meta-row {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
+}
+.candidate-sidebar-meta-row > p {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+.candidate-sidebar-sections {
+  display: grid;
+  gap: 16px;
+}
+.candidate-sidebar-section {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line, #eff2ed);
+}
+.candidate-sidebar-section-title {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.candidate-sidebar-section-body {
+  width: 100%;
+  min-width: 0;
+}
+.modal.modal-linkedin-drawer {
+  background: #F4F2EE;
+  padding: 0 0 32px;
+}
+.modal.modal-linkedin-drawer > header {
+  padding: 12px 24px;
+  margin-bottom: 0;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E0DFDC;
+}
+.modal-header-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.li-header-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: #0A66C2;
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.li-profile-stack {
+  display: grid;
+  gap: 8px;
+  padding: 16px 20px 0;
+}
+.li-card {
+  background: #FFFFFF;
+  border: 1px solid #E0DFDC;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.li-cover-banner {
+  height: 112px;
+  background: linear-gradient(120deg, #1b365d 0%, #2c5282 48%, #4a7c9b 100%);
+}
+.li-hero-body {
+  padding: 0 24px 20px;
+}
+.li-avatar-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-top: -56px;
+  margin-bottom: 12px;
+  position: relative;
+  z-index: 1;
+}
+.li-avatar-ring {
+  border-radius: 9999px;
+  border: 4px solid #FFFFFF;
+  background: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+.list-card-avatar.is-person.li-hero-avatar {
+  width: 112px;
+  height: 112px;
+  border-radius: 9999px;
+  font-size: 2.1rem;
+}
+.li-hero-info {
+  display: grid;
+  gap: 6px;
+}
+.li-hero-name {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  color: #1B1C1A;
+}
+.li-hero-headline {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: #1B1C1A;
+}
+.li-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #5E646C;
+}
+.li-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.li-btn-primary,
+.li-btn-secondary,
+.li-btn-tertiary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 16px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.li-btn-primary {
+  background: #0A66C2;
+  color: #FFFFFF;
+  border: 1px solid #0A66C2;
+}
+.li-btn-primary:hover {
+  background: #004E99;
+}
+.li-btn-secondary {
+  background: #FFFFFF;
+  color: #0A66C2;
+  border: 1px solid #0A66C2;
+}
+.li-btn-secondary:hover {
+  background: #EBF4FD;
+}
+.li-btn-tertiary {
+  background: #FFFFFF;
+  color: #414752;
+  border: 1px solid #727783;
+}
+.li-btn-tertiary:hover {
+  background: #F0EEEA;
+}
+.li-section-card {
+  padding: 20px 24px;
+  display: grid;
+  gap: 12px;
+}
+.li-card-header h2 {
+  margin: 0;
+  font-size: 19px;
+  line-height: 24px;
+  font-weight: 700;
+  color: #1B1C1A;
+}
+.li-skills-card .li-card-header {
+  padding: 20px 24px 8px;
+}
+.li-card-body {
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #1B1C1A;
+}
+.li-top-skills-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #EAE8E4;
+}
+.li-top-skills-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #414752;
+}
+.li-skills-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 24px;
+}
+.li-skills-list li {
+  padding: 12px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1B1C1A;
+  border-bottom: 1px solid #EAE8E4;
+}
+.li-skills-list li:last-child {
+  border-bottom: 0;
+}
+.li-card-footer {
+  border-top: 1px solid #EAE8E4;
+}
+.li-card-footer button {
+  width: 100%;
+  padding: 12px 24px;
+  border: 0;
+  background: transparent;
+  color: #414752;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.li-card-footer button:hover {
+  background: #F5F3EF;
+}
+@media (max-width: 640px) {
+  .li-profile-stack {
+    padding: 12px;
+  }
+  .li-hero-body,
+  .li-section-card {
+    padding-inline: 16px;
+  }
+  .li-skills-card .li-card-header,
+  .li-skills-list {
+    padding-inline: 16px;
+  }
 }
 .candidate-sidebar-intro dd {
   text-align: justify;
@@ -1527,10 +1814,17 @@ a:focus-visible {
 }
 .candidate-exp-bullets {
   margin: 4px 0 0;
-  padding-left: 18px;
-  display: grid;
-  gap: 4px;
+  padding-left: 20px;
+  display: block;
+  list-style: disc;
+  list-style-position: outside;
   text-align: justify;
+}
+.candidate-exp-bullets li {
+  display: list-item;
+}
+.candidate-exp-bullets li + li {
+  margin-top: 4px;
 }
 .modal .notice {
   display: block;

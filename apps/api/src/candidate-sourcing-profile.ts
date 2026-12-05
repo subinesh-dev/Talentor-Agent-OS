@@ -7,8 +7,17 @@ export const profileLanguageOptions = [
 ] as const;
 const profileLanguageAliases: Partial<Record<typeof profileLanguageOptions[number], readonly string[]>> = {
   Chinese: ["Mandarin"],
+  French: ["Français"],
   "Bahasa Indonesia": ["Indonesian"],
 };
+
+export function matchesProfileLanguage(expected: string, actual: string) {
+  const equal = (left: string, right: string) => left.localeCompare(right, undefined, { sensitivity: "base" }) === 0;
+  return equal(expected, actual) || profileLanguageOptions.some(language => {
+    const names = [language, ...(profileLanguageAliases[language] ?? [])];
+    return names.some(name => equal(name, expected)) && names.some(name => equal(name, actual));
+  });
+}
 
 const seniorityLevelOptions = ["100", "110", "120", "130", "200", "210", "220", "300", "310", "320"] as const;
 const functionOptions = Array.from({ length: 26 }, (_, index) => String(index + 1));
@@ -46,6 +55,7 @@ export type CandidateSearchPreferences = Partial<Omit<
   "maxProfiles" | "seniorityLevel" | "function" | "industry" | "yearsOfExperience" | "yearsAtCompany"
 >> & {
   location?: string;
+  experience?: string;
   languages?: string[];
   frenchFromEvidence?: boolean;
   seniorityLevel?: number[];
@@ -54,6 +64,23 @@ export type CandidateSearchPreferences = Partial<Omit<
   yearsOfExperience?: number[];
   yearsAtCompany?: number[];
 };
+
+type CandidateProfileEntry = {
+  title: string;
+  subtitle?: string;
+  dates?: string;
+  location?: string;
+  description?: string;
+  details?: string[];
+  logoUrl?: string;
+  url?: string;
+  current?: boolean;
+};
+
+const profileSectionNames = [
+  "experience", "education", "projects", "certifications", "courses", "publications",
+  "volunteering", "receivedRecommendations", "skills", "patents", "honorsAndAwards", "causes",
+] as const;
 
 export type CandidateProfile = {
   sourceId: string;
@@ -68,6 +95,12 @@ export type CandidateProfile = {
   phone?: string;
   phoneType?: string;
   photoUrl?: string;
+  coverPhotoUrl?: string;
+  about?: string;
+  profileSections?: Partial<Record<typeof profileSectionNames[number], CandidateProfileEntry[]>>;
+  followers?: number;
+  connections?: number;
+  verified?: boolean;
   openToWork: boolean | null;
   skills: string[];
   languages?: { name: string; proficiency: string }[];
@@ -84,17 +117,84 @@ function safeHttpsPhoto(value: unknown): string | undefined {
     : value && typeof value === "object" && typeof (value as Record<string, unknown>).url === "string"
       ? String((value as Record<string, unknown>).url).trim()
       : "";
-  if (!raw || raw.length > 500) return undefined;
+  if (!raw || raw.length > 2048) return undefined;
   const parsed = URL.parse(raw);
   return parsed && parsed.protocol === "https:" && !parsed.username && !parsed.password
     ? parsed.href
     : undefined;
 }
 
-export const frenchRequirement = "French language proficiency";
+function profileEntryDate(value: unknown): string {
+  if (typeof value === "number") return Number.isInteger(value) && value > 1900 && value < 2200 ? String(value) : "";
+  if (!value || typeof value !== "object") return boundedText(value, 50);
+  const { month, year } = value as Record<string, unknown>;
+  const yearText = profileEntryDate(year);
+  if (!yearText) return "";
+  const monthNumber = Number(month);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return [months[monthNumber - 1] || boundedText(month, 12), yearText].filter(Boolean).join(" ");
+}
 
-export function isFrenchRequirement(value: string) {
-  return /\b(?:french\s+(?:language|proficiency|fluency|speaking|speaker)|french[- ]speaking|(?:fluency|fluent|proficiency|proficient)\s+(?:in\s+)?french)\b/i.test(value);
+function profileEntry(section: typeof profileSectionNames[number], value: unknown): CandidateProfileEntry[] {
+  if (typeof value === "string") {
+    const title = boundedText(value, 400);
+    return title ? [{ title }] : [];
+  }
+  if (!value || typeof value !== "object") return [];
+  const item = value as Record<string, unknown>;
+  const entity = [item.company, item.school, item.organization, item.issuer]
+    .find((field): field is Record<string, unknown> => !!field && typeof field === "object");
+  const firstText = (...fields: unknown[]) => fields.map((field) => boundedText(field, 400)).find(Boolean);
+  const company = firstText(item.companyName, item.company, item.organizationName, item.organization, entity?.name, entity?.companyName);
+  const school = firstText(item.schoolName, item.school, entity?.name, entity?.schoolName);
+  const issuer = firstText(item.issuer, item.authority, item.issuingOrganization, company);
+  const degree = firstText(item.degree, item.degreeName);
+  const field = firstText(item.fieldOfStudy, item.field);
+  const title = section === "education"
+    ? school || firstText(item.name, item.title, degree)
+    : firstText(item.title, item.position, item.jobTitle, item.name, item.skill, item.courseName, item.recommenderName, item.role);
+  if (!title) return [];
+
+  const subtitle = section === "education"
+    ? [degree === title ? "" : degree, field].filter(Boolean).join(", ")
+    : [section === "certifications" ? issuer : company || firstText(item.subtitle, item.occupation, item.relationship, item.associatedWith, item.publisher),
+        firstText(item.employmentType, item.jobType)].filter(Boolean).join(" · ");
+  const period = (item.dateRange ?? item.timePeriod) as Record<string, unknown> | undefined;
+  const start = profileEntryDate(item.startDate ?? item.startsAt ?? item.start ?? period?.start ?? item.issueDate ?? item.issuedOn ?? item.date);
+  const end = profileEntryDate(item.endDate ?? item.endsAt ?? item.end ?? period?.end ?? item.expirationDate);
+  const dateLabel = firstText(item.dateRange, item.dateText, item.dates);
+  const current = item.isCurrent === true || item.current === true || /\b(?:present|current)$/i.test(end || dateLabel || "");
+  const range = start && (end || current) ? `${start} – ${end || "Present"}` : start || end;
+  const dates = dateLabel || range;
+  const description = [item.description, item.text, item.summary, item.recommendation]
+    .map((field) => boundedText(field, 5000)).find(Boolean);
+  const details = [
+    firstText(item.duration),
+    firstText(item.locationType, item.workplaceType),
+    firstText(item.activities, item.activitiesAndSocieties),
+    firstText(item.grade),
+    firstText(item.credentialId, item.licenseNumber, item.number),
+    typeof item.endorsementCount === "number" && item.endorsementCount > 0
+      ? `${item.endorsementCount} ${item.endorsementCount === 1 ? "endorsement" : "endorsements"}`
+      : "",
+  ].filter((detail): detail is string => Boolean(detail));
+  const logoUrl = [
+    item.logoUrl, item.logo, item.companyLogo, item.companyLogoUrl, item.schoolLogo, item.schoolLogoUrl,
+    item.organizationLogo, item.organizationLogoUrl, item.issuerLogo, item.imageUrl, item.image,
+    entity?.logoUrl, entity?.logo, entity?.imageUrl, entity?.image,
+  ].map(safeHttpsPhoto).find(Boolean);
+  const url = [item.credentialUrl, item.projectUrl, item.publicationUrl, item.url].map(safeHttpsPhoto).find(Boolean);
+  return [{
+    title,
+    ...(subtitle ? { subtitle } : {}),
+    ...(dates ? { dates } : {}),
+    ...(firstText(item.location) ? { location: firstText(item.location) } : {}),
+    ...(description ? { description } : {}),
+    ...(details.length ? { details } : {}),
+    ...(logoUrl ? { logoUrl } : {}),
+    ...(url ? { url } : {}),
+    ...(current ? { current } : {}),
+  }];
 }
 
 export function normalizeLinkedInProfileUrl(value: unknown): string | undefined {
@@ -341,7 +441,7 @@ export function buildCandidateSearch(
     preferences.yearsOfExperience,
     job.yearsOfExperience,
     5,
-  ) ?? experienceBands([
+  ) ?? experienceBands([preferences.experience ?? ""]) ?? experienceBands([
     ...textValues(job.experience),
     ...textValues(job.description),
     ...textValues(job.requirements),
@@ -434,9 +534,15 @@ export function normalizeLinkedInCandidate(value: unknown): CandidateProfile | n
     const name = boundedText(raw.name, 100);
     return name ? [{ name, proficiency: boundedText(raw.proficiency, 100) }] : [];
   }) : [];
-  const photoUrl = safeHttpsPhoto(
-    row.profilePicture ?? row.profilePicUrl ?? row.photoUrl ?? row.pictureUrl ?? row.avatarUrl ?? row.photo ?? row.imageUrl ?? row.img,
-  );
+  const photoUrl = [row.photo, row.profilePicture, row.profilePicUrl, row.photoUrl, row.pictureUrl, row.avatarUrl, row.imageUrl, row.img]
+    .map(safeHttpsPhoto).find(Boolean);
+  const coverPhotoUrl = [row.coverPhoto, row.coverPhotoUrl, row.backgroundPhoto, row.backgroundImageUrl, row.bannerUrl]
+    .map(safeHttpsPhoto).find(Boolean);
+  const profileSections = Object.fromEntries(profileSectionNames.flatMap((section) => {
+    const items = row[section];
+    const entries = Array.isArray(items) ? items.flatMap((item) => profileEntry(section, item)) : [];
+    return entries.length ? [[section, entries]] : [];
+  }));
   const city = boundedText(row.city, 100);
   const state = boundedText(row.state, 100);
   const country = boundedText(row.country, 100);
@@ -445,11 +551,17 @@ export function normalizeLinkedInCandidate(value: unknown): CandidateProfile | n
     sourceUrl,
     name,
     headline: boundedText(row.headline, 300),
-    location: [city, state, country].filter(Boolean).join(", "),
+    location: [city, state, country].filter(Boolean).join(", ") || boundedText(row.location, 300),
     ...(city ? { city } : {}),
     ...(state ? { state } : {}),
     ...(country ? { country } : {}),
     ...(photoUrl ? { photoUrl } : {}),
+    ...(coverPhotoUrl ? { coverPhotoUrl } : {}),
+    ...(about ? { about } : {}),
+    ...(Object.keys(profileSections).length ? { profileSections } : {}),
+    ...(typeof row.followers === "number" && row.followers >= 0 ? { followers: row.followers } : {}),
+    ...(typeof row.connections === "number" && row.connections >= 0 ? { connections: row.connections } : {}),
+    ...(row.verified === true || row.verified === "true" ? { verified: true } : {}),
     openToWork: flag,
     skills,
     languages,

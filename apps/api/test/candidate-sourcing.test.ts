@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openDb, migrate } from "../src/db.js";
-import { candidateSearchSettings, enqueueCandidateSearches, formatMindcaseHttpError, initializeCandidateSourcing, processCandidateSearch, queueCandidatePhoneLookup, saveAutoCandidateSearch } from "../src/candidate-sourcing.js";
+import { candidateSearchSettings, enqueueCandidateSearches, formatMindcaseHttpError, initializeCandidateSourcing, previewAutoCandidateSearch, processCandidateSearch, queueCandidatePhoneLookup, readRetainedCandidateDetails, saveAutoCandidateSearch, suggestIntakeFilters } from "../src/candidate-sourcing.js";
 
 test("Mindcase HTTP errors retain validation fields and request IDs", () => {
   const body = JSON.stringify({
@@ -34,9 +34,10 @@ test("candidate search settings allow a missing or variable location", () => {
 test("Dev auto intake stops after email and phone lookup needs a manual request", async (t) => {
   const db = await openDb(true);
   t.after(() => db.close());
-  const env = ["VERCEL_ENV", "MINDCASE_API_KEY", "TALENTOR_LINKEDIN_SOURCING_DEV"] as const;
+  const env = ["VERCEL_ENV", "MINDCASE_API_KEY", "TALENTOR_LINKEDIN_SOURCING_DEV", "GEMINI_API_KEY"] as const;
   const before = env.map(key => process.env[key]);
   delete process.env.VERCEL_ENV;
+  delete process.env.GEMINI_API_KEY;
   process.env.MINDCASE_API_KEY = "test-only";
   process.env.TALENTOR_LINKEDIN_SOURCING_DEV = "true";
   t.after(() => env.forEach((key, index) => {
@@ -50,8 +51,8 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
   await db.query("INSERT INTO records(id,kind,data) VALUES($1,'job',$2)", [
     jobId, JSON.stringify({title:"Operations Manager", vacancyConfirmed:true}),
   ]);
-  const settings = candidateSearchSettings.parse({ enabled: true, title: "Operations Manager" });
-  const { runId } = await saveAutoCandidateSearch(db, jobId, settings);
+  const settings = candidateSearchSettings.parse({ enabled: true, title: "Operations Manager", includeEmail: true });
+  const { runId } = await saveAutoCandidateSearch(db, jobId, settings, true);
   assert.ok(runId);
   const emailUrl = "https://www.linkedin.com/in/work-email";
   const noContactUrl = "https://www.linkedin.com/in/missing-contact";
@@ -63,9 +64,25 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
     requests.push(pathname);
     if (pathname === "/v1/data/linkedin/profiles/run") {
       assert.equal(params.maxProfiles, 25);
-      return Response.json({status:"completed", data:[
+      return Response.json({job_id:"retained-profile-run",status:"completed", data:[
         {profileUrl: emailUrl, profileId:"email", firstName:"Email"},
-        {profileUrl: noContactUrl, profileId:"missing", firstName:"Missing"},
+        {
+          profileUrl: noContactUrl, profileId:"missing", firstName:"Missing",
+          about: "Leads infrastructure delivery.",
+          coverPhoto: "https://media.example.test/cover.jpg",
+          experience: [{
+            title: "Operations Manager", company: "Example Airport", companyLogo: "https://media.example.test/airport.jpg",
+            startDate: { year: 2022, month: 4 }, endDate: "Present", description: "Manage terminal operations.",
+          }],
+          education: [{
+            school: "Example University", degree: "MBA", schoolLogo: { url: "https://media.example.test/university.jpg" },
+          }],
+          certifications: [{
+            name: "Operations Management", authority: "Example Institute", credentialUrl: "https://example.test/credential",
+          }],
+          courses: [{ name: "Project Management" }],
+          languages: [{ name: "French", proficiency: "Professional working proficiency" }],
+        },
         {profileUrl: existingPhoneUrl, profileId:"saved", firstName:"Saved"},
       ]});
     }
@@ -94,11 +111,33 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
   const { data } = (await db.query("SELECT data FROM records WHERE id='missing'")).rows[0];
   assert.equal(data.phone, "+14155550101");
   assert.equal(data.workflowStage, "talent");
+  assert.equal(data.about, "Leads infrastructure delivery.");
+  assert.equal(data.coverPhotoUrl, "https://media.example.test/cover.jpg");
+  assert.deepEqual(data.profileSections.experience[0], {
+    title: "Operations Manager", subtitle: "Example Airport", logoUrl: "https://media.example.test/airport.jpg",
+    dates: "Apr 2022 – Present", current: true, description: "Manage terminal operations.",
+  });
+  assert.deepEqual(data.profileSections.education[0], {
+    title: "Example University", subtitle: "MBA", logoUrl: "https://media.example.test/university.jpg",
+  });
+  assert.equal(data.profileSections.certifications[0].url, "https://example.test/credential");
+  assert.equal(data.profileSections.courses[0].title, "Project Management");
+  assert.deepEqual(data.languages, [{ name: "French", proficiency: "Professional working proficiency" }]);
+  await db.query("UPDATE candidate_sourcing_results SET profile=profile - 'profileSections' WHERE source_id='missing'");
+  const retained = await readRetainedCandidateDetails(db, "missing", async (input, init) => {
+    assert.equal(new URL(String(input)).pathname, "/v1/jobs/retained-profile-run/results");
+    assert.equal(init?.method, "GET");
+    return Response.json({status:"completed", data:[
+      {profileUrl: emailUrl, firstName:"Wrong candidate"},
+      {profileUrl: noContactUrl, firstName:"Missing", education:[{school:"Example University",schoolLogo:"https://media.example.test/university.jpg"}]},
+    ]});
+  });
+  assert.equal(retained?.profileSections?.education?.[0]?.logoUrl, "https://media.example.test/university.jpg");
   const run = (await db.query("SELECT status,diagnostics FROM candidate_sourcing_runs WHERE id=$1", [runId])).rows[0];
   assert.equal(run.status, "completed");
   assert.equal(run.diagnostics.activity.phones.response.job_id, "manual-phone-run");
 
-  const vfsJob = "drive-job:1WpDhOqPp82gCo7litrsOYvZA83nu7mR7";
+  const vfsJob = "drive-job:new-visa-operations-test";
   await db.query("INSERT INTO records(id,kind,data) VALUES($1,'job',$2)", [vfsJob, JSON.stringify({
     title: "Manager - Operations", vacancyConfirmed: true, experience: "5–7 years",
     description: "Manage a visa application unit, customer service, and staff.",
@@ -107,9 +146,31 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
   await db.query("INSERT INTO job_match_scorecards(job_id,revision,criteria) VALUES($1,1,$2)", [vfsJob, JSON.stringify({
     mustHaves: [], niceToHaves: ["French language proficiency"],
   })]);
-  const vfsSettings = candidateSearchSettings.parse({ enabled: true, title: "Manager - Operations", language: "French" });
+  process.env.GEMINI_API_KEY = "test-only";
+  let suggestionCalls = 0;
+  const fetchSuggestions: typeof fetch = async (_input, init) => {
+    suggestionCalls++;
+    const request = JSON.parse(String(init?.body));
+    assert.match(request.contents[0].parts[0].text, /Manage a visa application unit/);
+    return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+      searchQuery: "", location: "Singapore", experience: "5–7 years", language: "English, French",
+      relatedJobTitles: ["Immigration Manager", "Service Delivery Manager"],
+      targetCompanies: ["VFS Global", "TLScontact"],
+    }) }] } }] });
+  };
+  const suggested = await suggestIntakeFilters(db, vfsJob, fetchSuggestions);
+  assert.equal(suggested.language, "");
+  assert.deepEqual(await suggestIntakeFilters(db, vfsJob, fetchSuggestions), suggested);
+  assert.equal(suggestionCalls, 1);
+  delete process.env.GEMINI_API_KEY;
+  const vfsSettings = candidateSearchSettings.parse({ ...suggested, enabled: true, title: "Manager - Operations", language: "French" });
+  const preview = await previewAutoCandidateSearch(db, vfsJob, vfsSettings);
+  assert.equal(preview.method, "POST");
+  assert.match(preview.endpoint, /linkedin\/profiles\/run/);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM candidate_sourcing_runs WHERE job_id=$1", [vfsJob])).rows[0].count, 0);
   const vfsRun = await saveAutoCandidateSearch(db, vfsJob, vfsSettings, true);
   assert.ok(vfsRun.runId);
+  assert.deepEqual(preview.body?.params, (await db.query("SELECT params FROM candidate_sourcing_runs WHERE id=$1", [vfsRun.runId])).rows[0].params);
   const vfsCalls: string[] = [];
   const vfsFetcher: typeof fetch = async (input, init) => {
     const path = new URL(String(input)).pathname;
@@ -153,11 +214,12 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
     ["nice", "supported"], ["nice", "not_found"], ["nice", "partial"],
   ]);
   const adjusted = await saveAutoCandidateSearch(db, vfsJob, {
-    ...vfsSettings, relatedJobTitles: ["Centre Manager"], targetCompanies: ["BLS International"], includeEmail: true,
+    ...vfsSettings, relatedJobTitles: ["Centre Manager"], targetCompanies: ["BLS International"], includeEmail: true, experience: "1–2 years",
   }, true);
   const adjustedParams = (await db.query("SELECT params FROM candidate_sourcing_runs WHERE id=$1", [adjusted.runId])).rows[0].params;
   assert.deepEqual(adjustedParams.currentJobTitles, ["Manager - Operations", "Centre Manager"]);
   assert.deepEqual(adjustedParams.currentCompanies, ["BLS International"]);
+  assert.deepEqual(adjustedParams.yearsOfExperience, ["2"]);
   const options = [
     { email: true, mobile: false, id: adjusted.runId },
     { email: false, mobile: true, id: undefined },
@@ -201,7 +263,8 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
   const db = await openDb(true);
   t.after(() => db.close());
   await migrate(db);
-  const oldEnv = { VERCEL_ENV: process.env.VERCEL_ENV, MINDCASE_API_KEY: process.env.MINDCASE_API_KEY };
+  const oldEnv = { VERCEL_ENV: process.env.VERCEL_ENV, MINDCASE_API_KEY: process.env.MINDCASE_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+  delete process.env.GEMINI_API_KEY;
   process.env.VERCEL_ENV = "production";
   process.env.MINDCASE_API_KEY = "test-only";
   t.after(() => {

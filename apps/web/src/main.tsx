@@ -1,6 +1,6 @@
 
 import { TalentSourcing } from "./TalentSourcing";
-import { AgentAvatar, PersonInitialsAvatar, SampleCompanyAvatar } from "./AgentAvatar";
+import { EmployerAvatar } from "./AgentAvatar";
 import {
   JobSourceButton,
   RecruiterContactButtons,
@@ -13,7 +13,6 @@ import {
   SquaresFour,
   Briefcase,
   UsersThree,
-  ListChecks,
   CheckSquare,
   ArrowRight,
   Plus,
@@ -21,12 +20,9 @@ import {
   List,
   X,
   SidebarSimple,
+  ArrowClockwise,
   ArrowSquareOut,
   Globe,
-  Pause,
-  Play,
-  Clock,
-  WarningCircle,
   CheckCircle,
   SignOut,
   Robot,
@@ -38,21 +34,21 @@ import {
   Database,
   GearSix,
   Palette,
+  User,
 } from "@phosphor-icons/react";
 import "./style.css";
 import "./theme.css";
 import { ThemeControl } from "./theme";
 import { SearchWorkspace, ClientPortal } from "./SearchWorkspace";
 import { RecordEditor } from "./OperationalControls";
-import { cleanHtmlText } from "./utils";
 import { ApiError, api, apiUrl } from "./api";
 import { WorkspaceSignIn } from "./WorkspaceSignIn";
 import { PublicJobSources } from "./PublicJobSources";
-import { CandidateRecords } from "./CandidateRecords";
+import { CandidateResumeProfile, CandidateRecords } from "./CandidateRecords";
+import { CandidateSidebarProfile, candidateProfileLocation, candidateProfileUrl } from "./CandidateSidebarProfile";
+import { JobSidebarProfile } from "./JobSidebarProfile";
 import { MatchRecords } from "./MatchRecords";
 import { AgentMatch } from "./AgentMatch";
-import { JobPostsPage } from "./RecruitmentPostPreview";
-import { JobPostComposer } from "./JobPostComposer";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
 import { PitchContacts } from "./PitchContacts";
 import { pageLabel } from "./job-page-labels";
@@ -70,6 +66,7 @@ import "./index.css";
 import "./redesign.css";
 import "./workflow-refinements.css";
 import "./themes.css";
+import "./linkedin-sidebar.css";
 type Row = Record<string, any>;
 const workflowInfo = {
   jobs: { label: "Vacancies", summary: "Track discovered jobs, client confirmations, and sourcing activity." },
@@ -86,13 +83,6 @@ type Workspace = {
   connections: Row;
   limits: Row;
 };
-const primaryNav = [
-  ["Dashboard", SquaresFour],
-  ["Agent Team", UsersThree],
-  ["Job Discovery", MagnifyingGlass],
-  ["Recruitment", Briefcase],
-  ["Search Mandate", FileText],
-] as const;
 
 const label = (s: string) =>
   s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
@@ -116,12 +106,16 @@ function Modal({
   title,
   subtitle,
   actions,
+  headerLead,
+  className = "",
   close,
   children,
 }: {
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  headerLead?: React.ReactNode;
+  className?: string;
   close: () => void;
   children: React.ReactNode;
 }) {
@@ -160,16 +154,19 @@ function Modal({
     <div className="modal-backdrop" onClick={close}>
       <section
         ref={ref}
-        className="modal"
+        className={className ? `modal ${className}` : "modal"}
         role="dialog"
         aria-modal="true"
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
         <header>
-          <div>
-            <h2>{title}</h2>
-            {subtitle && <p className="modal-subtitle">{subtitle}</p>}
+          <div className={headerLead ? "modal-header-title-wrap" : undefined}>
+            {headerLead}
+            <div>
+              <h2>{title}</h2>
+              {subtitle && <p className="modal-subtitle">{subtitle}</p>}
+            </div>
           </div>
           <div className="modal-header-actions">
             {actions}
@@ -438,12 +435,12 @@ function App() {
   const [talentTheme, setTalentTheme] = useState(() => {
     try {
       const saved = localStorage.getItem("talentor.talent.theme");
-      return talentThemeIds.includes(saved ?? "") ? saved! : "aurora";
+      return talentThemeIds.includes(saved ?? "") ? saved! : "sequoia-light";
     } catch {
-      return "aurora";
+      return "sequoia-light";
     }
   });
-  const activeUiStyle = uiThemeGroups.find((g) => g.colors.some((c) => c.id === talentTheme))?.id ?? "glass";
+  const activeUiStyle = uiThemeGroups.find((g) => g.colors.some((c) => c.id === talentTheme))?.id ?? "sequoia";
   const [expandedThemeGroup, setExpandedThemeGroup] = useState<string>(activeUiStyle);
   const [talentThemeOpen, setTalentThemeOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
@@ -702,8 +699,13 @@ function App() {
     );
   const currentTask =
     (selected && data.tasks.find((t) => t.id === selected.id)) || selected;
-  const currentRecord =
-    (selected && data.records.find((r) => r.id === selected.id)) || selected;
+  const savedRecord = selected && data.records.find((r) => r.id === selected.id);
+  const currentRecord = savedRecord?.kind === "candidate"
+    ? { ...savedRecord, data: { ...selected?.data, ...savedRecord.data } }
+    : savedRecord || selected;
+  const recordSourceUrl = currentRecord?.kind === "candidate"
+    ? candidateProfileUrl(currentRecord.data)
+    : candidateProfileUrl({ sourceUrl: currentRecord?.data?.sourceUrl });
   return (
     <div className={"shell" + (collapsed ? " collapsed" : "") + (page === "Dashboard" ? " dashboard-shell" : "")} data-talent-theme={talentTheme !== "slate" ? talentTheme : undefined}>
       {drawer && (
@@ -879,6 +881,30 @@ function App() {
               <button
                 type="button"
                 className="icon-button topbar-settings-btn"
+                aria-label="Hard reload (Ctrl+Shift+R)"
+                title="Hard reload (Ctrl+Shift+R)"
+                onClick={async () => {
+                  try {
+                    if ("caches" in window) {
+                      const keys = await caches.keys();
+                      await Promise.all(keys.map((key) => caches.delete(key)));
+                    }
+                    if ("serviceWorker" in navigator) {
+                      const regs = await navigator.serviceWorker.getRegistrations();
+                      await Promise.all(regs.map((reg) => reg.unregister()));
+                    }
+                    await fetch(window.location.href, { cache: "reload", credentials: "same-origin" }).catch(() => null);
+                  } catch {
+                    // Ignore cache API failures and proceed to reload.
+                  }
+                  window.location.reload();
+                }}
+              >
+                <ArrowClockwise size={20} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="icon-button topbar-settings-btn"
                 title="Agents"
                 aria-label="Agents"
                 onClick={() => {
@@ -1028,10 +1054,24 @@ function App() {
             <SearchWorkspace api={api} user={user} navigate={go} />
           )}
           {page === "Dashboard" && (
-            workflow === "jobs" ? <DiscoveryDashboard initialMetrics={initialMetrics} /> : (
+            workflow === "jobs" ? (
+              <DiscoveryDashboard
+                initialMetrics={initialMetrics}
+                onNavigate={(stage) =>
+                  go(stage === "Leads" ? "Discovered jobs" : stage === "Pitch" ? "In verification" : "Confirmed jobs")
+                }
+              />
+            ) : (
               <WorkspaceDashboard
                 workflow={workflow}
                 records={data.records}
+                onNavigate={(target) => {
+                  if (workflow === "candidates") {
+                    navigate(talentStagePath(target as "leads" | "pitch" | "talent"));
+                  } else {
+                    go(target);
+                  }
+                }}
               />
             )
           )}
@@ -1039,7 +1079,7 @@ function App() {
             <PublicJobSources api={api} saved={refresh} records={data.records} onResults={() => go("Discovered jobs")} routedMode={mode} onModeChange={next => navigate(searchPath("/vacancies/fetch", next))} />
           )}
           {workflow === "candidates" && page === "Talent Intake" && (
-            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} mode={mode} onModeChange={next => navigate(searchPath("/candidate/intake", next))} />
+            <TalentSourcing records={data.records} saved={refresh} onResults={() => go("Candidates")} onOpenCandidate={(record) => { setSelected(record); setModal("record"); }} onOpenJobDetails={(job) => { setSelected(job); setModal("record"); }} mode={mode} onModeChange={next => navigate(searchPath("/candidate/intake", next))} />
           )}
           {page === "Job posts" && (
             <section className="panel separate-app-notice">
@@ -1172,7 +1212,7 @@ function App() {
             ) : null;
             return (
             <>
-              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} /> : workflow === "match" && tab === "Placements" ? (
+              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} onOpenJobDetails={(job) => { setSelected(job); setModal("record"); }} /> : workflow === "match" && tab === "Placements" ? (
                 <section className="panel separate-app-notice">
                   <p>We are going to build this as a separate application, so please wait.</p>
                   <button type="button" className="primary" onClick={() => go("Dashboard")}>
@@ -1587,21 +1627,41 @@ function App() {
       )}
       {modal === "record" && currentRecord && (
         <Modal
+          className={currentRecord.kind === "candidate" || currentRecord.kind === "job" ? "modal-linkedin-drawer" : undefined}
+          headerLead={
+            currentRecord.kind === "candidate" || currentRecord.kind === "job" ? (
+              <span className="li-header-badge" aria-hidden="true">
+                {currentRecord.data.source === "linkedin" || /^https?:\/\/(?:[a-z0-9-]+\.)*linkedin\.com\//i.test(recordSourceUrl)
+                  ? "in"
+                  : currentRecord.kind === "job"
+                    ? <Briefcase size={15} />
+                    : <User size={15} />}
+              </span>
+            ) : undefined
+          }
           title={
+            (currentRecord.kind === "candidate" && currentRecord.data.name) ||
             currentRecord.data.title ||
             currentRecord.data.name ||
             label(currentRecord.kind) + " details"
           }
           subtitle={
             currentRecord.kind === "candidate"
-              ? [currentRecord.data?.city, currentRecord.data?.state, currentRecord.data?.country]
-                  .filter((v): v is string => typeof v === "string" && Boolean(v.trim()))
-                  .join(", ") ||
-                (typeof currentRecord.data?.location === "string"
-                  ? currentRecord.data.location.trim()
-                  : "") ||
-                undefined
-              : undefined
+              ? [
+                  (typeof currentRecord.data.headline === "string" && currentRecord.data.headline.trim()) ||
+                    (typeof currentRecord.data.role === "string" && currentRecord.data.role.trim()),
+                  candidateProfileLocation(currentRecord.data),
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              : currentRecord.kind === "job"
+                ? [
+                    typeof currentRecord.data.company === "string" ? currentRecord.data.company.trim() : "",
+                    typeof currentRecord.data.location === "string" ? currentRecord.data.location.trim() : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
+                : undefined
           }
           actions={
             <>
@@ -1635,19 +1695,18 @@ function App() {
                     <Globe size={20} aria-hidden="true" />
                   </a>
                 )}
-              {typeof currentRecord.data?.sourceUrl === "string" &&
-                /^https?:\/\//i.test(currentRecord.data.sourceUrl.trim()) && (
-                  <a
-                    className="icon-button"
-                    href={currentRecord.data.sourceUrl.trim()}
-                    target="_blank"
-                    rel="noreferrer"
-                    aria-label="Source URL"
-                    title="Source URL"
-                  >
-                    <ArrowSquareOut size={20} aria-hidden="true" />
-                  </a>
-                )}
+              {recordSourceUrl && (
+                <a
+                  className="icon-button"
+                  href={recordSourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={currentRecord.kind === "candidate" ? "Open source profile" : "Source URL"}
+                  title={currentRecord.kind === "candidate" ? "Open source profile" : "Source URL"}
+                >
+                  <ArrowSquareOut size={20} aria-hidden="true" />
+                </a>
+              )}
               {["job", "client", "candidate", "placement"].includes(
                 selected?.kind,
               ) && !selected?.data?.localOnly && (
@@ -1658,7 +1717,7 @@ function App() {
                   title="Edit record"
                   onClick={async () => {
                     try {
-                      setSelected(await api("/records/" + currentRecord.id));
+                      setSelected(await api("/records/" + encodeURIComponent(currentRecord.id)));
                       setModal("editRecord");
                     } catch (e) {
                       setError((e as Error).message);
@@ -1672,7 +1731,7 @@ function App() {
           }
           close={() => setModal("")}
         >
-          <RecordDetail record={currentRecord} />
+          <RecordDetail record={currentRecord} records={data.records} />
         </Modal>
       )}
     </div>
@@ -1726,7 +1785,7 @@ function RecruitmentTable({
               }}
             >
               <div className="discovery-row-lead">
-                <SampleCompanyAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={68} />
+                <EmployerAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={68} />
                 <div className="discovery-row-main">
                   <div className="discovery-row-title-line">
                     <strong className="discovery-row-title">
@@ -2060,101 +2119,6 @@ type FormattedExperienceRole = {
   bullets: string[];
 };
 
-function CandidateAboutSection({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const limit = 260;
-  const needsToggle = text.length > limit;
-  const shown = needsToggle && !expanded ? text.slice(0, limit).trimEnd() + "…" : text;
-  return (
-    <p className="candidate-about-text">
-      {shown}
-      {needsToggle && (
-        <button
-          type="button"
-          className="candidate-about-toggle"
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? "See less" : "See more"}
-        </button>
-      )}
-    </p>
-  );
-}
-
-function CandidateStructuredSection({
-  candidateId,
-  section,
-  rawItems,
-  initialFormatted,
-}: {
-  candidateId: string;
-  section: "experience" | "projects" | "education" | "about";
-  rawItems: string[];
-  initialFormatted?: FormattedExperienceRole[];
-}) {
-  const [roles, setRoles] = useState<FormattedExperienceRole[] | null>(
-    initialFormatted?.length ? initialFormatted : null,
-  );
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (initialFormatted?.length) {
-      setRoles(initialFormatted);
-      return;
-    }
-    if (!candidateId || !rawItems.length) return;
-    let active = true;
-    setLoading(true);
-    void api(`/candidate-records/${encodeURIComponent(candidateId)}/format-section`, "POST", { section })
-      .then((res: { items?: FormattedExperienceRole[] }) => {
-        if (active && Array.isArray(res?.items) && res.items.length) {
-          setRoles(res.items);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [candidateId, section, rawItems, initialFormatted]);
-
-  if (roles?.length) {
-    return (
-      <div className="candidate-exp-list">
-        {roles.map((role, idx) => (
-          <div className="candidate-exp-role" key={idx}>
-            <strong className="candidate-exp-title">{role.title}</strong>
-            {role.subtitle && <div className="candidate-exp-subtitle">{role.subtitle}</div>}
-            {role.bullets?.length > 0 && (
-              <ul className="candidate-exp-bullets">
-                {role.bullets.map((bullet, bi) => (
-                  <li key={bi}>{bullet}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ))}
-      </div>
-    );
-  }
-
-  return (
-    <>
-      {loading && <p className="muted">Arranging {section}…</p>}
-      {rawItems.length === 1 ? (
-        rawItems[0]
-      ) : (
-        <ul className="record-field-list">
-          {rawItems.map((item, idx) => (
-            <li key={idx}>{item}</li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
 
 function JobDescriptionSection({
   jobId,
@@ -2221,149 +2185,35 @@ function JobDescriptionSection({
   );
 }
 
-function RecordDetail({ record: r }: { record: Row }) {
+function RecordDetail({ record: r, records }: { record: Row; records: Row[] }) {
   const d = r.data ?? {};
   if (r.kind === "candidate") {
-    const headline =
-      (typeof d.headline === "string" && d.headline.trim()) ||
-      (typeof d.role === "string" && d.role.trim()) ||
-      (typeof d.summary === "string" && d.summary.trim()) ||
-      "";
-    const evidence = Array.isArray(d.evidence)
-      ? (d.evidence as Array<{ section?: string; text?: string }>)
-      : [];
-    const sectionItems = (section: string) =>
-      evidence
-        .filter(
-          (item) =>
-            item?.section?.toLowerCase() === section.toLowerCase() &&
-            typeof item.text === "string" &&
-            Boolean(item.text.trim()),
-        )
-        .map((item) => item.text!.trim());
-    const aboutItems =
-      typeof d.about === "string" && d.about.trim()
-        ? [d.about.trim()]
-        : sectionItems("About");
-    const experienceItems = sectionItems("experience").length
-      ? sectionItems("experience")
-      : typeof d.experience === "string" && d.experience.trim()
-        ? [d.experience.trim()]
-        : [];
-    const educationItems = sectionItems("education");
-    const projectItems = sectionItems("projects");
-
-    const initialFormattedExp = Array.isArray(d.formattedExperience)
-      ? (d.formattedExperience as FormattedExperienceRole[])
-      : undefined;
-    const initialFormattedProjects = Array.isArray(d.formattedProjects)
-      ? (d.formattedProjects as FormattedExperienceRole[])
-      : undefined;
-    const initialFormattedEducation = Array.isArray(d.formattedEducation)
-      ? (d.formattedEducation as FormattedExperienceRole[])
-      : undefined;
-    const initialFormattedAbout = Array.isArray(d.formattedAbout)
-      ? (d.formattedAbout as FormattedExperienceRole[])
-      : undefined;
-
-    const topRows: Array<{ label: string; value: React.ReactNode }> = [
-      ...(headline ? [{ label: "Headline", value: headline }] : []),
-      ...(educationItems.length || initialFormattedEducation?.length
-        ? [{
-            label: "Education",
-            value: (
-              <CandidateStructuredSection
-                candidateId={String(r.id)}
-                section="education"
-                rawItems={educationItems}
-                initialFormatted={initialFormattedEducation}
-              />
-            ),
-          }]
-        : []),
-      ...(aboutItems.length || initialFormattedAbout?.length
-        ? [{
-            label: "About",
-            value: (
-              <CandidateStructuredSection
-                candidateId={String(r.id)}
-                section="about"
-                rawItems={aboutItems}
-                initialFormatted={initialFormattedAbout}
-              />
-            ),
-          }]
-        : []),
-    ];
-
-    const bottomRows: Array<{ label: string; value: React.ReactNode }> = [
-      ...(experienceItems.length || initialFormattedExp?.length
-        ? [{
-            label: "Experience",
-            value: (
-              <CandidateStructuredSection
-                candidateId={String(r.id)}
-                section="experience"
-                rawItems={experienceItems}
-                initialFormatted={initialFormattedExp}
-              />
-            ),
-          }]
-        : []),
-      ...(projectItems.length || initialFormattedProjects?.length
-        ? [{
-            label: "Projects",
-            value: (
-              <CandidateStructuredSection
-                candidateId={String(r.id)}
-                section="projects"
-                rawItems={projectItems}
-                initialFormatted={initialFormattedProjects}
-              />
-            ),
-          }]
-        : []),
-    ];
-
-    const candidateName = typeof d.name === "string" ? d.name : "";
-    const candidatePhoto = typeof d.photoUrl === "string" ? d.photoUrl : undefined;
-    const candidateFile = typeof d.filename === "string" ? d.filename : undefined;
-    const candidateOpen = d.openToWork === true || d.openToWork === "true";
-
+    const resume = records.find((record) => record.kind === "resume" &&
+      (record.id === d.resumeId || record.data?.candidateId === r.id));
+    const resumeUrl = resume ? apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`) : d.resumeUrl;
+    if (resumeUrl) {
+      return <CandidateResumeProfile key={r.id} name={d.name || d.title || "Candidate"} filename={resume?.data?.filename || d.filename || "Résumé"} resumeUrl={resumeUrl} record={r} />;
+    }
+    return <CandidateSidebarProfile key={r.id} data={d} recordId={r.id} />;
+  }
+  if (r.kind === "job") {
     return (
-      <>
-        <div className="candidate-sidebar-top">
-          {topRows.length > 0 && (
-            <dl className="candidate-sidebar-intro">
-              {topRows.map(({ label: rowLabel, value }) => (
-                <div key={rowLabel}>
-                  <dt>{rowLabel}</dt>
-                  <dd className="break">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          <div className="candidate-sidebar-photo">
-            <PersonInitialsAvatar
-              name={candidateName}
-              sampleFile={candidateFile}
-              photoUrl={candidatePhoto}
-              openToWork={candidateOpen}
-              className="candidate-sidebar-avatar"
+      <JobSidebarProfile
+        data={d}
+        roleDescription={
+          typeof d.description === "string" && d.description.trim() ? (
+            <JobDescriptionSection
+              jobId={String(r.id)}
+              rawDescription={d.description}
+              initialFormatted={
+                Array.isArray(d.formattedDescription)
+                  ? (d.formattedDescription as FormattedExperienceRole[])
+                  : undefined
+              }
             />
-          </div>
-        </div>
-        {bottomRows.length > 0 && (
-          <dl>
-            {bottomRows.map(({ label: rowLabel, value }) => (
-              <div key={rowLabel}>
-                <dt>{rowLabel}</dt>
-                <dd className="break">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
-      </>
+          ) : null
+        }
+      />
     );
   }
   const excludedKeys = new Set([

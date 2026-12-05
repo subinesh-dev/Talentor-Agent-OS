@@ -1,22 +1,14 @@
 import {assertDiscoveryProvider} from "./discovery-providers.js";
 import { z } from "zod";
-import { tracedDiscoveryFetch, type DiscoveryTrace } from "./discovery-transport.js";
+import type { DiscoveryTrace } from "./discovery-transport.js";
 import { fetchMindcaseJobs, type MindcaseRun } from "./providers/mindcase.js";
 import {
-  greenhouse,
   importJob,
   cleanHtmlText,
   jobSchema,
 } from "./recruitment.js";
 import type { Database } from "./db.js";
 import { recordSourceRequest } from "./discovery-metrics.js";
-import { fetchMantiksCompanyJobs } from "./providers/mantiks/company-jobs.js";
-import { extractPublishedContacts } from "./contact-intelligence.js";
-import { detectAgencyRestrictions } from "./agency-restrictions.js";
-import {
-  extractLinkedInJobId,
-  computeRepostGroupId,
-} from "./job-deduplication.js";
 
 export type Input = {
   provider: "greenhouse" | "lever" | "ashby" | "jsearch" | "serpapi" | "jooble" | "mantiks" | "mindcase";
@@ -102,8 +94,7 @@ export function boardFromJobUrl(value: string): Input | null {
   } catch { return null; }
 }
 export type MantiksGuard = { claim:(id:string, title:string, company:string, sourceUrl?:string)=>Promise<boolean>; remaining?:()=>Promise<number>; received:(id:string,url:string,job:any)=>Promise<void> };
-export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promise<void>, mantiksGuard?: MantiksGuard, maxJobs = 1) {
-  const fetch = tracedDiscoveryFetch(input.trace);
+export async function fetchPublicBoard(input: Input, beforeRequest?: () => Promise<void>) {
   assertDiscoveryProvider(input.provider);
   z.object({
     provider: z.enum(["greenhouse", "lever", "ashby", "mindcase"]),

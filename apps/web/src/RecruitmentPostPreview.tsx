@@ -16,7 +16,6 @@ type Draft = {
   publicLinkConfigured: boolean;
 };
 
-const linkedInPostingDocs = "https://learn.microsoft.com/en-us/linkedin/talent/job-postings/api/overview";
 const jobstreetEmployer = "https://sg.employer.seek.com/";
 const seekIntegrationRequest = "https://sg.employer.seek.com/partners/integration-request/";
 

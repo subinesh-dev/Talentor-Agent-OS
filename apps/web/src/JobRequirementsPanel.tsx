@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, CircleNotch, PaperPlaneRight, Sparkle, X } from "@phosphor-icons/react";
+import { Check, CircleNotch, PaperPlaneRight, Plus, Sparkle, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import "./agent-match.css";
 
@@ -45,8 +45,9 @@ export function buildSearchSummary(
   if (!mustPhrase && !nicePhrase) {
     summary = `Searching for ${rolePhrase}. Add requirements below or ask the AI assistant to define what to look for.`;
   }
-  if (focus.trim()) {
-    summary += ` Search focus: ${focus.trim()}.`;
+  const trimmedFocus = focus.trim();
+  if (trimmedFocus) {
+    summary += ` Search focus: ${trimmedFocus}${/[.!?]$/.test(trimmedFocus) ? "" : "."}`;
   }
   return summary;
 }
@@ -61,16 +62,20 @@ export function JobRequirementsPanel({
   job,
   jobId,
   scorecard,
+  title,
   onSaved,
   targetingBar,
   searchFocus = "",
+  showSearchSummary = true,
 }: {
   job: Job;
   jobId: string;
   scorecard: JobScorecard | null;
+  title?: string;
   onSaved: (updated: JobScorecard) => void;
   targetingBar?: ReactNode;
   searchFocus?: string;
+  showSearchSummary?: boolean;
 }) {
   const [editing, setEditing] = useState<{
     bucket: "mustHaves" | "niceToHaves";
@@ -78,12 +83,17 @@ export function JobRequirementsPanel({
   } | null>(null);
   const [draft, setDraft] = useState("");
   const [editBucket, setEditBucket] = useState<"mustHaves" | "niceToHaves">("mustHaves");
+  const [adding, setAdding] = useState(false);
+  const [newDraft, setNewDraft] = useState("");
+  const [newBucket, setNewBucket] = useState<"mustHaves" | "niceToHaves">("mustHaves");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     setEditing(null);
     setDraft("");
+    setAdding(false);
+    setNewDraft("");
     setError("");
   }, [jobId]);
 
@@ -183,27 +193,115 @@ export function JobRequirementsPanel({
     await saveCriteria(nextMust, nextNice);
   };
 
+  const handleSaveAdd = async () => {
+    const trimmed = newDraft.trim();
+    if (!trimmed) {
+      setError("Enter a requirement before saving.");
+      return;
+    }
+    const nextMust = [...scorecard.criteria.mustHaves];
+    const nextNice = [...scorecard.criteria.niceToHaves];
+    (newBucket === "mustHaves" ? nextMust : nextNice).push(trimmed);
+    if (await saveCriteria(nextMust, nextNice)) {
+      setAdding(false);
+      setNewDraft("");
+    }
+  };
+
   return (
     <div className="agent-req-panel">
-      <div className="agent-search-summary">
+      {showSearchSummary && <div className="agent-search-summary">
         <span className="agent-search-section-label">Candidate search summary</span>
         <p>{buildSearchSummary(job, scorecard, searchFocus)}</p>
-      </div>
-      <p className="muted">
-        {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
-      </p>
+      </div>}
       {targetingBar}
       {error && (
         <p className="error" role="alert">
           {error}
         </p>
       )}
-      {items.length ? (
+      <div className="agent-req-toolbar">
+        <div className="agent-req-toolbar-info">
+          {title && <h3 className="rank-search-criteria-title">{title}</h3>}
+          <p className="muted">
+            {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="secondary agent-req-add-btn"
+          disabled={saving}
+          onClick={() => {
+            setEditing(null);
+            setError("");
+            setAdding(true);
+          }}
+        >
+          <span>Add</span>
+          <Plus size={14} weight="bold" aria-hidden="true" />
+        </button>
+      </div>
+      {(items.length > 0 || adding) ? (
         <div
           className="agent-req-tags"
           role="list"
           aria-label="Job requirements"
         >
+          {adding && (
+            <div className="agent-req-tag-editor" role="listitem">
+              <input
+                type="text"
+                value={newDraft}
+                maxLength={350}
+                disabled={saving}
+                autoFocus
+                placeholder="Add requirement or preference…"
+                aria-label="New requirement or preference"
+                onChange={(event) => setNewDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void handleSaveAdd();
+                  } else if (event.key === "Escape") {
+                    setAdding(false);
+                    setNewDraft("");
+                    setError("");
+                  }
+                }}
+              />
+              <select
+                aria-label="New requirement priority"
+                value={newBucket}
+                disabled={saving}
+                onChange={(event) => setNewBucket(event.target.value as "mustHaves" | "niceToHaves")}
+              >
+                <option value="mustHaves">Required</option>
+                <option value="niceToHaves">Preferred</option>
+              </select>
+              <button
+                type="button"
+                className="primary"
+                disabled={saving}
+                onClick={() => void handleSaveAdd()}
+                aria-label="Save new requirement"
+              >
+                <Check size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={saving}
+                onClick={() => {
+                  setAdding(false);
+                  setNewDraft("");
+                  setError("");
+                }}
+                aria-label="Cancel adding requirement"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {items.map(({ bucket, index, label, text }) => {
             const isEditing =
               editing?.bucket === bucket && editing.index === index;

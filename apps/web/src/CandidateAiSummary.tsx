@@ -91,55 +91,63 @@ export function jobFitSummary({ jobLabel, coverage, criteria, summary }: Pick<Pr
   return `For ${role}, the résumé supports ${supportedRequired} of ${required} required criteria${partialCoverage}.${strengths}${preferred} The candidate needs further review before shortlisting.`;
 }
 
-function verdictTone(score: number): "good" | "warn" | "bad" {
-  if (score >= 8) return "good";
-  if (score >= 3) return "warn";
-  return "bad";
+function radarLabelLines(criterion: string) {
+  const label = criterion.replace(/\s*\([^)]*\)/g, "").trim();
+  if (label.length <= 18) return [label];
+  const wordBoundary = label.lastIndexOf(" ", 18);
+  if (wordBoundary < 0) return [label.slice(0, 17) + "…"];
+  const rest = label.slice(wordBoundary + 1);
+  const secondBoundary = rest.lastIndexOf(" ", 17);
+  const secondLine = rest.length > 18 ? rest.slice(0, secondBoundary >= 9 ? secondBoundary : 17) + "…" : rest;
+  return [label.slice(0, wordBoundary), secondLine];
 }
 
 function CapabilityRadar({ axes }: { axes: SummaryCriterion[] }) {
-  const size = 236;
-  const cx = size / 2;
-  const cy = size / 2 + 4;
-  const radius = 64;
-  const count = Math.max(axes.length, 3);
-  const angleFor = (i: number) => -Math.PI / 2 + (i * 2 * Math.PI) / count;
+  const cx = 205;
+  const cy = 129;
+  const radius = 78;
+  const angleFor = (i: number) => -Math.PI / 2 + (i * 2 * Math.PI) / axes.length;
   const point = (i: number, ratio: number) => {
     const a = angleFor(i);
     return [cx + radius * ratio * Math.cos(a), cy + radius * ratio * Math.sin(a)] as const;
   };
-  const ringPoints = (ratio: number) =>
-    Array.from({ length: count }, (_, i) => point(i, ratio).join(",")).join(" ");
-  const dataPoints = axes.map((axis, i) => point(i, Math.max(0, Math.min(1, (axis.score ?? 0) / 10))));
+  const ringPoints = (ratio: number) => axes.map((_, i) => point(i, ratio).join(",")).join(" ");
+  const dataPoints = axes.map(({ score }, i) => score == null ? null : point(i, Math.max(0, Math.min(1, score / 10))));
+  const measured = dataPoints.filter(p => p !== null);
+  const description = axes.map(({ criterion, score }) =>
+    criterion + ", " + (score == null ? "unassessed" : score + " out of 10")).join(". ");
 
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="ai-radar-svg" role="img" aria-label="Capability profile radar chart">
-      {[0.25, 0.5, 0.75, 1].map((r) => (
+    <svg viewBox="-16 0 442 242" className="ai-radar-svg" role="img" aria-label={"Capability profile radar chart. " + description}>
+      {[0.2, 0.4, 0.6, 0.8, 1].map((r) => (
         <polygon key={r} points={ringPoints(r)} className="ai-radar-ring" />
       ))}
-      {axes.map((_, i) => {
+      {axes.map(({ criterion }, i) => {
         const [x, y] = point(i, 1);
-        return <line key={i} x1={cx} y1={cy} x2={x} y2={y} className="ai-radar-spoke" />;
+        return <line key={criterion + i} x1={cx} y1={cy} x2={x} y2={y} className="ai-radar-spoke" />;
       })}
-      <polygon
-        points={dataPoints.map((p) => p.join(",")).join(" ")}
-        className="ai-radar-area"
-      />
+      {measured.length >= 3 ? (
+        <polygon points={measured.map(p => p.join(",")).join(" ")} className="ai-radar-area" />
+      ) : measured.length === 2 && (
+        <polyline points={measured.map(p => p.join(",")).join(" ")} className="ai-radar-segment" />
+      )}
       {axes.map((axis, i) => {
-        const [dx, dy] = dataPoints[i];
+        const dataPoint = dataPoints[i];
         const a = angleFor(i);
-        const lx = cx + (radius + 22) * Math.cos(a);
-        const ly = cy + (radius + 20) * Math.sin(a);
+        const lx = cx + (radius + 13) * Math.cos(a);
+        const ly = cy + (radius + 17) * Math.sin(a);
         const anchor = Math.abs(Math.cos(a)) < 0.2 ? "middle" : Math.cos(a) > 0 ? "start" : "end";
-        const tone = verdictTone(axis.score ?? 0);
+        const lines = radarLabelLines(axis.criterion);
+        const labelY = ly - (lines.length === 2 ? 13 : 6);
         return (
           <g key={axis.criterion + i}>
-            <circle cx={dx} cy={dy} r={3.2} className={`ai-radar-dot is-${tone}`} />
-            <text x={lx} y={ly - 4} textAnchor={anchor} className="ai-radar-label">
-              {shortAxisLabel(axis.criterion)}
+            <title>{axis.criterion}</title>
+            {dataPoint && <circle cx={dataPoint[0]} cy={dataPoint[1]} r={3.6} className="ai-radar-dot" />}
+            <text x={lx} y={labelY} textAnchor={anchor} className="ai-radar-label">
+              {lines.map((line, index) => <tspan key={index} x={lx} dy={index ? 14 : 0}>{line}</tspan>)}
             </text>
-            <text x={lx} y={ly + 10} textAnchor={anchor} className={`ai-radar-score is-${tone}`}>
-              {axis.score == null ? "—" : axis.score + "/10"}
+            <text x={lx} y={labelY + lines.length * 14} textAnchor={anchor} className="ai-radar-score">
+              {axis.score == null ? "Unassessed" : axis.score + "/10"}
             </text>
           </g>
         );
@@ -237,7 +245,7 @@ export function CandidateAiSummary({
         <div className="agent-ai-subcard">
           <div className="agent-ai-subcard-head">
             <span>Capability profile</span>
-            <small className="muted">First {axes.length} scorecard criteria</small>
+            {axes.length >= 3 && <small className="muted">{axes.length} criteria · Evidence first</small>}
           </div>
           {axes.length >= 3 ? (
             <CapabilityRadar axes={axes} />
@@ -260,7 +268,6 @@ export function CandidateAiSummary({
 
 export function ResumePreviewCard({
   candidateName,
-  fileName,
   url,
 }: {
   candidateName: string;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Briefcase, CaretDown, ChatCircleText, Clock, DeviceMobile, EnvelopeSimple, Globe, ListBullets, MapPin, SlidersHorizontal, Sparkle, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, ArrowRight, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, Clock, Copy, DeviceMobile, EnvelopeSimple, Globe, ListBullets, MapPin, PencilSimple, SlidersHorizontal, Sparkle, TerminalWindow, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import { DiscoveryChat } from "./DiscoveryChat";
 import {
@@ -47,10 +47,10 @@ type AutoFilters = {
   notes?: string;
   relatedJobTitles?: string[];
   targetCompanies?: string[];
+  customParams?: Record<string, unknown> | null;
 };
 type TargetingField = "searchQuery" | "location" | "experience" | "language";
 type AutoSettings = { job_id: string; filters: AutoFilters; enabled: boolean; search_key: string };
-type ProfileOnlyTargeting = { location: string; currentJobTitles: string[]; currentCompanies: string[] };
 type CandidateSearchParams = {
   searchQuery?: string;
   locations?: string[];
@@ -97,6 +97,28 @@ type Run = {
   };
 };
 
+function TerminalCopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="icon-button intake-terminal-copy-btn"
+      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
+      title={copied ? "Copied" : `Copy ${label}`}
+      disabled={!text.trim()}
+      onClick={() => {
+        if (!text.trim()) return;
+        void navigator.clipboard?.writeText(text).then(() => {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1800);
+        }).catch(() => {});
+      }}
+    >
+      {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+    </button>
+  );
+}
+
 function IntakeApiActivity({ run }: { run: Run }) {
   const diagnostics = run.diagnostics;
   const summaries = {
@@ -132,6 +154,20 @@ function IntakeApiActivity({ run }: { run: Run }) {
           : activity?.request || activity?.resultCheck
             ? "In progress"
             : "Waiting";
+        const requestText = activity?.request
+          ? [
+              `${activity.request.method} ${activity.request.endpoint}`,
+              activity.request.body ? JSON.stringify(activity.request.body, null, 2) : "",
+              activity.resultCheck ? `${activity.resultCheck.method} ${activity.resultCheck.endpoint}` : "",
+            ].filter(Boolean).join("\n\n")
+          : phase === "profiles" && run.params
+            ? JSON.stringify({ params: run.params }, null, 2)
+            : "";
+        const responseText = activity?.response
+          ? JSON.stringify(activity.response, null, 2)
+          : hasSummary
+            ? JSON.stringify(summary, null, 2)
+            : "";
         return (
           <div className="intake-step-pair" key={phase}>
             <section className="discovery-terminal" aria-label={`${label} request`}>
@@ -144,7 +180,10 @@ function IntakeApiActivity({ run }: { run: Run }) {
                   </span>
                   <h3>{label} · Request</h3>
                 </div>
-                <span>{requestStatus}</span>
+                <div className="intake-terminal-header-actions">
+                  <span>{requestStatus}</span>
+                  <TerminalCopyButton text={requestText} label={`${label} request`} />
+                </div>
               </header>
               <div className="discovery-terminal-body intake-api-body">
                 <div className="intake-api-pane">
@@ -173,7 +212,10 @@ function IntakeApiActivity({ run }: { run: Run }) {
                   </span>
                   <h3>{label} · {activity?.response ? "Response preview" : "Response"}</h3>
                 </div>
-                <span>{responseStatus}</span>
+                <div className="intake-terminal-header-actions">
+                  <span>{responseStatus}</span>
+                  <TerminalCopyButton text={responseText} label={`${label} response`} />
+                </div>
               </header>
               <div className="discovery-terminal-body intake-api-body">
                 <div className="intake-api-pane">
@@ -209,10 +251,6 @@ type Result = {
   };
 };
 
-const statuses: Record<string, string> = {
-  queued: "Queued", processing: "Enriching profiles", submitting: "Starting", waiting: "Awaiting results",
-  completed: "Completed", failed: "Failed", working: "Working", idle: "Idle",
-};
 const verdicts: Record<string, string> = {
   supported: "Supported", partial: "Partial", not_found: "Evidence missing", unassessable: "Needs review",
 };
@@ -227,12 +265,16 @@ export function TalentSourcing({
   records,
   saved,
   onResults,
+  onOpenCandidate,
+  onOpenJobDetails,
   mode,
   onModeChange,
 }: {
   records: JobRecord[];
   saved?: () => Promise<void>;
   onResults?: () => void;
+  onOpenCandidate: (record: { id: string; kind: string; data: Record<string, unknown> }) => void;
+  onOpenJobDetails?: (job: JobRecord) => void;
   mode: SearchMode | null;
   onModeChange: (mode: SearchMode | null) => void;
 }) {
@@ -241,11 +283,15 @@ export function TalentSourcing({
   );
   const [selectedJobId, setSelectedJobId] = useState("");
   const [selectedBatchId, setSelectedBatchId] = useState("");
+  const [showRunLogs, setShowRunLogs] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const closeJobDetails = useCallback(() => setShowDetails(false), []);
-  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; manualPhoneLookupAvailable?: boolean; profileOnlyTargeting?: ProfileOnlyTargeting }>();
+  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; manualPhoneLookupAvailable?: boolean }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [refreshingLogs, setRefreshingLogs] = useState(false);
+  const [apiOpen, setApiOpen] = useState(true);
+  const apiSectionRef = useRef<HTMLDetailsElement>(null);
   const activeJobId = selectedJobId || jobs[0]?.id || "";
   const latestLoad = useRef(0);
 
@@ -282,6 +328,20 @@ export function TalentSourcing({
     };
   }, [load, pollActive]);
 
+  async function refreshLogs() {
+    setRefreshingLogs(true);
+    setShowRunLogs(true);
+    try { await load(); }
+    finally { setRefreshingLogs(false); }
+  }
+
+  function openBatchLogs() {
+    setApiOpen(true);
+    window.requestAnimationFrame(() => {
+      apiSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
   async function runAction(run: Run, action: "retry" | "phones") {
     setBusy(run.id);
     try { await api("/talent-sourcing/" + encodeURIComponent(run.id) + "/" + action, "POST", {}); await load(); }
@@ -292,10 +352,13 @@ export function TalentSourcing({
   const selectedJob = jobs.find(job => job.id === activeJobId);
   const settings = data?.autoSettings?.find(item => item.job_id === activeJobId);
   const selectedRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
-  const latestRun =
+  const pickedRun =
     (selectedBatchId ? selectedRuns.find(run => run.id === selectedBatchId) : undefined) ??
     selectedRuns.find(run => run.search_key === settings?.search_key) ??
     selectedRuns[0];
+  const latestRun = showRunLogs || (pickedRun && ["queued", "submitting", "waiting", "processing", "working"].includes(pickedRun.status))
+    ? pickedRun
+    : undefined;
   const activeBatchKey = latestRun?.search_key ?? settings?.search_key;
   const candidates = data?.candidates.filter(candidate =>
     candidate.job_id === activeJobId && (!activeBatchKey || candidate.search_key === activeBatchKey),
@@ -307,7 +370,6 @@ export function TalentSourcing({
   const workerStatus = !latestRun ? "Waiting" : isFailed ? "Error" : latestRun.status === "queued" ? "Queued" : isWorking
     ? ({ profiles: "Searching profiles", emails: "Finding work emails", phones: "Finding phone numbers" }[latestRun.diagnostics?.phase ?? ""] ?? "Working")
     : isCompleted ? "Completed" : "Waiting";
-  const recommendedCount = candidates.filter(c => c.assessment.recommended).length;
 
   if (mode === "chat" || mode === "preloaded") {
     return (
@@ -409,17 +471,31 @@ export function TalentSourcing({
       {selectedJob && (
         <AutoIntakeSettings key={activeJobId}
           job={selectedJob} settings={settings} jobs={jobs}
-          profileOnlyTargeting={data?.profileOnlyTargeting}
           activeJobId={activeJobId}
           showDetails={showDetails}
           onJobChange={jobId => {
             setSelectedJobId(jobId);
             setSelectedBatchId("");
+            setShowRunLogs(false);
             setShowDetails(false);
           }}
-          onToggleDetails={() => setShowDetails(value => !value)}
+          onToggleDetails={() => {
+            if (onOpenJobDetails && selectedJob) {
+              setShowDetails(false);
+              onOpenJobDetails(selectedJob);
+            } else {
+              setShowDetails(value => !value);
+            }
+          }}
           onBack={() => onModeChange(null)}
-          onSaved={load}
+          onSaved={(startedRunId) => {
+            if (startedRunId) {
+              setSelectedBatchId(startedRunId);
+              setShowRunLogs(true);
+            }
+            void saved?.();
+            return load();
+          }}
           canStartNewSearch={Boolean(settings?.enabled && !isWorking && data?.linkedinSearchEnabled !== false)} />
       )}
 
@@ -443,38 +519,75 @@ export function TalentSourcing({
               onClick={(event) => event.stopPropagation()}
             >
               {selectedRuns.length > 0 && (
-                <select
-                  className="intake-batch-select"
-                  aria-label="Select batch"
-                  value={latestRun?.id ?? ""}
-                  onChange={(event) => setSelectedBatchId(event.target.value)}
-                >
-                  {selectedRuns.map((run, index) => {
-                    const batchNumber = selectedRuns.length - index;
-                    const batchCount = data?.candidates.filter(
-                      candidate => candidate.job_id === activeJobId && candidate.search_key === run.search_key,
-                    ).length ?? 0;
-                    return (
-                      <option key={run.id} value={run.id}>
-                        Batch {batchNumber} · {new Date(run.created_at).toLocaleDateString()} ({batchCount})
-                      </option>
-                    );
-                  })}
-                </select>
+                <span className="intake-batch-select-wrap">
+                  <select
+                    className="intake-batch-select"
+                    aria-label="Select batch"
+                    value={showRunLogs ? (latestRun?.id ?? "") : ""}
+                    onChange={(event) => {
+                      const nextId = event.target.value;
+                      setSelectedBatchId(nextId);
+                      setShowRunLogs(Boolean(nextId));
+                    }}
+                  >
+                    {!showRunLogs && <option value="">Select batch…</option>}
+                    {selectedRuns.map((run, index) => {
+                      const batchNumber = selectedRuns.length - index;
+                      const batchCount = data?.candidates.filter(
+                        candidate => candidate.job_id === activeJobId && candidate.search_key === run.search_key,
+                      ).length ?? 0;
+                      return (
+                        <option key={run.id} value={run.id}>
+                          Batch {batchNumber} · {new Date(run.created_at).toLocaleDateString()} ({batchCount})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <CaretDown size={14} weight="bold" className="intake-batch-select-caret" aria-hidden="true" />
+                </span>
               )}
-              <span>{candidates.length} {candidates.length === 1 ? "candidate" : "candidates"}</span>
+              {latestRun && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={openBatchLogs}
+                >
+                  <TerminalWindow size={15} aria-hidden="true" />
+                  <span>Logs</span>
+                </button>
+              )}
             </span>
           </summary>
-          <LinkedInCandidatesList candidates={candidates} loaded={Boolean(data)} hasFilters={false} />
+          <LinkedInCandidatesList candidates={candidates} loaded={Boolean(data)} hasFilters={false} onOpen={onOpenCandidate} />
         </details>
       )}
 
-      <details className="discovery-api-section" aria-labelledby="intake-api-console-title" open>
+      <details
+        ref={apiSectionRef}
+        className="discovery-api-section"
+        aria-labelledby="intake-api-console-title"
+        open={apiOpen}
+        onToggle={(event) => setApiOpen(event.currentTarget.open)}
+      >
         <summary className="discovery-api-heading">
           <span className="discovery-api-title-btn">
             <h2 id="intake-api-console-title">API activity</h2>
             <CaretDown size={18} className="discovery-api-arrow" aria-hidden="true" />
           </span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Refresh terminal logs"
+            title="Refresh terminal logs"
+            disabled={refreshingLogs}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void refreshLogs();
+            }}
+          >
+            <ArrowClockwise size={18} aria-hidden="true" />
+          </button>
         </summary>
 
         <div className="discovery-console-grid">
@@ -488,7 +601,27 @@ export function TalentSourcing({
                 </span>
                 <h3>Auto intake</h3>
               </div>
-              <span>{latestRun ? workerStatus : settings?.enabled ? "Waiting" : "Off"}</span>
+              <div className="intake-terminal-header-actions">
+                <span>{latestRun ? workerStatus : settings?.enabled ? "Waiting" : "Off"}</span>
+                <TerminalCopyButton
+                  text={
+                    !latestRun
+                      ? (settings?.enabled ? "Waiting for a search to be queued." : "Auto intake is off.")
+                      : [
+                          isFailed
+                            ? "Intake failed."
+                            : isCompleted
+                              ? "Intake completed."
+                              : latestRun.status === "queued"
+                                ? "Search queued. Waiting for the worker to submit it to Mindcase."
+                                : "Intake is in progress.",
+                          latestRun.error ?? "",
+                          latestRun.diagnostics?.profileOnly ? "Profile-only search. Email and phone lookups are skipped." : "",
+                        ].filter(Boolean).join("\n")
+                  }
+                  label="Auto intake log"
+                />
+              </div>
             </header>
             <div className="discovery-terminal-body intake-api-body">
               {!latestRun ? <p className="terminal-empty">{settings?.enabled ? "Waiting for a search to be queued." : "Auto intake is off."}</p> : (
@@ -548,7 +681,10 @@ function extractFromJd(job: JobRecord): AutoFilters {
   const eduText = (d.education ?? "").trim()
     || (desc.match(/(?:^|\n)Education\s*\r?\n(?:[•*-]\s*)?([^\r\n]+)/i)?.[1]?.trim() ?? "");
   const overviewText = desc.match(/(?:^|\n)Job Overview\s*\r?\n([^\r\n]+)/i)?.[1]?.trim() ?? "";
-  const notes = [eduText ? `Education: ${eduText}` : "", overviewText].filter(Boolean).join(" · ").slice(0, 400);
+  const notesRaw = [eduText ? `Education: ${eduText}` : "", overviewText].filter(Boolean).join(" · ");
+  const notes = notesRaw.length <= 1500
+    ? notesRaw
+    : notesRaw.slice(0, 1500).replace(/\s+\S*$/, "").trim();
   const languageText = [
     d.title, d.description, d.language, d.languages, d.skills, d.experience, d.education, d.requirements,
   ].flatMap(value => typeof value === "string"
@@ -575,7 +711,7 @@ function extractFromJd(job: JobRecord): AutoFilters {
 const LOCATION_PRESETS = ["Singapore", "Remote", "Malaysia", "India", "United States", "United Kingdom"] as const;
 const EXPERIENCE_PRESETS = ["1+ years", "3+ years", "5+ years", "7+ years", "10+ years"] as const;
 
-function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJobChange, onToggleDetails, onBack, onSaved, canStartNewSearch, profileOnlyTargeting }: {
+function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJobChange, onToggleDetails, onBack, onSaved, canStartNewSearch }: {
   job: JobRecord;
   settings?: AutoSettings;
   jobs: JobRecord[];
@@ -584,18 +720,23 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   onJobChange: (jobId: string) => void;
   onToggleDetails: () => void;
   onBack: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (startedRunId?: string) => Promise<void>;
   canStartNewSearch: boolean;
-  profileOnlyTargeting?: ProfileOnlyTargeting;
 }) {
   const jdDefaults = extractFromJd(job);
   const [emailChoice, setEmailChoice] = useState<boolean>();
   const [includeMobile, setIncludeMobile] = useState(false);
-  const includeWorkEmail = emailChoice ?? !profileOnlyTargeting;
+  const includeWorkEmail = emailChoice ?? false;
+  const [suggestions, setSuggestions] = useState<Partial<AutoFilters>>();
+  const [loadingSuggestions, setLoadingSuggestions] = useState(true);
+  const [suggestionError, setSuggestionError] = useState("");
+  const [schemaPreview, setSchemaPreview] = useState<{ method: string; endpoint: string; body: unknown } | null>(null);
+  const [schemaLoading, setSchemaLoading] = useState(false);
+  const [schemaError, setSchemaError] = useState("");
   const [relatedTitlesDraft, setRelatedTitlesDraft] = useState<string>();
   const [targetEmployersDraft, setTargetEmployersDraft] = useState<string>();
-  const relatedTitles = relatedTitlesDraft ?? (settings?.filters.relatedJobTitles ?? profileOnlyTargeting?.currentJobTitles ?? []).join(", ");
-  const targetEmployers = targetEmployersDraft ?? (settings?.filters.targetCompanies ?? profileOnlyTargeting?.currentCompanies ?? []).join(", ");
+  const relatedTitles = relatedTitlesDraft ?? (settings?.filters.relatedJobTitles ?? suggestions?.relatedJobTitles ?? []).join(", ");
+  const targetEmployers = targetEmployersDraft ?? (settings?.filters.targetCompanies ?? suggestions?.targetCompanies ?? []).join(", ");
   const [filters, setFilters] = useState<AutoFilters>(() => ({
     title: settings?.filters?.title || jdDefaults.title,
     searchQuery: settings?.filters?.searchQuery ?? jdDefaults.searchQuery,
@@ -624,18 +765,32 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   const [chatError, setChatError] = useState("");
   const jobId = job.id;
   useEffect(() => {
-    if (!settings?.filters) return;
+    let active = true;
+    api("/talent-sourcing/jobs/" + encodeURIComponent(jobId) + "/auto/suggestions", "POST")
+      .then(({ filters }) => { if (active) setSuggestions(filters); })
+      .catch(() => { if (active) setSuggestionError("AI suggestions are unavailable. You can still enter search preferences."); })
+      .finally(() => { if (active) setLoadingSuggestions(false); });
+    return () => { active = false; };
+  }, [jobId]);
+  useEffect(() => {
+    const saved = settings?.filters;
+    const savedNotes = saved?.notes;
+    const defaultNotes = jdDefaults.notes ?? "";
+    const notes = savedNotes && defaultNotes.startsWith(savedNotes) && defaultNotes.length > savedNotes.length
+      ? defaultNotes
+      : (savedNotes ?? defaultNotes);
     setFilters({
-      title: settings.filters.title || jdDefaults.title,
-      searchQuery: settings.filters.searchQuery ?? jdDefaults.searchQuery,
-      location: settings.filters.location || jdDefaults.location,
-      french: settings.filters.french ?? jdDefaults.french,
-      language: settings.filters.language || (settings.filters.french ? "French" : jdDefaults.language),
-      skills: settings.filters.skills ?? jdDefaults.skills,
-      experience: settings.filters.experience ?? jdDefaults.experience,
-      notes: settings.filters.notes ?? jdDefaults.notes,
+      title: saved?.title || jdDefaults.title,
+      searchQuery: saved?.searchQuery ?? suggestions?.searchQuery ?? jdDefaults.searchQuery,
+      location: saved?.location ?? suggestions?.location ?? jdDefaults.location,
+      french: saved?.french ?? suggestions?.french ?? jdDefaults.french,
+      language: saved?.language ?? suggestions?.language ?? jdDefaults.language,
+      skills: saved?.skills ?? jdDefaults.skills,
+      experience: saved?.experience ?? suggestions?.experience ?? jdDefaults.experience,
+      notes,
+      customParams: saved?.customParams ?? undefined,
     });
-  }, [settings?.search_key]);
+  }, [settings?.search_key, suggestions]);
   useEffect(() => {
     setOptimisticEnabled(null);
   }, [settings?.enabled, settings?.search_key]);
@@ -649,6 +804,11 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   const enabled = optimisticEnabled ?? (settings?.enabled ?? false);
   const valid = Boolean(filters.title.trim());
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [preferencesChatInput, setPreferencesChatInput] = useState("");
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [schemaEditing, setSchemaEditing] = useState(false);
+  const [schemaDraft, setSchemaDraft] = useState("");
+  const [schemaCopied, setSchemaCopied] = useState(false);
   const preferencesDrawer = useRef<HTMLDialogElement>(null);
 
   async function handleAiSend(prompt: string): Promise<boolean> {
@@ -685,7 +845,10 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           skills: next.skills ?? "",
           experience: next.experience ?? "",
           notes: next.notes ?? "",
+          customParams: null,
         });
+        setRelatedTitlesDraft(undefined);
+        setTargetEmployersDraft(undefined);
       }
       await onSaved();
       const reply = typeof result.reply === "string" && result.reply.trim()
@@ -706,6 +869,44 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     }
   }
 
+  function requestFilters(nextFilters: AutoFilters, nextEnabled: boolean, start = false) {
+    const lang = (nextFilters.language ?? "").trim();
+    const isFrench = Boolean(nextFilters.french || /\bfrench\b/i.test(lang));
+    const parseList = (value: string, max: number) =>
+      [...new Set(value.split(",").map(item => item.trim().slice(0, 100)).filter(Boolean))].slice(0, max);
+    return {
+      title: nextFilters.title.trim().slice(0, 100),
+      searchQuery: (nextFilters.searchQuery ?? "").trim().slice(0, 4000),
+      location: nextFilters.location.trim().slice(0, 100),
+      french: isFrench,
+      language: lang.slice(0, 60),
+      skills: (nextFilters.skills ?? "").trim().slice(0, 300),
+      experience: (nextFilters.experience ?? "").trim().slice(0, 200),
+      notes: (nextFilters.notes ?? "").trim().slice(0, 1500),
+      enabled: nextEnabled,
+      ...(relatedTitlesDraft !== undefined ? { relatedJobTitles: parseList(relatedTitles, 49) } : {}),
+      ...(targetEmployersDraft !== undefined ? { targetCompanies: parseList(targetEmployers, 50) } : {}),
+      ...(nextFilters.customParams !== undefined ? { customParams: nextFilters.customParams } : {}),
+      ...(start ? { includeEmail: includeWorkEmail, includeMobile } : {}),
+    };
+  }
+
+  async function viewSchema() {
+    if (schemaPreview) {
+      setSchemaPreview(null);
+      return;
+    }
+    setSchemaLoading(true);
+    setSchemaError("");
+    try {
+      setSchemaPreview(await api("/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview", "POST", requestFilters(filters, enabled)));
+    } catch (error) {
+      setSchemaError(error instanceof Error ? error.message : "Could not build the request preview.");
+    } finally {
+      setSchemaLoading(false);
+    }
+  }
+
   async function save(nextEnabled: boolean, nextFilters: AutoFilters, start = false) {
     const previousEnabled = settings?.enabled ?? false;
     setBusy(true);
@@ -713,30 +914,13 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     setSaveError("");
     setFilters(nextFilters);
     if (nextEnabled !== enabled) setOptimisticEnabled(nextEnabled);
-    const lang = (nextFilters.language ?? "").trim();
-    const isFrench = Boolean(nextFilters.french || /\bfrench\b/i.test(lang));
-    const parseList = (value: string, max: number) =>
-      [...new Set(value.split(",").map(item => item.trim().slice(0, 100)).filter(Boolean))].slice(0, max);
     try {
       const savedResp: { linkedinSearchEnabled?: boolean; runQueued?: boolean; runId?: string } = await api(
         "/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto" + (start ? "?start=1" : ""),
         "PUT",
-        {
-          title: nextFilters.title.trim().slice(0, 100),
-          searchQuery: (nextFilters.searchQuery ?? "").trim().slice(0, 4000),
-          location: nextFilters.location.trim().slice(0, 100),
-          french: isFrench,
-          language: lang.slice(0, 60),
-          skills: (nextFilters.skills ?? "").trim().slice(0, 300),
-          experience: (nextFilters.experience ?? "").trim().slice(0, 200),
-          notes: (nextFilters.notes ?? "").trim().slice(0, 1500),
-          enabled: nextEnabled,
-          ...(relatedTitlesDraft !== undefined ? { relatedJobTitles: parseList(relatedTitles, 49) } : {}),
-          ...(targetEmployersDraft !== undefined ? { targetCompanies: parseList(targetEmployers, 50) } : {}),
-          ...(start ? { includeEmail: emailChoice, includeMobile } : {}),
-        },
+        requestFilters(nextFilters, nextEnabled, start),
       );
-      await onSaved();
+      await onSaved(start ? savedResp.runId : undefined);
       if (savedResp.runQueued && start) {
         setEmailChoice(undefined);
         setIncludeMobile(false);
@@ -773,7 +957,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     const normalized = value.trim();
     if (normalized === targetingValueAtFocus.current[field].trim() && !saveError) return;
 
-    const nextFilters: AutoFilters = { ...filters, [field]: normalized };
+    const nextFilters: AutoFilters = { ...filters, [field]: normalized, customParams: null };
     if (field === "language") nextFilters.french = /\bfrench\b/i.test(normalized);
     void save(enabled, nextFilters);
   }
@@ -783,26 +967,6 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
 
   const targetingBar = (
     <div className="intake-targeting-bar" role="group" aria-label="Candidate search filters">
-      <label className="intake-filter-input intake-filter-search-query">
-        <span>Search query</span>
-        <input
-          type="text"
-          aria-label="Search query override"
-          value={filters.searchQuery ?? ""}
-          maxLength={4000}
-          placeholder={profileOnlyTargeting ? "Optional keyword" : "Auto from job details"}
-          disabled={busy}
-          onFocus={() => { targetingValueAtFocus.current.searchQuery = filters.searchQuery ?? ""; }}
-          onChange={event => updateTargetingField("searchQuery", event.target.value)}
-          onBlur={event => saveTargetingField("searchQuery", event.currentTarget.value)}
-          onKeyDown={event => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-        />
-      </label>
       <label className="intake-filter-input intake-filter-location">
         <MapPin size={14} aria-hidden="true" />
         <span>Location</span>
@@ -812,7 +976,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           list="intake-location-options"
           value={filters.location}
           maxLength={100}
-          placeholder={profileOnlyTargeting?.location || "Not specified"}
+          placeholder="Not specified"
           disabled={busy}
           onFocus={() => { targetingValueAtFocus.current.location = filters.location; }}
           onChange={event => updateTargetingField("location", event.target.value)}
@@ -944,6 +1108,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           type="button"
           className="secondary intake-ai-icon-btn"
           aria-label="Refine search with AI"
+          disabled={loadingSuggestions}
           title="Refine search with AI"
           onClick={() => setAiOpen(true)}
         >
@@ -955,14 +1120,14 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           role="switch"
           aria-label="Automatic candidate intake"
           aria-checked={enabled}
-          disabled={busy || (!enabled && !valid)}
+          disabled={busy || (!enabled && (!valid || loadingSuggestions))}
           onClick={() => void save(!enabled, filters, !enabled)}
         >
           <span className="discovery-auto-track" aria-hidden="true"><span /></span>
           <span>{enabled ? "Auto On" : "Auto Off"}</span>
         </button>
         {canStartNewSearch && (
-          <button type="button" className="secondary" disabled={busy || !valid}
+          <button type="button" className="secondary" disabled={busy || !valid || loadingSuggestions}
             onClick={() => void save(true, filters, true)}>Run new search</button>
         )}
       </div>
@@ -971,9 +1136,9 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     <dialog
       id="intake-preferences-drawer"
       ref={preferencesDrawer}
-      className="intake-preferences-drawer"
+      className={"intake-preferences-drawer" + (chatExpanded ? " has-expanded-chat" : "")}
       aria-labelledby="intake-preferences-title"
-      onClose={() => setPreferencesOpen(false)}
+      onClose={() => { setPreferencesOpen(false); setSchemaPreview(null); setSchemaError(""); }}
       onClick={event => {
         if (event.target === event.currentTarget) preferencesDrawer.current?.close();
       }}
@@ -983,41 +1148,200 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           <h2 id="intake-preferences-title">Search preferences</h2>
           <p>{job.data.title || "Untitled job"}</p>
         </div>
-        <button type="button" className="icon-button" aria-label="Close search preferences" autoFocus
-          onClick={() => preferencesDrawer.current?.close()}>
-          <X size={18} aria-hidden="true" />
-        </button>
+        <div className="modal-header-actions">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => void viewSchema()}
+            disabled={schemaLoading || busy || !valid}
+            aria-expanded={Boolean(schemaPreview)}
+          >
+            {schemaLoading ? "Building preview…" : schemaPreview ? "Hide API schema" : "View API schema"}
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close search preferences"
+            autoFocus
+            onClick={() => preferencesDrawer.current?.close()}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+        </div>
       </header>
       <div className="intake-preferences-body">
-        {preferencesOpen && (
+        {preferencesOpen && loadingSuggestions && <p role="status">Generating search preferences…</p>}
+        {preferencesOpen && !loadingSuggestions && schemaPreview && (
+          <div className="intake-api-exchange is-full-sidebar" aria-label="LinkedIn API request preview">
+            <p className="muted">Preview of the next profile search. Email and mobile lookups are separate.</p>
+            <div className="intake-api-schema-toolbar">
+              <p className="intake-api-endpoint">{schemaPreview.method} {schemaPreview.endpoint}</p>
+              <div className="intake-api-schema-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={schemaCopied ? "Copied API schema" : "Copy API schema"}
+                  title={schemaCopied ? "Copied" : "Copy API schema"}
+                  onClick={() => {
+                    const text = schemaEditing ? schemaDraft : JSON.stringify(schemaPreview.body, null, 2);
+                    void navigator.clipboard?.writeText(text).then(() => {
+                      setSchemaCopied(true);
+                      window.setTimeout(() => setSchemaCopied(false), 1800);
+                    }).catch(() => {});
+                  }}
+                >
+                  {schemaCopied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  className={"icon-button" + (schemaEditing ? " is-active" : "")}
+                  aria-label={schemaEditing ? "Cancel editing API schema" : "Edit API schema"}
+                  aria-pressed={schemaEditing}
+                  title={schemaEditing ? "Cancel edit" : "Edit API schema"}
+                  onClick={() => {
+                    setSchemaError("");
+                    if (schemaEditing) {
+                      setSchemaEditing(false);
+                    } else {
+                      setSchemaDraft(JSON.stringify(schemaPreview.body, null, 2));
+                      setSchemaEditing(true);
+                    }
+                  }}
+                >
+                  <PencilSimple size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            {(schemaError || saveError) && <p className="error" role="alert">{schemaError || saveError}</p>}
+            {schemaEditing ? (
+              <div className="intake-api-schema-editor">
+                <textarea
+                  aria-label="Edit API schema JSON"
+                  rows={18}
+                  value={schemaDraft}
+                  onChange={(event) => {
+                    if (schemaError) setSchemaError("");
+                    setSchemaDraft(event.target.value);
+                  }}
+                />
+                <div className="intake-api-schema-editor-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      setSchemaError("");
+                      setSchemaEditing(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      let parsed: unknown;
+                      try {
+                        parsed = JSON.parse(schemaDraft);
+                      } catch {
+                        setSchemaError("Invalid JSON syntax.");
+                        return;
+                      }
+                      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                        setSchemaError("Schema must be a JSON object.");
+                        return;
+                      }
+                      const rawObj = parsed as Record<string, any>;
+                      const paramsObj = (rawObj.params && typeof rawObj.params === "object" && !Array.isArray(rawObj.params))
+                        ? rawObj.params as Record<string, unknown>
+                        : rawObj;
+                      const normalizedBody = rawObj.params ? rawObj : { params: paramsObj };
+                      const nextFilters: AutoFilters = {
+                        ...filters,
+                        customParams: paramsObj,
+                      };
+                      if (Array.isArray(paramsObj.locations)) {
+                        nextFilters.location = paramsObj.locations.filter((v): v is string => typeof v === "string").join(", ").slice(0, 100);
+                      }
+                      if (typeof paramsObj.searchQuery === "string") {
+                        nextFilters.searchQuery = paramsObj.searchQuery.slice(0, 4000);
+                      }
+                      if (Array.isArray(paramsObj.profileLanguages)) {
+                        const langs = paramsObj.profileLanguages.filter((v): v is string => typeof v === "string").join(", ");
+                        nextFilters.language = langs.slice(0, 60);
+                        nextFilters.french = /\bfrench\b/i.test(langs);
+                      }
+                      if (Array.isArray(paramsObj.currentJobTitles)) {
+                        setRelatedTitlesDraft(paramsObj.currentJobTitles.filter((v): v is string => typeof v === "string").join(", "));
+                      }
+                      if (Array.isArray(paramsObj.currentCompanies)) {
+                        setTargetEmployersDraft(paramsObj.currentCompanies.filter((v): v is string => typeof v === "string").join(", "));
+                      }
+                      setSchemaError("");
+                      try {
+                        await save(enabled, nextFilters);
+                        setSchemaPreview({ ...schemaPreview, body: normalizedBody });
+                        setSchemaEditing(false);
+                      } catch (cause) {
+                        setSchemaError(cause instanceof Error ? cause.message : "Could not save schema.");
+                      }
+                    }}
+                  >
+                    Save schema
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <pre tabIndex={0}>{JSON.stringify(schemaPreview.body, null, 2)}</pre>
+            )}
+          </div>
+        )}
+        {preferencesOpen && !loadingSuggestions && !schemaPreview && (
           <>
+            {scorecard && !scorecardError && (
+              <div className="agent-search-summary">
+                <span className="agent-search-section-label">Candidate search summary</span>
+                <p>{buildSearchSummary(job, scorecard, filters.notes ?? "")}</p>
+              </div>
+            )}
             <section className="intake-preferences-section" aria-labelledby="intake-search-filters-title">
               <div className="intake-preferences-section-heading">
                 <h3 id="intake-search-filters-title">Search filters</h3>
                 <span className="muted">Up to 25 profiles per search</span>
               </div>
               {targetingBar}
-              {profileOnlyTargeting && !filters.searchQuery?.trim() && (
-                <p className="muted">Leave the keyword blank to search using the titles, employers, and other filters.</p>
-              )}
+              {schemaError && <p role="alert">{schemaError}</p>}
+              {suggestionError && <p role="status">{suggestionError}</p>}
             </section>
             <section className="intake-preferences-section" aria-labelledby="intake-title-employer-title">
               <h3 id="intake-title-employer-title">Titles and employers</h3>
-              <p className="muted">Separate entries with commas. These filters apply to the next search.</p>
               <div className="intake-title-employer-fields">
                 <label>
                   <span>Related job titles</span>
-                  <textarea value={relatedTitles} rows={4} onChange={event => setRelatedTitlesDraft(event.target.value)} />
+                  <textarea
+                    value={relatedTitles}
+                    rows={4}
+                    onChange={event => setRelatedTitlesDraft(event.target.value)}
+                    onBlur={() => {
+                      if (relatedTitlesDraft !== undefined) void save(enabled, { ...filters, customParams: null });
+                    }}
+                  />
                 </label>
                 <label>
                   <span>Target employers</span>
-                  <textarea value={targetEmployers} rows={4} onChange={event => setTargetEmployersDraft(event.target.value)} />
+                  <textarea
+                    value={targetEmployers}
+                    rows={4}
+                    onChange={event => setTargetEmployersDraft(event.target.value)}
+                    onBlur={() => {
+                      if (targetEmployersDraft !== undefined) void save(enabled, { ...filters, customParams: null });
+                    }}
+                  />
                 </label>
               </div>
             </section>
             <section className="intake-preferences-section" aria-labelledby="intake-contact-search-title">
               <h3 id="intake-contact-search-title">Contact lookup</h3>
-              <p className="muted">Applies to the next search. Mindcase charges per result.</p>
               <div className="intake-contact-buttons" role="group" aria-label="Contact lookup options">
                 <button type="button" className="secondary" aria-pressed={includeWorkEmail} disabled={busy}
                   onClick={() => setEmailChoice(!includeWorkEmail)}>
@@ -1042,6 +1366,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
                   jobId={jobId}
                   scorecard={scorecard}
                   searchFocus={filters.notes ?? ""}
+                  showSearchSummary={false}
                   onSaved={updated => {
                     setScorecard(updated);
                     if (enabled) void save(true, filters);
@@ -1052,10 +1377,92 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
             </section>
             {saveError && <p className="error" role="alert">{saveError}</p>}
             {message && <p className="muted" role="status">{message}</p>}
+            {!chatExpanded && chatError && <p className="error" role="alert">{chatError}</p>}
+            {!chatExpanded && chatMessages.length > 0 && (
+              <section className="intake-preferences-chat-log" aria-label="AI preference updates">
+                {chatMessages.slice(-4).map((entry) => (
+                  <div key={entry.id} className={`intake-preferences-chat-msg is-${entry.role}`}>
+                    <strong>{entry.role === "user" ? "You" : "AI"}</strong>
+                    <span>{entry.text}</span>
+                  </div>
+                ))}
+              </section>
+            )}
           </>
         )}
       </div>
+      {chatExpanded && (
+        <section className="intake-preferences-chat-expanded" aria-label="AI preferences chat">
+          <div className="intake-preferences-chat-expanded-head">
+            <span>
+              <Sparkle size={14} weight="fill" aria-hidden="true" /> AI Assistant
+            </span>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Collapse AI chat"
+              onClick={() => setChatExpanded(false)}
+            >
+              <CaretDown size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="intake-preferences-chat-expanded-body" role="log" aria-label="AI conversation">
+            {chatMessages.length === 0 ? (
+              <p className="muted">Ask AI to adjust location, experience, titles, employers, or requirements.</p>
+            ) : (
+              chatMessages.map((entry) => (
+                <div key={entry.id} className={`intake-preferences-chat-msg is-${entry.role}`}>
+                  <strong>{entry.role === "user" ? "You" : "AI"}</strong>
+                  <span>{entry.text}</span>
+                </div>
+              ))
+            )}
+            {chatError && <p className="error" role="alert">{chatError}</p>}
+          </div>
+        </section>
+      )}
       <footer className="intake-preferences-footer">
+        <button
+          type="button"
+          className="icon-button intake-preferences-chat-toggle"
+          aria-expanded={chatExpanded}
+          aria-label={chatExpanded ? "Collapse AI chat" : "Expand AI chat"}
+          title={chatExpanded ? "Collapse AI chat" : "Expand AI chat"}
+          onClick={() => setChatExpanded((open) => !open)}
+        >
+          {chatExpanded ? <CaretDown size={16} aria-hidden="true" /> : <CaretUp size={16} aria-hidden="true" />}
+        </button>
+        <form
+          className="intake-preferences-chat-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const prompt = preferencesChatInput.trim();
+            if (!prompt) return;
+            const sent = await handleAiSend(prompt);
+            if (sent) setPreferencesChatInput("");
+          }}
+        >
+          <input
+            type="text"
+            aria-label="Chat with AI to update search preferences"
+            placeholder="Ask AI to update preferences (e.g. only Singapore candidates)…"
+            maxLength={16000}
+            value={preferencesChatInput}
+            disabled={chatBusy || busy || loadingSuggestions}
+            onChange={(event) => {
+              if (chatError) setChatError("");
+              setPreferencesChatInput(event.target.value);
+            }}
+          />
+          <button
+            type="submit"
+            className="primary intake-preferences-chat-send"
+            disabled={chatBusy || busy || loadingSuggestions || !preferencesChatInput.trim()}
+          >
+            <Sparkle size={15} weight="fill" aria-hidden="true" />
+            <span>{chatBusy ? "Updating…" : "Ask AI"}</span>
+          </button>
+        </form>
         <button type="button" className="secondary" onClick={() => preferencesDrawer.current?.close()}>Done</button>
       </footer>
     </dialog>
@@ -1077,7 +1484,14 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
 }
 
 export function LinkedInEvidence({ checks }: { checks: Result["assessment"]["checks"] }) {
-  const withEvidence = checks.filter(check => check.verdict === "supported" || check.verdict === "partial");
+  const verdictOrder: Record<string, number> = { supported: 0, partial: 1 };
+  const priorityOrder: Record<string, number> = { must: 0, nice: 1 };
+  const withEvidence = checks
+    .filter(check => check.verdict === "supported" || check.verdict === "partial")
+    .sort((a, b) =>
+      (verdictOrder[a.verdict] ?? 9) - (verdictOrder[b.verdict] ?? 9)
+      || (priorityOrder[a.priority ?? ""] ?? 9) - (priorityOrder[b.priority ?? ""] ?? 9)
+    );
   const missing = checks.filter(check => check.verdict !== "supported" && check.verdict !== "partial");
   const priorityLabel = { must: "Required", nice: "Preferred" };
   return <div className="agent-match-evidence sourcing-evidence">
@@ -1094,9 +1508,6 @@ export function LinkedInEvidence({ checks }: { checks: Result["assessment"]["che
           {check.references.length > 0 ? <div className="agent-citations-list">
             {check.references.map(reference => <div className="agent-citation" key={reference.section + ":" + reference.text}>
               <blockquote>“{reference.text}”</blockquote>
-              <div className="agent-citation-meta">
-                <a href={reference.url} target="_blank" rel="noreferrer">{reference.section}</a>
-              </div>
             </div>)}
           </div> : <p className="agent-evidence-missing muted">{check.reason || "No LinkedIn excerpt available."}</p>}
         </details>

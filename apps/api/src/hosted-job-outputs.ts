@@ -1,16 +1,16 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
 import type { Database, Sql } from "./db.js";
-import { candidateSourcingAvailable, enqueueCandidateSearches, processCandidateSearch } from "./candidate-sourcing.js";
-import { assessLinkedInCandidate, compareLinkedInAssessments } from "./candidate-sourcing-match.js";
+import { candidateSourcingAvailable, enqueueCandidateSearches, initializeHostedCandidateSourcing, processCandidateSearch } from "./candidate-sourcing.js";
+import { assessLinkedInCandidate, compareLinkedInAssessments, linkedInReasoningSections } from "./candidate-sourcing-match.js";
 import type { CandidateProfile } from "./candidate-sourcing-profile.js";
-import { agentServerEnabled } from "./config.js";
 import { meetsRequiredCriteria, previousMatchOrder, rankRecommendations } from "./match-recommendations.js";
 import { buildRecruitmentPost } from "./recruitment.js";
 import { matchJobToResumes } from "./resume-index.js";
 import { activeHostedDriveFolder, activeHostedResumeHashes, talentIndexedResumes } from "./hosted-drive-scope.js";
 import { generateMatchCriteria } from "./match-criteria.js";
-import { restoreEvidencePages, summarizeVerifiedMatch, verifyCandidate } from "./match-evidence-verifier.js";
+import { restoreEvidencePages, scoreVerifiedCandidate, summarizeVerifiedMatch, verifyCandidate, type VerifiedCriterion } from "./match-evidence-verifier.js";
+import { devMatchReasoningEnabled, matchReasoningJobInputs, reasonMatchEvidence, reasoningInputKey, roleEvidenceCriteria, validateGroundedMatchCheck } from "./match-evidence-reasoning.js";
 import { confirmedMatchJob, draftJobScorecard, currentScorecard, initializeMatchScorecards, persistScorecard } from "./job-match-scorecard.js";
 import { initializeHostedResumeIndex } from "./hosted-resumes.js";
 import { initializeHostedDriveIntake } from "./hosted-drive.js";
@@ -38,7 +38,8 @@ const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || CO
 const useRequiredCoverage = () => true;
 const matchPrefix = (folder: string | null) => {
   const version = folder ? (process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? "evidence-v12:" : "evidence-v11:") + folder + ":" : "evidence-v7:";
-  return useRequiredCoverage() ? version + "required-coverage-v1:talent-only-v1:" : version;
+  const scope = useRequiredCoverage() ? version + "required-coverage-v1:talent-only-v1:" : version;
+  return devMatchReasoningEnabled() ? scope + "full-role-evidence-v3:" : scope;
 };
 const jobSignatureSQL = "md5(jsonb_build_array(r.data->'title',r.data->'requirements',r.data->'description')::text)";
 const revisionJoin = "LEFT JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
@@ -53,6 +54,7 @@ export async function initializeHostedJobOutputs(db: Database) {
       "CREATE TABLE IF NOT EXISTS hosted_job_outputs (job_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, draft jsonb, matching jsonb, match_version text, matched_at timestamptz, lease_until timestamptz, lease_token text);",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS agent_match jsonb;",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS scorecard_source text;",
+      "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS linked_in_reasoning jsonb;",
       ...(db.mode === "postgres" ? [
         "ALTER TABLE hosted_job_outputs ENABLE ROW LEVEL SECURITY;",
         "REVOKE ALL ON TABLE hosted_job_outputs FROM PUBLIC, anon, authenticated;",
@@ -95,22 +97,22 @@ export async function prepareConfirmedJobDrafts(db: Database, config?: RunnableC
 }
 
 type JobToMatch = { id: string; data: Record<string, unknown>; indexed: number; signature: string; libraryVersion: string; generateScorecard: boolean };
-async function claimJob(tx: Sql, lease: string, folder: string | null, jobId: string | null) {
+async function claimJob(tx: Sql, lease: string, folder: string | null, jobId: string | null, reasoning: boolean) {
   await tx.query("SELECT pg_advisory_xact_lock(724039)");
   const { rows } = await tx.query<JobToMatch>([
     "WITH library AS (" + librarySQL + ")",
     "SELECT r.id,r.data,library.indexed," + jobSignatureSQL + ' AS signature,library.version AS "libraryVersion", (scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM '+jobSignatureSQL+') AS "generateScorecard"',
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
     revisionJoin,
-    "WHERE " + confirmedMatchJob + " AND ($3::text IS NULL OR r.id=$3) AND (o.lease_until IS NULL OR o.lease_until<now())",
-    "AND (scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + " OR o.match_version IS DISTINCT FROM (" + signatureSQL + "))",
+    "WHERE " + confirmedMatchJob + " AND ($3::text IS NULL OR r.id=$3) AND (o.lease_until IS NULL OR o.lease_until<now() OR ($4::boolean AND o.lease_token IS NULL))",
+    "AND (($4::boolean AND $3::text IS NOT NULL) OR scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + " OR o.match_version IS DISTINCT FROM (" + signatureSQL + "))",
     "ORDER BY (o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + ") DESC, (o.agent_match->>'scorecardRevision' IS DISTINCT FROM scorecard.revision::text) DESC, o.matched_at NULLS FIRST,r.created_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
-  ].join("\n"), [folder, matchPrefix(folder), jobId]);
+  ].join("\n"), [folder, matchPrefix(folder), jobId, reasoning]);
   const job = rows[0];
   if (!job) return;
   await tx.query(
-    "INSERT INTO hosted_job_outputs(job_id,lease_token,lease_until) VALUES($1,$2,now()+interval '5 minutes') ON CONFLICT(job_id) DO UPDATE SET lease_token=$2, lease_until=now()+interval '5 minutes'",
-    [job.id, lease],
+    "INSERT INTO hosted_job_outputs(job_id,lease_token,lease_until) VALUES($1,$2,now()+($3::int * interval '1 minute')) ON CONFLICT(job_id) DO UPDATE SET lease_token=EXCLUDED.lease_token, lease_until=EXCLUDED.lease_until",
+    [job.id, lease, reasoning ? 40 : 5],
   );
   return job;
 }
@@ -155,7 +157,7 @@ async function matchPhase<T>(name: string, action: () => Promise<T>, config?: Ru
 }
 
 export async function assessMatchCandidates(db: Database, jobId: string, data: Record<string, unknown>,
-  criteria: { mustHaves: string[]; niceToHaves: string[] }, folder: string | null, config?: RunnableConfig) {
+  criteria: { mustHaves: string[]; niceToHaves: string[] }, folder: string | null, config?: RunnableConfig, reasoning = false) {
   const started = Date.now();
   const { mustHaves, niceToHaves } = criteria;
   const candidates = await matchPhase("office_match_retrieve", async () => mustHaves.length || niceToHaves.length ? matchJobToResumes(db, {
@@ -176,15 +178,20 @@ export async function assessMatchCandidates(db: Database, jobId: string, data: R
         else passages.set(resume_hash, [{ page, text }]);
       }
     }
-    return candidates.map(candidate => verifyCandidate(candidate, restoreEvidencePages(passages.get(candidate.resumeHash) ?? [])));
+    const sources = candidates.map(candidate => ({
+      sources: restoreEvidencePages(passages.get(candidate.resumeHash) ?? []),
+    }));
+    if (!reasoning) return candidates.map((candidate, i) => verifyCandidate(candidate, sources[i].sources));
+    const assessments = await reasonMatchEvidence(data, evidenceCriteria(criteria), sources);
+    return candidates.map((candidate, i) => scoreVerifiedCandidate(candidate, assessments[i]));
   }, config);
   return { verified, retrievalMs, verificationMs: Date.now() - started - retrievalMs };
 }
 
-export async function matchConfirmedJob(db: Database, lease: string, jobId: string | null = null, config?: RunnableConfig) {
+export async function matchConfirmedJob(db: Database, lease: string, jobId: string | null = null, config?: RunnableConfig, reasoning = devMatchReasoningEnabled()) {
   const started = Date.now();
   const folder = activeHostedDriveFolder();
-  const job = await db.transaction((tx) => claimJob(tx, lease, folder, jobId));
+  const job = await db.transaction((tx) => claimJob(tx, lease, folder, jobId, reasoning));
   if (!job) return;
   const claimedAt = Date.now();
   try {
@@ -195,8 +202,35 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
     const { mustHaves, niceToHaves } = scorecard.criteria;
     const elapsed = Date.now() - started;
     const activity = [{ step: job.generateScorecard ? "generate_scorecard" : "scorecard", count: mustHaves.length + niceToHaves.length, durationMs: elapsed }];
+    if (reasoning) {
+      await initializeHostedCandidateSourcing(db);
+      const { rows: sourced } = await db.query<SourcedProfile>(talentSourcedProfilesSQL + " ORDER BY source_id");
+      const { rows: [previous] } = await db.query<{ linked_in_reasoning: LinkedInReasoning | null }>(
+        "SELECT linked_in_reasoning FROM hosted_job_outputs WHERE job_id=$1 AND lease_token=$2", [job.id, lease],
+      );
+      const saved = previous?.linked_in_reasoning;
+      const current = saved?.signature === job.signature && saved.revision === scorecard.revision;
+      const pending = sourced.map(candidate => {
+        const input = linkedInReasoningInput(candidate);
+        return { id: candidate.source_id, input, inputKey: reasoningInputKey(input) };
+      }).filter(candidate => !current || saved.entries[candidate.id]?.inputKey !== candidate.inputKey);
+      if (!current) {
+        const seed: LinkedInReasoning = { signature: job.signature, revision: scorecard.revision, entries: {} };
+        const update = await db.query("UPDATE hosted_job_outputs SET linked_in_reasoning=$3 WHERE job_id=$1 AND lease_token=$2 RETURNING job_id",
+          [job.id, lease, JSON.stringify(seed)]);
+        if (!update.rows.length) throw new Error("The Gemini review lost its lease.");
+      }
+      await reasonMatchEvidence(job.data, [...evidenceCriteria(scorecard.criteria), ...roleEvidenceCriteria], pending.map(item => item.input), fetch, async (index, checks) => {
+        const { id, inputKey } = pending[index];
+        const update = await db.query(
+          "UPDATE hosted_job_outputs SET linked_in_reasoning=jsonb_set(linked_in_reasoning,ARRAY['entries',$3],$4::jsonb) WHERE job_id=$1 AND lease_token=$2 RETURNING job_id",
+          [job.id, lease, id, JSON.stringify({ inputKey, checks })],
+        );
+        if (!update.rows.length) throw new Error("The Gemini review lost its lease.");
+      });
+    }
     const { verified, retrievalMs, verificationMs } = job.indexed > 0
-      ? await assessMatchCandidates(db, job.id, job.data, scorecard.criteria, folder, config)
+      ? await assessMatchCandidates(db, job.id, job.data, scorecard.criteria, folder, config, reasoning)
       : { verified: [], retrievalMs: 0, verificationMs: 0 };
     activity.push({ step: "retrieve", count: verified.length, durationMs: retrievalMs });
     activity.push({ step: "verify", count: verified.length, durationMs: verificationMs });
@@ -221,6 +255,7 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
         })),
       }));
     const output = {
+      ...(reasoning && { method: "gemini" }),
       scorecardRevision: scorecard.revision, indexed: job.indexed, reviewed: ranked.length,
       fullySupported, matches: selection,
       ...(result ? { needsReview: needsReviewList.map(summarize), recommendedCount: result.recommendedCount, needsReviewCount: needsReviewList.length } : {}),
@@ -234,7 +269,7 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
         ON CONFLICT(job_id,match_version) DO NOTHING` : saveReport,
       [job.id, lease, JSON.stringify(output), version, JSON.stringify({ state: "ready", total: fullySupported, matches: legacyMatches })],
     ), config, Boolean(result?.needsReviewCount));
-    if (useRequiredCoverage()) {
+    if (useRequiredCoverage() && !reasoning) {
       setImmediate(() => {
         void enqueueCandidateSearches(db).then(() => processCandidateSearch(db)).catch(() => {
           console.warn("Candidate sourcing will be retried by Candidate Intake.");
@@ -242,9 +277,9 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
       });
     }
     return { reviewed: ranked.length, saved: selection.length, claimedAt };
-  } catch {
+  } catch (cause) {
     await db.query("UPDATE hosted_job_outputs SET lease_until=now()+interval '11 minutes',lease_token=NULL WHERE job_id=$1 AND lease_token=$2", [job.id, lease]);
-    throw new Error("The confirmed-job matching step failed.");
+    throw new Error("The confirmed-job matching step failed.", { cause });
   }
 }
 
@@ -289,7 +324,7 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
   const prefix = matchPrefix(folder);
   const { rows } = await db.query([
     "WITH library AS (" + librarySQL + ")",
-    "SELECT r.data,library.indexed,o.agent_match,o.matched_at,o.match_version," + signatureSQL + " AS version,",
+    "SELECT r.data,library.indexed,o.agent_match,o.matched_at,o.match_version,o.linked_in_reasoning," + signatureSQL + " AS version," + jobSignatureSQL + " AS job_signature,",
     "(scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + ") AS pending_scorecard,",
     "CASE WHEN o.lease_until>now() THEN CASE WHEN o.lease_token IS NULL THEN 'retrying' ELSE 'running' END END AS execution",
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
@@ -308,23 +343,106 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
   if (includeLinkedIn) {
     const sourced = await db.query<SourcedProfile>(talentSourcedProfilesSQL + " ORDER BY source_id");
     linkedInCount = sourced.rows.length;
-    linkedInMatches = sourced.rows.map(candidate => assessSourcedProfile(candidate, scorecard.criteria))
+    const ai: LinkedInReasoning | null = row.linked_in_reasoning;
+    const currentAi = ai?.signature === row.job_signature && ai?.revision === scorecard.revision ? ai : null;
+    linkedInMatches = sourced.rows.map(candidate => {
+      const stored = currentAi?.entries[candidate.source_id];
+      const checks = stored?.inputKey === reasoningInputKey(linkedInReasoningInput(candidate)) ? stored?.checks : undefined;
+      return assessSourcedProfile(candidate, scorecard.criteria, checks?.map(validateGroundedMatchCheck));
+    })
       .sort(compareLinkedInAssessments);
   } else if (candidateSourcingAvailable()) {
     linkedInCount = (await db.query<{ count: number }>(
       "SELECT count(*)::int AS count FROM (" + talentSourcedProfilesSQL + ") eligible",
     )).rows[0].count;
   }
-  return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches,
+  const searchDetails = linkedInMatches && {
+    jobInputs: matchReasoningJobInputs(row.data),
+    jobSource: typeof row.data.source === "string" ? row.data.source : null,
+    indexedResumes: Number(row.indexed ?? 0),
+    linkedInProfiles: linkedInCount,
+    geminiProfiles: linkedInMatches.filter(({ assessment }) => assessment.method === "gemini").length,
+    geminiEnabled: devMatchReasoningEnabled(),
+    resumeMethod: report ? report.method === "gemini" ? "gemini" as const : "rules" as const : null,
+  };
+  return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches, searchDetails,
     matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
 }
 
-type SourcedProfile = { source_id: string; profile: CandidateProfile };
+export async function readRankMatch(db: Sql, jobId: string, includeLinkedIn: boolean) {
+  const result = await readAgentMatch(db, jobId, includeLinkedIn);
+  if (!result) return;
 
-export function assessSourcedProfile(candidate: SourcedProfile, criteria: { mustHaves: string[]; niceToHaves: string[] }) {
-  const { sourceUrl, name, headline, location, photoUrl, skills, openToWork } = candidate.profile;
-  return { source_id: candidate.source_id, profile: { sourceUrl, name, headline, location, ...(photoUrl ? { photoUrl } : {}), skills, openToWork },
-    assessment: assessLinkedInCandidate(candidate.profile, criteria) };
+  const eligible = (score: number | null | undefined) => score == null || score > 0;
+  const geminiEnabled = devMatchReasoningEnabled();
+  const isIncludedLinkedIn = (assessment: { method?: string; overallScore?: number | null }) =>
+    geminiEnabled
+      ? assessment.method === "gemini" && (assessment.overallScore ?? 0) > 0
+      : eligible(assessment.overallScore);
+  const linkedInMatches = result.linkedInMatches?.filter(({ assessment }) => isIncludedLinkedIn(assessment));
+  const excludedLinkedInMatches = result.linkedInMatches
+    ?.filter(({ assessment }) => !isIncludedLinkedIn(assessment))
+    .map((item) => ({
+      ...item,
+      exclusionReason:
+        geminiEnabled && item.assessment.method !== "gemini"
+          ? "Pending Gemini assessment"
+          : (item.assessment.overallScore ?? 0) <= 0
+            ? "Overall score is 0 / 10"
+            : "Excluded by eligibility filter",
+    }));
+  const storedReport = !geminiEnabled || result.report?.method === "gemini" ? result.report : null;
+  let report = null;
+  if (storedReport) {
+    const matches = storedReport.matches.filter(({ cvScore }: { cvScore?: number | null }) => eligible(cvScore));
+    const needsReview = storedReport.needsReview?.filter(({ cvScore }: { cvScore?: number | null }) => eligible(cvScore));
+    report = {
+      ...storedReport,
+      matches,
+      ...(needsReview ? { needsReview, needsReviewCount: needsReview.length } : {}),
+      ...(storedReport.recommendedCount === undefined ? {} : {
+        recommendedCount: storedReport.recommendedCount - (storedReport.matches.length - matches.length),
+      }),
+    };
+  }
+  return {
+    ...result,
+    report,
+    linkedInMatches,
+    linkedInCount: linkedInMatches?.length ?? result.linkedInCount,
+    excludedLinkedInMatches,
+    excludedLinkedInCount: excludedLinkedInMatches?.length ?? 0,
+  };
+}
+
+type SourcedProfile = { source_id: string; profile: CandidateProfile };
+type LinkedInReasoning = {
+  signature: string;
+  revision: number;
+  entries: Record<string, { inputKey: string; checks: VerifiedCriterion[] }>;
+};
+
+function evidenceCriteria({ mustHaves, niceToHaves }: { mustHaves: string[]; niceToHaves: string[] }) {
+  return [
+    ...mustHaves.map(criterion => ({ criterion, priority: "must" as const })),
+    ...niceToHaves.map(criterion => ({ criterion, priority: "nice" as const })),
+  ];
+}
+
+function linkedInReasoningInput({ profile }: SourcedProfile) {
+  return { sources: linkedInReasoningSections(profile).map(({ text, section }, i) => ({ page: i + 1, section, text })) };
+}
+
+export function assessSourcedProfile(candidate: SourcedProfile, criteria: { mustHaves: string[]; niceToHaves: string[] }, reasoned?: VerifiedCriterion[]) {
+  const {
+    sourceUrl, name, headline, location, photoUrl, skills, openToWork,
+    about, coverPhotoUrl, profileSections, followers, connections, verified, languages, evidence,
+  } = candidate.profile;
+  return { source_id: candidate.source_id, profile: {
+    sourceUrl, name, headline, location, photoUrl, skills, openToWork,
+    about, coverPhotoUrl, profileSections, followers, connections, verified, languages, evidence,
+  },
+    assessment: assessLinkedInCandidate(candidate.profile, criteria, reasoned) };
 }
 
 export async function automaticMatchOutput(db: Database, jobId: string) {

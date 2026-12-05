@@ -8,7 +8,7 @@ const META_LABEL_RE =
   /^(Position Title|Job Title|Role Title|Level|Grade|Reporting to|Reports to|Geographical Location|Job Location|Work Location|Location|Department|Employment Type|Compensation|Salary)\s*:?\s*$/i;
 
 const KNOWN_HEADING_RE =
-  /^(?:Job Overview|Duties\s*&\s*Responsibilities|Duties and Responsibilities|Responsibilities|Job Description|Key Responsibilities|Qualifications|Requirements|Education|Experience|Skills|Critical Competencies|Behavioral Competencies(?:\s+Proficiency Level)?|Functional Competencies(?:\s+Proficiency Level)?|Anti Bribery Management Systems\s*\(ABMS\)|Business Unit and Financial Management|Process and Team Management|About the Role|What We Offer)$/i;
+  /^(?:Job Overview|Duties\s*&\s*Responsibilities|Duties and Responsibilities|Responsibilities|Job Description|Key Responsibilities|Qualifications|Requirements|Education|Experience|Skills|Critical Competencies|Behavioral Competencies(?:\s+Proficiency Level)?|Functional Competencies(?:\s+Proficiency Level)?|About the Role|What We Offer)$/i;
 
 const BULLET_RE = /^(?:[•●◦▪▫–—*-]|[\uE000-\uF8FF\uFFFD]+)\s+(.+)$/;
 const ALPHA_ITEM_RE = /^(?:[a-z]\.|[0-9]{1,2}[.)])\s+(.+)$/i;
@@ -24,7 +24,7 @@ function normalizeDescriptionText(raw: string): string {
     .replace(/&gt;/gi, ">")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n[ \t]+/g, "\n")
-    .replace(/[\uE000-\uF8FF\uFFFD]+/g, (match, offset, full) => {
+    .replace(/[\uE000-\uF8FF\uFFFD]+/g, (_match, offset, full) => {
       const prev = offset > 0 ? full[offset - 1] : "\n";
       return prev === "\n" ? "• " : " ";
     });
@@ -55,7 +55,7 @@ function parseRoleDescription(raw: string): DescBlock[] {
     const line = lines[i];
     const next = lines[i + 1];
 
-    // 1. Metadata key-value pairs (e.g. "Position Title" followed by "Manager - Operations")
+    // 1. Metadata key-value pairs (e.g. "Position Title" followed by the job title)
     if (
       META_LABEL_RE.test(line) &&
       next &&

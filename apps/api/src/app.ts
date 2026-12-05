@@ -5,7 +5,8 @@ import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import { scanJobDrive } from "./job-drive.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
-import { automaticMatchOutput, ensureHostedJobOutputs, matchConfirmedJob, readAgentMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { automaticMatchOutput, ensureHostedJobOutputs, matchConfirmedJob, readRankMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { devMatchReasoningEnabled } from "./match-evidence-reasoning.js";
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
@@ -501,6 +502,11 @@ export function createApp(
             ...(!record.data.city && sourced.city ? { city: sourced.city } : {}),
             ...(!record.data.state && sourced.state ? { state: sourced.state } : {}),
             ...(!record.data.country && sourced.country ? { country: sourced.country } : {}),
+            ...(!record.data.photoUrl && sourced.photoUrl ? { photoUrl: sourced.photoUrl } : {}),
+            ...(!record.data.coverPhotoUrl && sourced.coverPhotoUrl ? { coverPhotoUrl: sourced.coverPhotoUrl } : {}),
+            ...(!record.data.about && sourced.about ? { about: sourced.about } : {}),
+            ...(!record.data.profileSections && sourced.profileSections ? { profileSections: sourced.profileSections } : {}),
+            ...(!record.data.languages?.length && Array.isArray(sourced.languages) && sourced.languages.length ? { languages: sourced.languages } : {}),
             ...(!record.data.evidence && Array.isArray(sourced.evidence) && sourced.evidence.length ? { evidence: sourced.evidence } : {}),
           };
         }
@@ -1128,14 +1134,14 @@ export function createApp(
     )).rows[0]?.data;
     if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter || job.vacancyConfirmed !== true)
       return res.status(409).json({ error: "Select a confirmed job to revise its criteria." });
-    res.json(await reviseMatchCriteria(job.title, input));
+    res.json(await reviseMatchCriteria(job, input));
   });
   app.get("/api/jobs/:id/agent-match", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     await ensureHostedJobOutputs(db);
     const includeLinkedIn = req.query.details === "1";
     if (includeLinkedIn) await initializeHostedCandidateSourcing(db);
-    const result = await readAgentMatch(db, req.params.id, includeLinkedIn);
+    const result = await readRankMatch(db, req.params.id, includeLinkedIn);
     if (!result) return res.status(404).json({ error: "Confirmed job not found." });
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
@@ -1150,7 +1156,7 @@ export function createApp(
     await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const jobId = z.string().min(1).max(150).parse(req.params.id);
-    await db.query(
+    if (!devMatchReasoningEnabled()) await db.query(
       "INSERT INTO hosted_job_outputs(job_id) VALUES($1) ON CONFLICT(job_id) DO UPDATE SET match_version=NULL,lease_token=NULL,lease_until=NULL " +
       "WHERE hosted_job_outputs.lease_token IS NULL OR hosted_job_outputs.lease_until<=now()",
       [jobId],

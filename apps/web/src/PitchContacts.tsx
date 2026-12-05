@@ -11,6 +11,9 @@ type PitchRecord = {
     company?: string;
     name?: string;
     email?: string;
+    phone?: string;
+    mobile?: string;
+    contactPhone?: string;
     contactEmail?: string;
     contactProfileUrl?: string;
     profileUrl?: string;
@@ -95,11 +98,12 @@ export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDe
   const candidate = kind === "candidate";
   const contact = candidate ? "Candidate" : "Recruiter";
   const email = (candidate ? selected?.data.email : selected?.data.contactEmail)?.trim();
-  const profileUrl = (candidate
-    ? selected?.data.profileUrl || selected?.data.linkedinUrl ||
-      (selected?.data.sourceUrl && /^https:\/\/(?:[a-z]+\.)?linkedin\.com\/in\//i.test(selected.data.sourceUrl)
-        ? selected.data.sourceUrl : undefined)
-    : selected?.data.contactProfileUrl)?.trim();
+  const phoneNumber = (candidate
+    ? selected?.data.phone || selected?.data.contactPhone || selected?.data.mobile
+    : selected?.data.contactPhone || selected?.data.phone || selected?.data.mobile)?.trim();
+  const whatsappDigits = phoneNumber?.replace(/\D/g, "") ?? "";
+  const whatsappUrl = whatsappDigits ? `https://wa.me/${whatsappDigits}` : undefined;
+  const profileUrl = whatsappUrl;
 
   return (
     <div className="pitch-contacts">
@@ -146,8 +150,8 @@ export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDe
         ? <PitchMail key={JSON.stringify([selected.id, email])} id={selected.id} email={email} title={selected.data.title} candidate={candidate} />
         : <p className="pitch-history muted" role="status">{contact} email address isn’t available.</p>)}
       {selected && channel === "chat" && (profileUrl
-        ? <PitchChat key={selected.id} id={selected.id} profileUrl={profileUrl} candidate={candidate} />
-        : <p className="pitch-history muted" role="status">{contact} profile link isn’t available.</p>)}
+        ? <PitchChat key={selected.id} id={selected.id} profileUrl={profileUrl} phone={phoneNumber} candidate={candidate} />
+        : <p className="pitch-history muted" role="status">{`${contact} phone number isn’t available for WhatsApp.`}</p>)}
     </div>
   );
 }
@@ -428,7 +432,7 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
   );
 }
 
-function PitchChat({ id, profileUrl, candidate }: { id: string; profileUrl: string; candidate: boolean }) {
+function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUrl: string; phone?: string; candidate: boolean }) {
   const [revisions, setRevisions] = useState<ChatDraft[]>([]);
   const [sentMessages, setSentMessages] = useState<Array<{ id: string; text: string; sentAt: number }>>([]);
   const [loading, setLoading] = useState(!candidate);
@@ -515,6 +519,9 @@ function PitchChat({ id, profileUrl, candidate }: { id: string; profileUrl: stri
       if (target.protocol !== "https:" || target.username || target.password) {
         throw new Error("Invalid contact profile URL.");
       }
+      if (target.hostname === "wa.me") {
+        target.searchParams.set("text", text);
+      }
       const link = document.createElement("a");
       link.href = target.href;
       link.target = "_blank";
@@ -534,7 +541,7 @@ function PitchChat({ id, profileUrl, candidate }: { id: string; profileUrl: stri
           <div className="pitch-mail-meta-row">
             <span className="pitch-mail-meta-label">To :</span>
             <a href={profileUrl} target="_blank" rel="noopener noreferrer" className="pitch-mail-to-value">
-              {profileUrl}
+              {phone ? `WhatsApp · ${phone}` : profileUrl}
             </a>
           </div>
         </div>
