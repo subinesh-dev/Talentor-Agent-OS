@@ -83,6 +83,10 @@ export function JobSidebarProfile({
   const summary = jobText(data.summary);
   const logoUrl = jobText(data.logoUrl) || jobText(data.companyLogo) || jobText(data.companyLogoUrl);
   const sourceUrl = [data.sourceUrl, data.url].map(jobText).find((u) => /^https?:\/\//i.test(u)) || "";
+  const contactProfileRaw = jobText(data.contactProfileUrl);
+  const recruiterProfileUrl = /^https?:\/\/(?:[a-z0-9-]+\.)?linkedin\.com\/in\//i.test(contactProfileRaw)
+    ? contactProfileRaw
+    : "";
   const companyWebsite = jobText(data.companyWebsite);
   const validCompanyWebsite = /^https?:\/\//i.test(companyWebsite) ? companyWebsite : "";
   const vacancyConfirmed = data.vacancyConfirmed === true;
@@ -160,11 +164,17 @@ export function JobSidebarProfile({
             ))}
           </div>
         )}
-        {(sourceUrl || validCompanyWebsite) && (
+        {(sourceUrl || recruiterProfileUrl || validCompanyWebsite) && (
           <div className="li-hero-actions">
             {sourceUrl && (
               <a className="li-btn-primary" href={sourceUrl} target="_blank" rel="noreferrer">
                 <span>View job</span>
+                <ArrowSquareOut size={16} aria-hidden="true" />
+              </a>
+            )}
+            {recruiterProfileUrl && (
+              <a className="li-btn-secondary" href={recruiterProfileUrl} target="_blank" rel="noreferrer">
+                <span>View recruiter</span>
                 <ArrowSquareOut size={16} aria-hidden="true" />
               </a>
             )}

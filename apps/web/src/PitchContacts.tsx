@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowBendUpLeft, ArrowsClockwise, ChatCircle, CheckSquare, Envelope, Info, PaperPlaneTilt } from "@phosphor-icons/react";
+import { ArrowBendUpLeft, ArrowsClockwise, ChatCircle, CheckSquare, Envelope, Info, PaperPlaneTilt, QrCode } from "@phosphor-icons/react";
 import { api, ApiError } from "./api";
+import { WhatsAppLinkModal, type WhatsAppLinkStatus } from "./WhatsAppLinkModal";
 import "./pitch-contacts.css";
 
 type PitchRecord = {
@@ -349,8 +350,9 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
 
       <div ref={messagesRef} className="pitch-mail-messages" aria-label="Mail history">
         {loading && <p role="status" className="muted">Loading Gmail history…</p>}
-        {error && <p role="alert">{error}</p>}
-        {!loading && !error && !messages.length && !cursor && <p className="muted">No mail found for this address.</p>}
+        {!loading && !orderedMessages.length && !cursor && (
+          <p className="muted pitch-mail-empty" role="status">There is no history</p>
+        )}
         {!error && cursor && <button type="button" className="secondary" disabled={loading} onClick={() => setPage({ cursor, request: 0 })}>Load more</button>}
         {orderedMessages.length > 0 && <ul className="pitch-history-list">
           {orderedMessages.map((message) => {
@@ -371,7 +373,6 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
             </li>;
           })}
         </ul>}
-        {!loading && error && <button type="button" className="secondary" onClick={() => setPage({ ...page, request: page.request + 1 })}>Try again</button>}
       </div>
 
       <form className="pitch-mail-compose" aria-label="Mail draft" onSubmit={send}>
@@ -434,9 +435,12 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
 
 function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUrl: string; phone?: string; candidate: boolean }) {
   const [revisions, setRevisions] = useState<ChatDraft[]>([]);
-  const [sentMessages, setSentMessages] = useState<Array<{ id: string; text: string; sentAt: number }>>([]);
+  const [waMessages, setWaMessages] = useState<Array<{ id: string; direction: "sent" | "received"; text: string; sentAt: number }>>([]);
+  const [waStatus, setWaStatus] = useState<WhatsAppLinkStatus | null>(null);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [loading, setLoading] = useState(!candidate);
   const [draftLoading, setDraftLoading] = useState(!candidate);
+  const [sending, setSending] = useState(false);
   const [body, setBody] = useState(candidate ? candidateChat : "");
   const [instruction, setInstruction] = useState("");
   const [revising, setRevising] = useState(false);
@@ -446,6 +450,37 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
   const jobPath = `/discovery/jobs/${encodeURIComponent(id)}`;
 
   const rewritePath = candidate ? `/pitch/contacts/${encodeURIComponent(id)}/mail/draft` : `${jobPath}/outreach-rewrite`;
+
+  useEffect(() => {
+    if (!phone) return;
+    let active = true;
+    const loadWhatsApp = async () => {
+      try {
+        const res = await api(`/whatsapp/messages?phone=${encodeURIComponent(phone)}`);
+        if (!active || !res) return;
+        setWaStatus({
+          status: res.status ?? "disconnected",
+          qrDataUrl: res.qrDataUrl ?? null,
+          phone: res.phone ?? null,
+          name: res.name ?? null,
+          lastError: res.lastError ?? null,
+        });
+        if (Array.isArray(res.messages)) {
+          setWaMessages(res.messages);
+        }
+      } catch {
+        // ignore transient poll failures
+      }
+    };
+    void loadWhatsApp();
+    const timer = window.setInterval(() => {
+      void loadWhatsApp();
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [phone, refreshTick]);
 
   useEffect(() => {
     if (candidate) return;
@@ -480,8 +515,8 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
   const chatBubbles = [
     ...revisions
       .filter((item) => item.data.status === "Sent")
-      .map((item, idx) => ({ id: `rev-${idx}`, text: item.data.text, sentAt: null as number | null })),
-    ...sentMessages,
+      .map((item, idx) => ({ id: `rev-${idx}`, direction: "sent" as const, text: item.data.text, sentAt: null as number | null })),
+    ...waMessages,
   ];
 
   useEffect(() => {
@@ -511,38 +546,70 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
   async function sendChat(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = body.trim();
-    if (!text || revising) return;
+    if (!text || revising || sending) return;
+    if (!phone) {
+      setError("Recipient phone number is required.");
+      return;
+    }
+    if (waStatus?.status !== "connected") {
+      setLinkModalOpen(true);
+      setError("Link your WhatsApp via QR scan first to send directly from your number.");
+      return;
+    }
+    setSending(true);
     setError("");
     try {
-      await navigator.clipboard.writeText(text).catch(() => {});
-      const target = new URL(profileUrl);
-      if (target.protocol !== "https:" || target.username || target.password) {
-        throw new Error("Invalid contact profile URL.");
+      const res = await api("/whatsapp/send", "POST", { phone, text });
+      if (res?.message) {
+        setWaMessages((prev) =>
+          prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message],
+        );
+      } else {
+        setWaMessages((prev) => [...prev, { id: `sent-${Date.now()}`, direction: "sent", text, sentAt: Date.now() }]);
       }
-      if (target.hostname === "wa.me") {
-        target.searchParams.set("text", text);
-      }
-      const link = document.createElement("a");
-      link.href = target.href;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.click();
-      setSentMessages((prev) => [...prev, { id: `sent-${Date.now()}`, text, sentAt: Date.now() }]);
       setBody("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open contact profile.");
+      setError(err instanceof Error ? err.message : "Could not send WhatsApp message.");
+    } finally {
+      setSending(false);
     }
   }
 
   return (
     <section className="pitch-history pitch-mail-thread" aria-label="Chat">
+      <WhatsAppLinkModal
+        open={linkModalOpen}
+        onClose={() => setLinkModalOpen(false)}
+        onStatusChange={(next) => {
+          setWaStatus(next);
+          if (next.status === "connected") setError("");
+        }}
+      />
       <header className="pitch-mail-header">
         <div className="pitch-mail-meta">
           <div className="pitch-mail-meta-row">
+            <span className="pitch-mail-meta-label">From :</span>
+            {waStatus?.status === "connected" ? (
+              <span className="pitch-mail-to-value">
+                WhatsApp · {waStatus.phone || "Linked device"}{waStatus.name ? ` (${waStatus.name})` : ""}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="secondary"
+                style={{ padding: "4px 10px", fontSize: "12px", display: "inline-flex", alignItems: "center", gap: "6px" }}
+                onClick={() => setLinkModalOpen(true)}
+              >
+                <QrCode size={14} aria-hidden="true" />
+                Link WhatsApp (QR)
+              </button>
+            )}
+          </div>
+          <div className="pitch-mail-meta-row">
             <span className="pitch-mail-meta-label">To :</span>
-            <a href={profileUrl} target="_blank" rel="noopener noreferrer" className="pitch-mail-to-value">
+            <span className="pitch-mail-to-value">
               {phone ? `WhatsApp · ${phone}` : profileUrl}
-            </a>
+            </span>
           </div>
         </div>
         <button
@@ -563,10 +630,10 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
         {chatBubbles.length > 0 && (
           <ul className="pitch-history-list">
             {chatBubbles.map((item) => (
-              <li key={item.id} data-direction="sent">
+              <li key={item.id} data-direction={item.direction}>
                 <div>
-                  <strong>Message</strong>
-                  <small>Sent{item.sentAt ? " · " + new Date(item.sentAt).toLocaleString() : ""}</small>
+                  <strong>{item.direction === "received" ? "Received" : "Sent"}</strong>
+                  <small>{item.sentAt ? new Date(item.sentAt).toLocaleString() : ""}</small>
                 </div>
                 <p>{item.text}</p>
               </li>

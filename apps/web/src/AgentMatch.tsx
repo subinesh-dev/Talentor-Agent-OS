@@ -9,7 +9,9 @@ import {
   CaretDown,
   CaretUp,
   Check,
+  CheckCircle,
   CircleNotch,
+  DownloadSimple,
   MagnifyingGlass,
   SlidersHorizontal,
   Sparkle,
@@ -102,44 +104,14 @@ type LinkedInMatch = {
   };
 };
 
-const linkedInEvidenceListFormat = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
-
 function linkedInCandidateSummary(
   profile: LinkedInMatch["profile"],
-  assessment: LinkedInMatch["assessment"],
-  jobLabel: string,
 ) {
   const sentences: string[] = [];
   const headline = profile.headline.trim().replace(/^[\s\-–—]+/u, "").replace(/^at\s+/iu, "");
   if (headline) sentences.push(headline.endsWith(".") ? headline : headline + ".");
   if (profile.location?.trim()) sentences.push(`Based in ${profile.location.trim()}.`);
-
-  const { required, supportedRequired, preferred, supportedPreferred } = assessment.coverage;
-  const criteriaCount = required + preferred;
-  if (criteriaCount) {
-    sentences.push(
-      `For ${jobLabel}, profile evidence supports ${supportedRequired} of ${required} required and ${supportedPreferred} of ${preferred} preferred criteria.`,
-    );
-  } else {
-    sentences.push(`No scorecard criteria are available yet for ${jobLabel}, so fit cannot be assessed.`);
-  }
-
-  const statusCounts = [
-    assessment.checks.filter(({ verdict }) => verdict === "partial").length,
-    assessment.checks.filter(({ verdict }) => verdict === "not_found").length,
-    assessment.checks.filter(({ verdict }) => verdict === "unassessable").length,
-  ];
-  const statusSummary = [
-    statusCounts[0] > 0 && `${statusCounts[0]} partial`,
-    statusCounts[1] > 0 && `${statusCounts[1]} not found`,
-    statusCounts[2] > 0 && `${statusCounts[2]} needing follow-up`,
-  ].filter((status): status is string => Boolean(status));
-  if (statusSummary.length) {
-    sentences.push(`Evidence review: ${linkedInEvidenceListFormat.format(statusSummary)}.`);
-  } else if (criteriaCount && !assessment.checks.length) {
-    sentences.push("Criterion-level evidence is not available yet.");
-  }
-  if (!sentences.length) sentences.push("No summary or scorecard evidence is available from this profile yet.");
+  if (!sentences.length) sentences.push("No summary is available from this profile yet.");
   return sentences.join(" ");
 }
 type AgentResponse = {
@@ -953,7 +925,7 @@ export function AgentMatch({
           </div>
           {job && showRequirements && (
             <RankSearchDetailsDrawer
-              key={job.id}
+              key={"search-details:" + job.id}
               job={job}
               scorecard={scorecard}
               searchDetails={searchDetails}
@@ -964,7 +936,7 @@ export function AgentMatch({
           {job &&
             (available ? (
               <JobAgentReview
-                key={job.id}
+                key={"agent-review:" + job.id}
                 job={job}
                 jobId={job.id}
                 jobLabel={[job.data.title, job.data.company].filter(Boolean).join(" at ")}
@@ -1028,41 +1000,55 @@ function JobAgentReview({
   const [openToWorkOnly, setOpenToWorkOnly] = useState(false);
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [showExcludedDrawer, setShowExcludedDrawer] = useState(false);
+  const [excludeNamesInput, setExcludeNamesInput] = useState("");
+  const [excludeNamesFeedback, setExcludeNamesFeedback] = useState("");
+  const [selectedExcludedIds, setSelectedExcludedIds] = useState<string[]>([]);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const downloadMenuRef = useRef<HTMLDivElement>(null);
   const [sortOrder, setSortOrder] = useState<"score_desc" | "score_asc">("score_desc");
   const excludedStorageKey = `talentor:excluded-candidates:${jobId}`;
-  const [manuallyExcludedIds, setManuallyExcludedIds] = useState<string[]>(() => {
+  const restoredStorageKey = `talentor:restored-candidates:${jobId}`;
+  const readStoredIds = (key: string): string[] => {
     if (typeof window === "undefined") return [];
     try {
-      const raw = window.localStorage.getItem(`talentor:excluded-candidates:${jobId}`);
+      const raw = window.localStorage.getItem(key);
       const parsed = raw ? JSON.parse(raw) : [];
       return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
     } catch {
       return [];
     }
-  });
+  };
+  const [manuallyExcludedIds, setManuallyExcludedIds] = useState<string[]>(() => readStoredIds(excludedStorageKey));
+  const [manuallyRestoredIds, setManuallyRestoredIds] = useState<string[]>(() => readStoredIds(restoredStorageKey));
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(excludedStorageKey);
-      const parsed = raw ? JSON.parse(raw) : [];
-      setManuallyExcludedIds(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : []);
-    } catch {
-      setManuallyExcludedIds([]);
-    }
-  }, [excludedStorageKey]);
-  const updateManuallyExcluded = useCallback((updater: (prev: string[]) => string[]) => {
-    setManuallyExcludedIds((prev) => {
+    setManuallyExcludedIds(readStoredIds(excludedStorageKey));
+    setManuallyRestoredIds(readStoredIds(restoredStorageKey));
+  }, [excludedStorageKey, restoredStorageKey]);
+  const updateStoredIds = (
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    key: string,
+    updater: (prev: string[]) => string[],
+  ) => {
+    setter((prev) => {
       const next = updater(prev);
       if (typeof window !== "undefined") {
         try {
-          window.localStorage.setItem(excludedStorageKey, JSON.stringify(next));
+          window.localStorage.setItem(key, JSON.stringify(next));
         } catch {
           // ignore storage quota errors
         }
       }
       return next;
     });
-  }, [excludedStorageKey]);
+  };
+  const updateManuallyExcluded = useCallback(
+    (updater: (prev: string[]) => string[]) => updateStoredIds(setManuallyExcludedIds, excludedStorageKey, updater),
+    [excludedStorageKey],
+  );
+  const updateManuallyRestored = useCallback(
+    (updater: (prev: string[]) => string[]) => updateStoredIds(setManuallyRestoredIds, restoredStorageKey, updater),
+    [restoredStorageKey],
+  );
   const endpoint = "/jobs/" + encodeURIComponent(jobId);
 
   useEffect(() => {
@@ -1099,6 +1085,24 @@ function JobAgentReview({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showExcludedDrawer]);
+
+  useEffect(() => {
+    if (!downloadMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(e.target as Node)) {
+        setDownloadMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDownloadMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [downloadMenuOpen]);
 
   async function handleTogglePlacement(
     target: { key: string; candidateName: string; fileName?: string; cvScore: number | null },
@@ -1226,13 +1230,72 @@ function JobAgentReview({
   const hasRecommendationGroups = report?.recommendedCount !== undefined;
   const candidates = [...matches, ...(report?.needsReview ?? [])];
   const rawLinkedInMatches = view.linkedInMatches ?? [];
+  const rawApiExcluded = view.excludedLinkedInMatches ?? [];
   const manualExcludedSet = new Set(manuallyExcludedIds);
-  const linkedInMatches = rawLinkedInMatches.filter(({ source_id }) => !manualExcludedSet.has(source_id));
+  const manualRestoredSet = new Set(manuallyRestoredIds);
+  const linkedInMatches = [
+    ...rawLinkedInMatches.filter(({ source_id }) => !manualExcludedSet.has(source_id)),
+    ...rawApiExcluded.filter(({ source_id }) => manualRestoredSet.has(source_id) && !manualExcludedSet.has(source_id)),
+  ];
   const manuallyExcludedMatches = rawLinkedInMatches
     .filter(({ source_id }) => manualExcludedSet.has(source_id))
     .map((item) => ({ ...item, exclusionReason: "Excluded by recruiter", isManual: true }));
-  const apiExcludedMatches = (view.excludedLinkedInMatches ?? []).map((item) => ({ ...item, isManual: false }));
+  const apiExcludedMatches = rawApiExcluded
+    .filter(({ source_id }) => !manualRestoredSet.has(source_id) || manualExcludedSet.has(source_id))
+    .map((item) => ({ ...item, isManual: false }));
   const excludedLinkedInMatches = [...manuallyExcludedMatches, ...apiExcludedMatches];
+  const restoreExcludedCandidates = (sourceIds: string[]) => {
+    if (!sourceIds.length) return;
+    const idSet = new Set(sourceIds);
+    updateManuallyExcluded((prev) => prev.filter((id) => !idSet.has(id)));
+    const apiIds = sourceIds.filter((id) => rawApiExcluded.some((item) => item.source_id === id));
+    if (apiIds.length) {
+      updateManuallyRestored((prev) => {
+        const next = new Set(prev);
+        for (const id of apiIds) next.add(id);
+        return [...next];
+      });
+    }
+    setSelectedExcludedIds((prev) => prev.filter((id) => !idSet.has(id)));
+  };
+  const restoreExcludedCandidate = (sourceId: string) => restoreExcludedCandidates([sourceId]);
+  const excludeRankedCandidates = (sourceIds: string[]) => {
+    if (!sourceIds.length) return;
+    const idSet = new Set(sourceIds);
+    updateManuallyRestored((prev) => prev.filter((id) => !idSet.has(id)));
+    updateManuallyExcluded((prev) => {
+      const next = new Set(prev);
+      for (const id of sourceIds) next.add(id);
+      return [...next];
+    });
+  };
+  const excludeRankedCandidate = (sourceId: string) => excludeRankedCandidates([sourceId]);
+  const handleBatchExcludeByName = (event: React.FormEvent) => {
+    event.preventDefault();
+    const queries = excludeNamesInput
+      .split(/[\n,;]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (!queries.length) {
+      setExcludeNamesFeedback("Enter one or more candidate names to exclude.");
+      return;
+    }
+    const matchedIds = linkedInMatches
+      .filter(({ profile }) => {
+        const name = (profile.name ?? "").trim().toLowerCase();
+        return name && queries.some((q) => name === q || name.includes(q));
+      })
+      .map(({ source_id }) => source_id);
+    if (!matchedIds.length) {
+      setExcludeNamesFeedback("No matching ranked candidates found.");
+      return;
+    }
+    excludeRankedCandidates(matchedIds);
+    setExcludeNamesInput("");
+    setExcludeNamesFeedback(
+      `Excluded ${matchedIds.length} ${matchedIds.length === 1 ? "candidate" : "candidates"}.`,
+    );
+  };
   const activeDrawerFilterCount = [
     locationFilter.trim(),
     skillFilter.trim(),
@@ -1453,7 +1516,150 @@ function JobAgentReview({
   const totalCandidateCount = linkedInMatches.length + candidates.length;
   const filteredCandidateCount = sortedLinkedInMatches.length + sortedCandidates.length;
 
-  const reasonedProfiles = sortedLinkedInMatches.filter(({ assessment }) => assessment.method === "gemini").length;
+  const totalLinkedInProfiles =
+    view.searchDetails?.linkedInProfiles ?? (rawLinkedInMatches.length + rawApiExcluded.length);
+  const isAgentReviewing =
+    state === "running" ||
+    state === "queued" ||
+    state === "retrying" ||
+    (Boolean(view.searchDetails?.geminiEnabled) &&
+      (view.searchDetails?.geminiProfiles ?? 0) < (view.searchDetails?.linkedInProfiles ?? 0));
+  const downloadRankedCandidatesCsv = () => {
+    const csvCell = (value: string | number | null | undefined) => {
+      const text = value == null ? "" : String(value);
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+    const headers = [
+      "Rank",
+      "Name",
+      "Overall Score",
+      "Recommendation",
+      "Current Status",
+      "Required Met",
+      "Preferred Met",
+      "Headline",
+      "Location",
+      "LinkedIn Profile Link",
+      "Source",
+    ];
+    const rows: string[][] = [];
+    let rank = 1;
+    for (const { source_id, profile, assessment } of sortedLinkedInMatches) {
+      const placementKey = "linkedin:" + source_id;
+      const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
+      rows.push([
+        String(rank++),
+        profile.name ?? "",
+        assessment.overallScore != null ? assessment.overallScore.toFixed(1) : "",
+        assessment.recommended ? "Recommended" : "Needs review",
+        isPassed ? "Passed" : "Waiting",
+        `${assessment.coverage.supportedRequired} of ${assessment.coverage.required}`,
+        `${assessment.coverage.supportedPreferred} of ${assessment.coverage.preferred}`,
+        profile.headline ?? "",
+        candidateProfileLocation(profile) ?? "",
+        profile.sourceUrl ?? "",
+        "LinkedIn",
+      ]);
+    }
+    for (const candidate of sortedCandidates) {
+      const isPassed = placementOverrides[candidate.resumeHash] ?? passedResumes.has(candidate.resumeHash);
+      const isRecommended = hasRecommendationGroups
+        ? recommendedSet.has(candidate)
+        : candidate.coverage.required > 0 && candidate.coverage.supportedRequired === candidate.coverage.required;
+      rows.push([
+        String(rank++),
+        candidate.candidateName ?? "",
+        candidate.cvScore != null ? candidate.cvScore.toFixed(1) : "",
+        isRecommended ? "Recommended" : "Needs review",
+        isPassed ? "Passed" : "Waiting",
+        `${candidate.coverage.supportedRequired} of ${candidate.coverage.required}`,
+        `${candidate.coverage.supportedPreferred} of ${candidate.coverage.preferred}`,
+        candidate.fileName ?? "",
+        "",
+        "",
+        "Resume",
+      ]);
+    }
+    const csv = "\uFEFF" + [headers, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const slug = (jobLabel || "ranked-candidates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${slug || "ranked-candidates"}-ranked.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+  const downloadRankedCandidatesPdf = async () => {
+    const [{ jsPDF }, { default: autoTable }] = await Promise.all([
+      import("jspdf"),
+      import("jspdf-autotable"),
+    ]);
+    const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+    const title = jobLabel ? `${jobLabel} — Ranked Candidates` : "Ranked Candidates";
+    doc.setFontSize(14);
+    doc.text(title, 40, 36);
+    doc.setFontSize(9);
+    doc.setTextColor(100);
+    doc.text(
+      `${sortedLinkedInMatches.length + sortedCandidates.length} candidates · Generated ${new Date().toLocaleString()}`,
+      40,
+      52,
+    );
+    const body: string[][] = [];
+    let rank = 1;
+    for (const { source_id, profile, assessment } of sortedLinkedInMatches) {
+      const placementKey = "linkedin:" + source_id;
+      const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
+      body.push([
+        String(rank++),
+        profile.name ?? "",
+        assessment.overallScore != null ? `${assessment.overallScore.toFixed(1)} / 10` : "",
+        assessment.recommended ? "Recommended" : "Needs review",
+        isPassed ? "Passed" : "Waiting",
+        `${assessment.coverage.supportedRequired}/${assessment.coverage.required}`,
+        `${assessment.coverage.supportedPreferred}/${assessment.coverage.preferred}`,
+        profile.sourceUrl ?? "",
+      ]);
+    }
+    for (const candidate of sortedCandidates) {
+      const isPassed = placementOverrides[candidate.resumeHash] ?? passedResumes.has(candidate.resumeHash);
+      const isRecommended = hasRecommendationGroups
+        ? recommendedSet.has(candidate)
+        : candidate.coverage.required > 0 && candidate.coverage.supportedRequired === candidate.coverage.required;
+      body.push([
+        String(rank++),
+        candidate.candidateName ?? "",
+        candidate.cvScore != null ? `${candidate.cvScore.toFixed(1)} / 10` : "",
+        isRecommended ? "Recommended" : "Needs review",
+        isPassed ? "Passed" : "Waiting",
+        `${candidate.coverage.supportedRequired}/${candidate.coverage.required}`,
+        `${candidate.coverage.supportedPreferred}/${candidate.coverage.preferred}`,
+        candidate.fileName ?? "",
+      ]);
+    }
+    autoTable(doc, {
+      startY: 64,
+      head: [["#", "Name", "Score", "Fit", "Status", "Required", "Preferred", "LinkedIn Profile / Source"]],
+      body,
+      styles: { fontSize: 8, cellPadding: 5, overflow: "linebreak" },
+      headStyles: { fillColor: [15, 23, 42] },
+      columnStyles: {
+        0: { cellWidth: 28 },
+        1: { cellWidth: 120 },
+        2: { cellWidth: 55 },
+        3: { cellWidth: 78 },
+        4: { cellWidth: 55 },
+        5: { cellWidth: 52 },
+        6: { cellWidth: 52 },
+        7: { cellWidth: "auto" },
+      },
+    });
+    const slug = (jobLabel || "ranked-candidates").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    doc.save(`${slug || "ranked-candidates"}-ranked.pdf`);
+  };
   const selectedLinkedIn = candidateId.startsWith("linkedin:")
     ? (linkedInMatches.find((item) => "linkedin:" + item.source_id === candidateId) ??
        excludedLinkedInMatches.find((item) => "linkedin:" + item.source_id === candidateId) ??
@@ -1474,9 +1680,13 @@ function JobAgentReview({
           {Boolean(sortedLinkedInMatches.length) && (
             <div className="agent-sourced-evidence-title">
               <h2>Preferred Candidates</h2>
-              <span className="muted">
-                {sortedLinkedInMatches.length} {sortedLinkedInMatches.length === 1 ? "candidate" : "candidates"}
-                {reasonedProfiles > 0 && ` · ${reasonedProfiles} assessed by Gemini`}
+              <span className="muted rank-progress-status">
+                {isAgentReviewing ? (
+                  <CircleNotch size={14} className="rank-status-spinner" aria-label="Reviewing candidates" />
+                ) : (
+                  <CheckCircle size={14} weight="fill" className="rank-status-done" aria-label="Review complete" />
+                )}
+                {sortedLinkedInMatches.length}/{totalLinkedInProfiles} ranked
               </span>
             </div>
           )}
@@ -1504,6 +1714,52 @@ function JobAgentReview({
               <span className="rank-filter-count">{activeDrawerFilterCount}</span>
             )}
           </button>
+          <div ref={downloadMenuRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="secondary rank-filter-trigger"
+              disabled={sortedLinkedInMatches.length === 0 && sortedCandidates.length === 0}
+              aria-expanded={downloadMenuOpen}
+              aria-haspopup="menu"
+              title="Download ranked candidates"
+              onClick={() => setDownloadMenuOpen((open) => !open)}
+            >
+              <DownloadSimple size={16} aria-hidden="true" />
+              Download
+              <CaretDown size={13} aria-hidden="true" />
+            </button>
+            {downloadMenuOpen && (
+              <div
+                className="topbar-settings-dropdown"
+                role="menu"
+                aria-label="Download format"
+                style={{ right: 0, minWidth: "170px" }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="topbar-settings-item"
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    downloadRankedCandidatesCsv();
+                  }}
+                >
+                  <span>Download CSV (.csv)</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="topbar-settings-item"
+                  onClick={() => {
+                    setDownloadMenuOpen(false);
+                    void downloadRankedCandidatesPdf();
+                  }}
+                >
+                  <span>Download PDF (.pdf)</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="secondary rank-filter-trigger"
@@ -1514,18 +1770,21 @@ function JobAgentReview({
             <ArrowsDownUp size={16} aria-hidden="true" />
             {sortOrder === "score_desc" ? "Score: High–Low" : "Score: Low–High"}
           </button>
-          {excludedLinkedInMatches.length > 0 && (
-            <button
-              type="button"
-              className="secondary rank-filter-trigger"
-              aria-expanded={showExcludedDrawer}
-              aria-controls="rank-excluded-candidates-drawer"
-              onClick={() => setShowExcludedDrawer(true)}
-            >
-              Excluded
+          <button
+            type="button"
+            className="secondary rank-filter-trigger"
+            aria-expanded={showExcludedDrawer}
+            aria-controls="rank-excluded-candidates-drawer"
+            onClick={() => {
+              setExcludeNamesFeedback("");
+              setShowExcludedDrawer(true);
+            }}
+          >
+            Excluded
+            {excludedLinkedInMatches.length > 0 && (
               <span className="rank-filter-count">{excludedLinkedInMatches.length}</span>
-            </button>
-          )}
+            )}
+          </button>
           {hasCandidateFilters && (
             <button
               className="secondary candidate-clear-filters"
@@ -1541,7 +1800,7 @@ function JobAgentReview({
           </div>
         </div>
       )}
-      {showExcludedDrawer && excludedLinkedInMatches.length > 0 && (typeof document !== "undefined" ? createPortal(
+      {showExcludedDrawer && (typeof document !== "undefined" ? createPortal(
         <div
           className="modal-backdrop"
           onMouseDown={(e) => {
@@ -1581,52 +1840,137 @@ function JobAgentReview({
               </div>
             </header>
             <div className="rank-excluded-drawer-body">
-              <ul className="workspace-record-list">
-                {excludedLinkedInMatches.map(({ source_id, profile, assessment, exclusionReason, isManual }) => (
-                  <li className="workspace-record-row confirmed-record-row rank-excluded-row" key={source_id}>
-                    <div className="rank-excluded-row-head">
-                      <span className="list-card-lead">
-                        <PersonInitialsAvatar name={profile.name} photoUrl={profile.photoUrl} openToWork={profile.openToWork} />
-                        <span className="workspace-record-copy">
-                          <strong>{profile.name}</strong>
-                          {profile.headline && <small>{profile.headline}</small>}
-                          {candidateProfileLocation(profile) && <small>{candidateProfileLocation(profile)}</small>}
+              <form className="rank-excluded-add-form" onSubmit={handleBatchExcludeByName}>
+                <label htmlFor="rank-exclude-names-input" className="muted" style={{ fontSize: "12px", fontWeight: 500 }}>
+                  Exclude candidates by name (comma or new line separated)
+                </label>
+                <div className="rank-excluded-add-row">
+                  <textarea
+                    id="rank-exclude-names-input"
+                    rows={2}
+                    placeholder="e.g. John Doe, Jane Smith"
+                    value={excludeNamesInput}
+                    onChange={(e) => setExcludeNamesInput(e.target.value)}
+                  />
+                  <button type="submit" className="primary" disabled={!excludeNamesInput.trim()}>
+                    Exclude
+                  </button>
+                </div>
+                {excludeNamesFeedback && (
+                  <p className="muted" role="status" style={{ margin: 0, fontSize: "12px" }}>
+                    {excludeNamesFeedback}
+                  </p>
+                )}
+              </form>
+
+              {excludedLinkedInMatches.length > 0 && (
+                <div className="rank-excluded-bulk-bar">
+                  <label className="rank-excluded-select-all">
+                    <input
+                      type="checkbox"
+                      checked={
+                        excludedLinkedInMatches.length > 0 &&
+                        excludedLinkedInMatches.every(({ source_id }) => selectedExcludedIds.includes(source_id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedExcludedIds(excludedLinkedInMatches.map(({ source_id }) => source_id));
+                        } else {
+                          setSelectedExcludedIds([]);
+                        }
+                      }}
+                    />
+                    <span>Select all ({selectedExcludedIds.length}/{excludedLinkedInMatches.length})</span>
+                  </label>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={selectedExcludedIds.length === 0}
+                      onClick={() => restoreExcludedCandidates(selectedExcludedIds)}
+                    >
+                      Restore selected{selectedExcludedIds.length > 0 ? ` (${selectedExcludedIds.length})` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => restoreExcludedCandidates(excludedLinkedInMatches.map(({ source_id }) => source_id))}
+                    >
+                      Restore all
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {excludedLinkedInMatches.length === 0 ? (
+                <p className="muted" style={{ textAlign: "center", padding: "24px 0" }}>
+                  No candidates are currently excluded.
+                </p>
+              ) : (
+                <ul className="workspace-record-list">
+                  {excludedLinkedInMatches.map(({ source_id, profile, assessment }) => {
+                    const isChecked = selectedExcludedIds.includes(source_id);
+                    const openProfile = () => {
+                      setShowExcludedDrawer(false);
+                      setCandidateId("linkedin:" + source_id);
+                    };
+                    return (
+                      <li
+                        className="workspace-record-row confirmed-record-row rank-excluded-row"
+                        key={source_id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Inspect ${profile.name}`}
+                        onClick={openProfile}
+                        onKeyDown={(e) => {
+                          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                            e.preventDefault();
+                            openProfile();
+                          }
+                        }}
+                      >
+                        <span className="list-card-lead" style={{ minWidth: 0, flex: "1 1 auto" }}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${profile.name}`}
+                            checked={isChecked}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedExcludedIds((prev) => (prev.includes(source_id) ? prev : [...prev, source_id]));
+                              } else {
+                                setSelectedExcludedIds((prev) => prev.filter((id) => id !== source_id));
+                              }
+                            }}
+                          />
+                          <PersonInitialsAvatar name={profile.name} photoUrl={profile.photoUrl} openToWork={profile.openToWork} />
+                          <span className="workspace-record-copy">
+                            <strong>{profile.name}</strong>
+                          </span>
                         </span>
-                      </span>
-                      <span className="rank-excluded-row-meta">
-                        <span className="agent-metric-value">
-                          <strong>{(assessment.overallScore ?? 0).toFixed(1)}</strong>
-                          <span>/ 10</span>
-                        </span>
-                      </span>
-                    </div>
-                    <div className="rank-excluded-row-foot">
-                      <span className="muted">{exclusionReason ?? "Overall score is 0 / 10"}</span>
-                      <div style={{ display: "flex", gap: "8px" }}>
-                        {isManual && (
+                        <span className="rank-excluded-row-actions">
+                          <span className="agent-metric-value" style={{ whiteSpace: "nowrap" }}>
+                            <strong>{(assessment.overallScore ?? 0).toFixed(1)}</strong>
+                            <span>/ 10</span>
+                          </span>
                           <button
                             type="button"
-                            className="secondary"
-                            onClick={() => updateManuallyExcluded((prev) => prev.filter((id) => id !== source_id))}
+                            className="icon-button"
+                            aria-label={`Restore ${profile.name}`}
+                            title="Restore to ranked"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              restoreExcludedCandidate(source_id);
+                            }}
                           >
-                            Restore
+                            <ArrowClockwise size={17} aria-hidden="true" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => {
-                            setShowExcludedDrawer(false);
-                            setCandidateId("linkedin:" + source_id);
-                          }}
-                        >
-                          Inspect profile
-                        </button>
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
             <footer className="intake-preferences-footer">
               <span />
@@ -1795,12 +2139,6 @@ function JobAgentReview({
             </div>
           </section>
         </div>
-      )}
-      {view.searchDetails?.geminiEnabled && view.searchDetails.geminiProfiles < view.searchDetails.linkedInProfiles && (
-        <p className="muted" role="status">
-          Gemini has reviewed {view.searchDetails.geminiProfiles} of {view.searchDetails.linkedInProfiles} LinkedIn profiles.
-          {" "}{state === "running" ? "Results appear as each batch finishes." : "Rerun resumes the review from the last saved batch."}
-        </p>
       )}
       {error && (
         <p className="error" role="status">
@@ -2093,6 +2431,7 @@ function JobAgentReview({
                         </span>
                       </div>
                       {profile.headline && <small>{profile.headline}</small>}
+                      {profileLocation && <small>{profileLocation}</small>}
                     </div>
                   </div>
                 )}
@@ -2119,53 +2458,28 @@ function JobAgentReview({
                   >
                     <User size={18} aria-hidden="true" />
                   </button>
-                  {manualExcludedSet.has(selectedLinkedIn.source_id) ? (
+                  {excludedLinkedInMatches.some((item) => item.source_id === selectedLinkedIn.source_id) ? (
                     <button
                       type="button"
                       className="secondary"
                       onClick={() => {
-                        updateManuallyExcluded((prev) => prev.filter((id) => id !== selectedLinkedIn.source_id));
+                        restoreExcludedCandidate(selectedLinkedIn.source_id);
                       }}
                     >
                       Restore to ranked
                     </button>
-                  ) : !excludedLinkedInMatches.some((item) => item.source_id === selectedLinkedIn.source_id) ? (
+                  ) : (
                     <button
                       type="button"
                       className="secondary"
                       onClick={() => {
-                        updateManuallyExcluded((prev) =>
-                          prev.includes(selectedLinkedIn.source_id) ? prev : [...prev, selectedLinkedIn.source_id],
-                        );
+                        excludeRankedCandidate(selectedLinkedIn.source_id);
                         setCandidateId("");
                       }}
                     >
                       Exclude
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isPassed}
-                    aria-label={`${profile.name}: ${isPassed ? "Passed" : "Waiting"}. Click to mark as ${isPassed ? "Waiting" : "Passed"}`}
-                    className={"agent-status-toggle" + (isPassed ? " is-passed" : "")}
-                    disabled={togglingHash === placementKey}
-                    onClick={() =>
-                      void handleTogglePlacement(
-                        {
-                          key: placementKey,
-                          candidateName: profile.name,
-                          cvScore: overallScore,
-                        },
-                        !isPassed,
-                      )
-                    }
-                  >
-                    <span className="agent-status-track" aria-hidden="true">
-                      <span className="agent-status-thumb" />
-                    </span>
-                    <span>{isPassed ? "Passed" : "Waiting"}</span>
-                  </button>
+                  )}
                   <button
                     type="button"
                     className="icon-button"
@@ -2199,7 +2513,7 @@ function JobAgentReview({
                         <section className="candidate-detail-section" aria-label="Candidate summary">
                           <span className="candidate-detail-label">Candidate summary</span>
                           <p className="agent-ai-summary-copy">
-                            {linkedInCandidateSummary(profile, assessment, jobLabel)}
+                            {linkedInCandidateSummary(profile)}
                           </p>
                         </section>
                       </div>
@@ -2367,30 +2681,6 @@ function JobAgentReview({
                     onClick={() => setDrawerMode((mode) => (mode === "profile" ? "match" : "profile"))}
                   >
                     <User size={18} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isPassed}
-                    aria-label={`${candidate.candidateName}: ${isPassed ? "Passed" : "Waiting"}. Click to mark as ${isPassed ? "Waiting" : "Passed"}`}
-                    className={"agent-status-toggle" + (isPassed ? " is-passed" : "")}
-                    disabled={togglingHash === candidate.resumeHash}
-                    onClick={() =>
-                      void handleTogglePlacement(
-                        {
-                          key: candidate.resumeHash,
-                          candidateName: candidate.candidateName,
-                          fileName: candidate.fileName,
-                          cvScore: candidate.cvScore ?? null,
-                        },
-                        !isPassed,
-                      )
-                    }
-                  >
-                    <span className="agent-status-track" aria-hidden="true">
-                      <span className="agent-status-thumb" />
-                    </span>
-                    <span>{isPassed ? "Passed" : "Waiting"}</span>
                   </button>
                   <button
                     type="button"

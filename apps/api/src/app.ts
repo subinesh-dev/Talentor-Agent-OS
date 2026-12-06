@@ -25,6 +25,7 @@ import { z } from "zod";
 import { auth, tokenHash, verifyPassword, requireRole, workspaceSignInRequired } from "./auth.js";
 import { agentOfficeActivityRoutes } from "./agent-office-activity.js";
 import { pitchMailRoutes, pitchRecordLookup } from "./pitch-mail.js";
+import { whatsappRoutes } from "./whatsapp-client.js";
 import { audit, type Database } from "./db.js";
 import { agentServerEnabled, config, persistentBackendEnabled } from "./config.js";
 import { validBackendProxyToken } from "./backend-proxy-auth.js";
@@ -435,6 +436,7 @@ export function createApp(
   outreachRewriteRoutes(app,db);
   agentOfficeActivityRoutes(app);
   pitchMailRoutes(app, pitchRecordLookup(db));
+  whatsappRoutes(app);
   discoveryRoutes(app, db);
   app.use("/api/tasks/:id", async (req, res, next) => {
     const t = (

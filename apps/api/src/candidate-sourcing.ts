@@ -495,30 +495,38 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         matchesRequestedLocation(profile.location, run.params?.locations),
       );
       const filteredOutByLocation = normalizedProfiles.length - profiles.length;
-      const needsContactEnrichment = profiles.length > 0 && !profileOnly;
+      const existingResultRows = await db.query(
+        "SELECT source_id FROM candidate_sourcing_results WHERE job_id=$1",
+        [run.job_id],
+      );
+      const existingSourceIds = new Set(
+        existingResultRows.rows.map((row: { source_id: string }) => row.source_id),
+      );
+      const newProfiles = profiles.filter((profile) => !existingSourceIds.has(profile.sourceId));
+      const skippedAlreadyFetched = profiles.length - newProfiles.length;
+      const needsContactEnrichment = newProfiles.length > 0 && !profileOnly;
       const diagnostics = stageDiagnostics(run.diagnostics, "profiles", result, started, {
         returned: result.rows.length,
-        validProfiles: profiles.length,
+        validProfiles: newProfiles.length,
+        ...(skippedAlreadyFetched ? { skippedAlreadyFetched } : {}),
         ...(filteredOutByLocation ? { filteredOutByLocation } : {}),
-        openProfiles: profiles.filter(profile => profile.openToWork === true).length,
+        openProfiles: newProfiles.filter(profile => profile.openToWork === true).length,
       });
-      // Persist every usable profile before contact lookups. If a paid lookup
-      // fails or returns no contact, the candidate remains visible in Leads.
+      // Persist every new usable profile before contact lookups. Already-fetched
+      // profiles for this job are skipped so they are not re-fetched or moved across batches.
       await db.transaction(async tx => {
         const owned = await tx.query("SELECT id FROM candidate_sourcing_runs WHERE id=$1 AND lease_token=$2 FOR UPDATE", [run.id, token]);
         if (!owned.rows.length) throw new Error("Candidate search lease expired.");
-        for (const profile of profiles) {
+        for (const profile of newProfiles) {
           const assessment = assessLinkedInCandidate(profile, run.criteria);
           await tx.query(`INSERT INTO candidate_sourcing_results(job_id,source_id,profile,assessment,scorecard_revision,search_key)
             VALUES($1,$2,$3,$4,$5,$6)
-            ON CONFLICT(job_id,source_id) DO UPDATE SET profile=candidate_sourcing_results.profile || EXCLUDED.profile,
-              assessment=EXCLUDED.assessment,scorecard_revision=EXCLUDED.scorecard_revision,
-              updated_at=now(),search_key=EXCLUDED.search_key`,
+            ON CONFLICT(job_id,source_id) DO NOTHING`,
             [run.job_id,profile.sourceId,JSON.stringify(profile),JSON.stringify(assessment),run.scorecard_revision,run.search_key]);
           await upsertCandidateRecord(tx, profile);
         }
         await tx.query("UPDATE candidate_sourcing_runs SET remote_id=NULL,status=$3,diagnostics=$4,pending_profiles=$5,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
-          [run.id,token,needsContactEnrichment ? "processing" : "completed",diagnostics,needsContactEnrichment ? JSON.stringify(profiles) : null]);
+          [run.id,token,needsContactEnrichment ? "processing" : "completed",diagnostics,needsContactEnrichment ? JSON.stringify(newProfiles) : null]);
       });
       return true;
     }
@@ -958,7 +966,7 @@ function intakeSearchParams(
   filters: Partial<IntakeFilters> & { customParams?: Record<string, unknown> | null },
 ) {
   if (filters.customParams && typeof filters.customParams === "object") {
-    return linkedInCandidateSearch.parse(filters.customParams);
+    return linkedInCandidateSearch.parse({ maxProfiles: 25, ...filters.customParams });
   }
   const frenchFromEvidence = criteria.niceToHaves.some(criterion => /\bfrench\b/i.test(criterion))
     && !criteria.mustHaves.some(criterion => /\bfrench\b/i.test(criterion));
@@ -1552,17 +1560,30 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       return res.json({ candidates: rows.slice(0, pageSize), nextLeadsPage: rows.length > pageSize ? page + 1 : null });
     }
     const jobId = req.query.jobId === undefined ? null : validId.parse(req.query.jobId);
+    const includeCandidates = req.query.includeCandidates !== "0";
+    const searchKey = typeof req.query.searchKey === "string" && req.query.searchKey.trim()
+      ? req.query.searchKey.trim()
+      : null;
     const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics,q.search_key,
       q.remote_id,q.email_remote_id,q.phone_remote_id,q.email_lookup_done,q.phone_lookup_done,
       r.data->>'title' AS title,r.data->>'company' AS company
       FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id
       WHERE ($1::text IS NULL OR q.job_id=$1) ORDER BY q.created_at DESC LIMIT 100`, [jobId])).rows;
-    const candidates = (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,
+    const countRows = (await db.query(
+      `SELECT search_key, count(*)::int AS count FROM candidate_sourcing_results WHERE ($1::text IS NULL OR job_id=$1) GROUP BY search_key`,
+      [jobId],
+    )).rows;
+    const batchCounts: Record<string, number> = {};
+    for (const row of countRows) {
+      if (typeof row.search_key === "string") batchCounts[row.search_key] = Number(row.count) || 0;
+    }
+    const candidates = includeCandidates ? (await db.query(`SELECT c.*,r.data->>'title' AS title,r.data->>'company' AS company,
       (SELECT max(revision) FROM job_match_scorecards WHERE job_id=c.job_id) AS current_revision
       FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
       WHERE ${confirmedMatchJob}
         AND ($1::text IS NULL OR c.job_id=$1)
-      ORDER BY c.updated_at DESC,c.source_id LIMIT 250`, [jobId])).rows;
+        AND ($2::text IS NULL OR c.search_key=$2)
+      ORDER BY c.updated_at DESC,c.source_id LIMIT 250`, [jobId, searchKey])).rows : [];
     if (jobId && candidates.length) {
       const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
       if (!job) return res.status(404).json({ error: "Confirmed job not found." });
@@ -1574,7 +1595,7 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       candidates.sort(compareLinkedInAssessments);
     }
     const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
-    const drive = folder && devSourcing() ? (await db.query(`
+    const drive = includeCandidates && folder && devSourcing() ? (await db.query(`
       SELECT c.id,c.data->>'name' AS name,c.data->>'title' AS title,
         c.data->'skills' AS skills,c.data->>'summary' AS summary,
         r.id AS resume_id,r.data->>'filename' AS filename,
@@ -1587,7 +1608,7 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       ORDER BY c.created_at DESC,c.id LIMIT 250
     `,[folder])).rows : [];
     const autoSettings = (await db.query("SELECT job_id,filters,enabled,search_key FROM candidate_sourcing_settings")).rows;
-    res.json({runs,candidates,drive,autoSettings,linkedinSearchEnabled:linkedinCandidateSearchEnabled(),autoSearchAvailable:true,manualPhoneLookupAvailable:manualPhoneLookupAvailable()});
+    res.json({runs,candidates,batchCounts,drive,autoSettings,linkedinSearchEnabled:linkedinCandidateSearchEnabled(),autoSearchAvailable:true,manualPhoneLookupAvailable:manualPhoneLookupAvailable()});
   });
   app.post("/api/talent-sourcing/:runId/phones", async (req,res) => {
     if (!manualPhoneLookupAvailable()) return res.sendStatus(404);

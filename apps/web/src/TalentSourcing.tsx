@@ -286,7 +286,7 @@ export function TalentSourcing({
   const [showRunLogs, setShowRunLogs] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const closeJobDetails = useCallback(() => setShowDetails(false), []);
-  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; manualPhoneLookupAvailable?: boolean }>();
+  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; batchCounts?: Record<string, number>; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; manualPhoneLookupAvailable?: boolean }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [refreshingLogs, setRefreshingLogs] = useState(false);
@@ -301,10 +301,25 @@ export function TalentSourcing({
     }
   }, [jobs, selectedJobId]);
 
+  const activeSettings = data?.autoSettings?.find(item => item.job_id === activeJobId);
+  const activeRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
+  const activeRun = activeRuns.find(run => run.id === selectedBatchId)
+    ?? activeRuns.find(run => run.search_key === activeSettings?.search_key) ?? activeRuns[0];
+  const pollActive = activeRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(activeRun.status) : false;
+  const targetBatchSearchKey = (showRunLogs || pollActive) ? (activeRun?.search_key ?? null) : null;
+
   const load = useCallback(async () => {
     const request = ++latestLoad.current;
     try {
-      const result = await api("/talent-sourcing" + (activeJobId ? "?jobId=" + encodeURIComponent(activeJobId) : ""));
+      const params = new URLSearchParams();
+      if (activeJobId) params.set("jobId", activeJobId);
+      if (targetBatchSearchKey) {
+        params.set("searchKey", targetBatchSearchKey);
+      } else {
+        params.set("includeCandidates", "0");
+      }
+      const query = params.toString();
+      const result = await api("/talent-sourcing" + (query ? "?" + query : ""));
       if (latestLoad.current === request) {
         setData(result);
         setError("");
@@ -312,12 +327,7 @@ export function TalentSourcing({
     } catch (cause) {
       if (latestLoad.current === request) setError((cause as Error).message);
     }
-  }, [activeJobId]);
-  const activeSettings = data?.autoSettings?.find(item => item.job_id === activeJobId);
-  const activeRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
-  const activeRun = activeRuns.find(run => run.id === selectedBatchId)
-    ?? activeRuns.find(run => run.search_key === activeSettings?.search_key) ?? activeRuns[0];
-  const pollActive = activeRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(activeRun.status) : false;
+  }, [activeJobId, targetBatchSearchKey]);
 
   useEffect(() => {
     void load();
@@ -533,7 +543,7 @@ export function TalentSourcing({
                     {!showRunLogs && <option value="">Select batch…</option>}
                     {selectedRuns.map((run, index) => {
                       const batchNumber = selectedRuns.length - index;
-                      const batchCount = data?.candidates.filter(
+                      const batchCount = (run.search_key ? data?.batchCounts?.[run.search_key] : undefined) ?? data?.candidates.filter(
                         candidate => candidate.job_id === activeJobId && candidate.search_key === run.search_key,
                       ).length ?? 0;
                       return (
@@ -907,7 +917,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     }
   }
 
-  async function save(nextEnabled: boolean, nextFilters: AutoFilters, start = false) {
+  async function save(nextEnabled: boolean, nextFilters: AutoFilters, start = false): Promise<boolean> {
     const previousEnabled = settings?.enabled ?? false;
     setBusy(true);
     setMessage("");
@@ -937,9 +947,11 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
             : "Search filters saved.",
         );
       }
+      return true;
     } catch (cause) {
       setOptimisticEnabled(null);
       setSaveError((cause as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1255,7 +1267,6 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
                       const paramsObj = (rawObj.params && typeof rawObj.params === "object" && !Array.isArray(rawObj.params))
                         ? rawObj.params as Record<string, unknown>
                         : rawObj;
-                      const normalizedBody = rawObj.params ? rawObj : { params: paramsObj };
                       const nextFilters: AutoFilters = {
                         ...filters,
                         customParams: paramsObj,
@@ -1263,24 +1274,26 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
                       if (Array.isArray(paramsObj.locations)) {
                         nextFilters.location = paramsObj.locations.filter((v): v is string => typeof v === "string").join(", ").slice(0, 100);
                       }
-                      if (typeof paramsObj.searchQuery === "string") {
-                        nextFilters.searchQuery = paramsObj.searchQuery.slice(0, 4000);
-                      }
+                      nextFilters.searchQuery = typeof paramsObj.searchQuery === "string"
+                        ? paramsObj.searchQuery.slice(0, 4000)
+                        : "";
                       if (Array.isArray(paramsObj.profileLanguages)) {
                         const langs = paramsObj.profileLanguages.filter((v): v is string => typeof v === "string").join(", ");
                         nextFilters.language = langs.slice(0, 60);
                         nextFilters.french = /\bfrench\b/i.test(langs);
                       }
-                      if (Array.isArray(paramsObj.currentJobTitles)) {
-                        setRelatedTitlesDraft(paramsObj.currentJobTitles.filter((v): v is string => typeof v === "string").join(", "));
-                      }
-                      if (Array.isArray(paramsObj.currentCompanies)) {
-                        setTargetEmployersDraft(paramsObj.currentCompanies.filter((v): v is string => typeof v === "string").join(", "));
-                      }
+                      setRelatedTitlesDraft(undefined);
+                      setTargetEmployersDraft(undefined);
                       setSchemaError("");
                       try {
-                        await save(enabled, nextFilters);
-                        setSchemaPreview({ ...schemaPreview, body: normalizedBody });
+                        const ok = await save(enabled, nextFilters);
+                        if (!ok) return;
+                        const refreshedPreview = await api(
+                          "/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview",
+                          "POST",
+                          requestFilters(nextFilters, enabled),
+                        );
+                        setSchemaPreview(refreshedPreview);
                         setSchemaEditing(false);
                       } catch (cause) {
                         setSchemaError(cause instanceof Error ? cause.message : "Could not save schema.");

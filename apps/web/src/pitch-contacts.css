@@ -345,3 +345,10 @@ input.pitch-mail-subject-inline,
     flex-wrap: wrap;
   }
 }
+
+.pitch-mail-empty {
+  margin: auto;
+  text-align: center;
+  font-size: 13px;
+  padding: 24px 12px;
+}

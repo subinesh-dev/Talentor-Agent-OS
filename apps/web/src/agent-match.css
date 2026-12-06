@@ -1437,9 +1437,10 @@ button.candidate-skill-tag.is-more-btn:hover {
   margin-bottom: 14px;
 }
 .agent-sourced-evidence-title {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
 }
 .agent-sourced-evidence-title h2 {
   margin: 0;
@@ -1618,22 +1619,41 @@ button.candidate-skill-tag.is-more-btn:hover {
   padding: 12px 24px 20px;
 }
 .rank-excluded-row {
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-}
-.rank-excluded-row-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding: 12px 16px;
+  cursor: pointer;
 }
-.rank-excluded-row-foot {
+.rank-excluded-row .list-card-lead {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  font-size: 13px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.rank-excluded-row .workspace-record-copy {
+  min-width: 0;
+}
+.rank-excluded-row .workspace-record-copy strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rank-excluded-row input[type="checkbox"],
+.rank-excluded-select-all input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin: 0;
+}
+.rank-excluded-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
 }
 .intake-preferences-drawer.rank-preferences-drawer {
   position: fixed;
@@ -1669,49 +1689,61 @@ button.candidate-skill-tag.is-more-btn:hover {
   font-weight: 500;
   color: var(--ink);
 }
+.rank-filter-drawer {
+  width: min(460px, 100vw);
+  padding: 0 22px 18px;
+}
+.rank-filter-drawer > header {
+  padding: 14px 0 10px;
+  margin-bottom: 10px;
+}
 .rank-filter-drawer-body {
   display: grid;
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
   align-content: start;
 }
 .rank-filter-drawer-field {
   display: grid;
-  gap: 6px;
-  font-size: 0.85rem;
+  gap: 4px;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--ink);
 }
 .rank-filter-drawer-field input,
 .rank-filter-drawer-field select {
   width: 100%;
-  height: 40px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 10px;
   border-radius: var(--ui-corner-radius);
   border: 1px solid var(--line);
   background: var(--input, #f4f3f3);
-  font-size: 0.9rem;
+  font-size: 0.82rem;
   font-weight: 400;
 }
 .rank-filter-drawer-checkbox {
+  grid-column: 1 / -1;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   font-weight: 500;
   color: var(--ink);
   cursor: pointer;
+  margin-top: 2px;
 }
 .rank-filter-drawer-checkbox input {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   margin: 0;
 }
 .rank-filter-drawer-actions {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 4px;
 }
 .candidate-filter-bar .search {
   margin-left: 0;
@@ -1894,4 +1926,65 @@ button.candidate-skill-tag.is-more-btn:hover {
   .agent-sourced-evidence .agent-sourced-trigger { grid-template-columns: minmax(0, 1fr); }
   .agent-sourced-trigger .agent-result-actions { min-width: 0; }
   .agent-sourced-trigger .candidate-row-caret { margin-inline-start: auto; }
+}
+
+.rank-excluded-add-form {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.rank-excluded-add-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.rank-excluded-add-row textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--ui-corner-radius, 10px);
+  border: 1px solid var(--line);
+  background: var(--input, #f4f3f3);
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.rank-excluded-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 0 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.rank-excluded-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rank-progress-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rank-status-spinner {
+  animation: rank-spin 1s linear infinite;
+  color: var(--teal, #2563eb);
+  flex-shrink: 0;
+}
+.rank-status-done {
+  color: #16a34a;
+  flex-shrink: 0;
+}
+@keyframes rank-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }

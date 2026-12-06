@@ -1,5 +1,6 @@
 
 import { TalentSourcing } from "./TalentSourcing";
+import { WhatsAppLinkModal, useWhatsAppStatus } from "./WhatsAppLinkModal";
 import { EmployerAvatar } from "./AgentAvatar";
 import {
   JobSourceButton,
@@ -33,6 +34,7 @@ import {
   CaretDown,
   Database,
   GearSix,
+  QrCode,
   Palette,
   User,
 } from "@phosphor-icons/react";
@@ -298,6 +300,8 @@ function App() {
     [taskFilter, setTaskFilter] = useState("all"),
     [busy, setBusy] = useState(false),
     [settingsOpen, setSettingsOpen] = useState(false);
+  const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const { waStatus, setWaStatus } = useWhatsAppStatus(Boolean(user));
   const { workflow, page, tab, queueView, office: officeOpen, mode, talentStage, matchJobId: matchEntryJobId } = readWorkspaceRoute(pathname);
   useEffect(() => {
     const restoreRoute = () => setPathname(window.location.pathname);
@@ -998,6 +1002,23 @@ function App() {
                         {user.email && <small className="muted">{user.email}</small>}
                       </div>
                     )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="topbar-settings-item"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        setWhatsappModalOpen(true);
+                      }}
+                    >
+                      <QrCode size={16} aria-hidden="true" />
+                      <span>
+                        WhatsApp Link{" "}
+                        <small className="muted">
+                          ({waStatus.status === "connected" ? (waStatus.phone || "Connected") : "Not linked"})
+                        </small>
+                      </span>
+                    </button>
                     {!user.id.startsWith("guest-") ? (
                       <button
                         type="button"
@@ -1030,6 +1051,11 @@ function App() {
             )}
           </div>
         </header>
+        <WhatsAppLinkModal
+          open={whatsappModalOpen}
+          onClose={() => setWhatsappModalOpen(false)}
+          onStatusChange={setWaStatus}
+        />
         <main>
           {error && (
             <div className="error" role="alert">
