@@ -8,9 +8,11 @@ import {
   MagnifyingGlass,
   FileText,
   EnvelopeSimple,
+  List,
   Phone,
   SlidersHorizontal,
   Sparkle,
+  SquaresFour,
   Stack,
   UserPlus,
   X,
@@ -20,11 +22,57 @@ import { LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
 import { api, apiUrl } from "./api";
 import { ResumePreviewCard } from "./CandidateAiSummary";
 import type { TalentStage } from "./workspace-routes";
-import { CandidateSidebarProfile } from "./CandidateSidebarProfile";
+import { CandidateSidebarProfile, candidateProfileLocation } from "./CandidateSidebarProfile";
 import { PitchContacts } from "./PitchContacts";
+import { FrostedFolderLookbook, type FolderSheet } from "./components/ui/frosted-folder-lookbook";
 import "./agent-match.css";
 type Row = Record<string, any>;
 const PAGE_SIZE = 25;
+
+const SHEET_PALETTES: Array<[string, string, string]> = [
+  ["#e0f2fe", "#bae6fd", "#0369a1"],
+  ["#ede9fe", "#ddd6fe", "#5b21b6"],
+  ["#dcfce7", "#bbf7d0", "#15803d"],
+  ["#fef3c7", "#fde68a", "#b45309"],
+  ["#fce7f3", "#fbcfe8", "#be185d"],
+];
+
+function makeCandidateSheetImage(title: string, subtitle: string, paletteIndex: number): string {
+  const [c1, c2, ink] = SHEET_PALETTES[paletteIndex % SHEET_PALETTES.length];
+  const initials =
+    title
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "C";
+  const safeSub = subtitle.slice(0, 22).replace(/[<>&"]/g, "");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="300" height="400" fill="url(#g)"/><circle cx="150" cy="155" r="56" fill="rgba(255,255,255,0.65)"/><text x="150" y="171" text-anchor="middle" font-family="system-ui,sans-serif" font-size="42" font-weight="700" fill="${ink}">${initials}</text><text x="150" y="258" text-anchor="middle" font-family="system-ui,sans-serif" font-size="16" font-weight="600" fill="${ink}" opacity="0.82">${safeSub}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+function candidateCountryName(data: Record<string, any> | undefined, rawLocation: string): string {
+  if (typeof data?.country === "string" && data.country.trim()) return data.country.trim();
+  if (!rawLocation) return "";
+  const parts = rawLocation.split(",").map((p) => p.trim()).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : rawLocation;
+}
+
+function candidateWorkingPosition(data: Record<string, any> | undefined, fallbackRole: string): string {
+  if (fallbackRole.trim()) return fallbackRole.trim();
+  for (const key of ["headline", "currentPosition", "currentRole", "position", "occupation", "role"]) {
+    const val = data?.[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  const exp = Array.isArray(data?.experience) ? data.experience[0] : undefined;
+  if (exp && typeof exp === "object") {
+    for (const key of ["title", "position", "role"]) {
+      const val = (exp as Record<string, unknown>)[key];
+      if (typeof val === "string" && val.trim()) return val.trim();
+    }
+  }
+  return "";
+}
 
 function useLibraryPage<T>(
   enabled: boolean,
@@ -366,7 +414,7 @@ function ContactActions({ phone, email, profileUrl }: { phone: unknown; email: u
     <div className="candidate-contact">
       {profileUrl && (
         <a
-          className="candidate-contact-action"
+          className="candidate-contact-action candidate-contact-action--linkedin"
           href={profileUrl}
           target="_blank"
           rel="noreferrer"
@@ -661,6 +709,7 @@ function CandidateList({
   const [query, setQuery] = useState("");
   const [selectedBatchKey, setSelectedBatchKey] = useState("");
   const [sortBy, setSortBy] = useState<"recent" | "name_asc" | "name_desc" | "experience_desc">("recent");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [locationFilter, setLocationFilter] = useState("");
@@ -1248,6 +1297,28 @@ function CandidateList({
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
+          <div className="rank-view-toggle" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className={"icon-button candidate-toolbar-icon-btn" + (viewMode === "list" ? " is-active" : "")}
+              aria-label="List view"
+              title="List view"
+              aria-pressed={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+            >
+              <List size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={"icon-button candidate-toolbar-icon-btn" + (viewMode === "grid" ? " is-active" : "")}
+              aria-label="Grid view"
+              title="Grid view"
+              aria-pressed={viewMode === "grid"}
+              onClick={() => setViewMode("grid")}
+            >
+              <SquaresFour size={18} aria-hidden="true" />
+            </button>
+          </div>
           <div className="candidate-sort-wrap">
             <button
               type="button"
@@ -1636,6 +1707,98 @@ function CandidateList({
         return (
           <>
           {(visibleRecords.length > 0 || showIndexed.length > 0) && (
+        viewMode === "grid" ? (
+          <div className="rank-jobs-folder-grid" aria-label="Candidates grid">
+            {visibleRecords.map(({ record, resume, name, role, phone, email, profileUrl, skills, years }, index) => {
+              const photoUrl = typeof record.data?.photoUrl === "string" && record.data.photoUrl.trim() ? record.data.photoUrl : undefined;
+              const coverPhoto = photoUrl || makeCandidateSheetImage(name, "", index);
+              const positionText = candidateWorkingPosition(record.data, role);
+              const countryText = candidateCountryName(record.data, candidateProfileLocation(record.data));
+              const summaryText = typeof record.data?.summary === "string" ? record.data.summary.trim() : "";
+              const insideNote = (
+                <>
+                  <h4>{name.toUpperCase()}</h4>
+                  {positionText && <p><strong>{positionText}</strong></p>}
+                  {(countryText || years !== undefined) && (
+                    <span>
+                      {[countryText, years !== undefined ? `${years}+ yrs` : ""].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                  {skills.length > 0 && (
+                    <p>Skills: {skills.slice(0, 6).join(", ")}</p>
+                  )}
+                  {summaryText ? (
+                    <p>{summaryText}</p>
+                  ) : resume ? (
+                    <p>Résumé on file · Click folder to view full profile.</p>
+                  ) : null}
+                </>
+              );
+              return (
+                <div
+                  key={record.id}
+                  className="rank-jobs-folder-cell"
+                  style={{ flexDirection: "column", alignItems: "center", gap: 0 }}
+                >
+                  <FrostedFolderLookbook
+                    title={name.toUpperCase()}
+                    subtitle=""
+                    line=""
+                    footer=""
+                    wordmark=""
+                    coverImage={coverPhoto}
+                    coverAlt={name}
+                    hideHint={true}
+                    openOnHover={true}
+                    onFolderClick={() => onOpen?.(record)}
+                    insideContent={insideNote}
+                    sheets={[]}
+                    background="transparent"
+                    tint="#62c8d4"
+                    paper="#ffffff"
+                    height="375px"
+                  />
+                  <div
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      gap: 6,
+                      textAlign: "center",
+                      marginTop: -38,
+                      position: "relative",
+                      zIndex: 2,
+                    }}
+                  >
+                    {positionText && (
+                      <small
+                        title={positionText}
+                        style={{
+                          fontSize: 12.5,
+                          color: "var(--ink)",
+                          maxWidth: 240,
+                          lineHeight: 1.3,
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          display: "block",
+                        }}
+                      >
+                        {positionText}
+                      </small>
+                    )}
+                    {countryText && (
+                      <small className="muted" style={{ fontSize: 12, maxWidth: 240, lineHeight: 1.3 }}>
+                        {countryText}
+                      </small>
+                    )}
+                    <ContactActions phone={phone} email={email} profileUrl={profileUrl} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <ul className="workspace-record-list" aria-label="Candidates">
           {visibleRecords.map(({ record, resume, name, role, phone, email, profileUrl, skills, years }) => {
             const resumeHref = resume ? apiUrl(`/resumes/${encodeURIComponent(resume.id)}?view=inline`) : undefined;
@@ -1773,6 +1936,7 @@ function CandidateList({
             );
           })}
         </ul>
+        )
       )}
       {library && !hasFilters && !indexed && (
         <div className="empty" role="status">

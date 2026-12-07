@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowClockwise, ArrowLeft, ArrowRight, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, Clock, Copy, DeviceMobile, EnvelopeSimple, Globe, ListBullets, MapPin, PencilSimple, SlidersHorizontal, Sparkle, TerminalWindow, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, ArrowRight, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, Clock, Code, Copy, DeviceMobile, EnvelopeSimple, Globe, Info, ListBullets, MapPin, PencilSimple, SlidersHorizontal, Sparkle, TerminalWindow, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import { DiscoveryChat } from "./DiscoveryChat";
 import {
   buildSearchSummary,
   JobRequirementsPanel,
-  RefineSearchDrawer,
   type JobScorecard,
   type SearchChatMessage,
 } from "./JobRequirementsPanel";
@@ -745,8 +744,15 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   const [schemaError, setSchemaError] = useState("");
   const [relatedTitlesDraft, setRelatedTitlesDraft] = useState<string>();
   const [targetEmployersDraft, setTargetEmployersDraft] = useState<string>();
+  const [titlesSectionOpen, setTitlesSectionOpen] = useState(false);
+  const [titlesExpanded, setTitlesExpanded] = useState(false);
+  const [companiesExpanded, setCompaniesExpanded] = useState(false);
   const relatedTitles = relatedTitlesDraft ?? (settings?.filters.relatedJobTitles ?? suggestions?.relatedJobTitles ?? []).join(", ");
   const targetEmployers = targetEmployersDraft ?? (settings?.filters.targetCompanies ?? suggestions?.targetCompanies ?? []).join(", ");
+  const parseList = (value: string, max: number) =>
+    [...new Set(value.split(",").map(item => item.trim().slice(0, 100)).filter(Boolean))].slice(0, max);
+  const relatedTitlesList = parseList(relatedTitles, 49);
+  const targetCompaniesList = parseList(targetEmployers, 50);
   const [filters, setFilters] = useState<AutoFilters>(() => ({
     title: settings?.filters?.title || jdDefaults.title,
     searchQuery: settings?.filters?.searchQuery ?? jdDefaults.searchQuery,
@@ -769,7 +775,6 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
   const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
   const [scorecardError, setScorecardError] = useState("");
-  const [aiOpen, setAiOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<SearchChatMessage[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState("");
@@ -778,7 +783,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
     let active = true;
     api("/talent-sourcing/jobs/" + encodeURIComponent(jobId) + "/auto/suggestions", "POST")
       .then(({ filters }) => { if (active) setSuggestions(filters); })
-      .catch(() => { if (active) setSuggestionError("AI suggestions are unavailable. You can still enter search preferences."); })
+      .catch(() => { if (active) setSuggestionError("AI suggestions are unavailable. You can still enter targets."); })
       .finally(() => { if (active) setLoadingSuggestions(false); });
     return () => { active = false; };
   }, [jobId]);
@@ -813,13 +818,13 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   }, [jobId]);
   const enabled = optimisticEnabled ?? (settings?.enabled ?? false);
   const valid = Boolean(filters.title.trim());
-  const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [preferencesChatInput, setPreferencesChatInput] = useState("");
+  const [targetsOpen, setTargetsOpen] = useState(false);
+  const [targetsChatInput, setTargetsChatInput] = useState("");
   const [chatExpanded, setChatExpanded] = useState(false);
   const [schemaEditing, setSchemaEditing] = useState(false);
   const [schemaDraft, setSchemaDraft] = useState("");
   const [schemaCopied, setSchemaCopied] = useState(false);
-  const preferencesDrawer = useRef<HTMLDialogElement>(null);
+  const targetsDrawer = useRef<HTMLDialogElement>(null);
 
   async function handleAiSend(prompt: string): Promise<boolean> {
     if (chatBusy || busy) return false;
@@ -863,13 +868,13 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
       await onSaved();
       const reply = typeof result.reply === "string" && result.reply.trim()
         ? result.reply.trim()
-        : "Saved updated requirements and search preferences.";
+        : "Saved updated requirements and targets.";
       setChatMessages(prev => [
         ...prev,
         { id: `${Date.now()}-u`, role: "user", text: prompt },
         { id: `${Date.now()}-a`, role: "assistant", text: reply },
       ]);
-      setMessage("Updated requirements and search preferences.");
+      setMessage("Updated requirements and targets.");
       return true;
     } catch (cause) {
       setChatError(cause instanceof Error ? cause.message : "Could not update search settings with AI.");
@@ -882,8 +887,6 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
   function requestFilters(nextFilters: AutoFilters, nextEnabled: boolean, start = false) {
     const lang = (nextFilters.language ?? "").trim();
     const isFrench = Boolean(nextFilters.french || /\bfrench\b/i.test(lang));
-    const parseList = (value: string, max: number) =>
-      [...new Set(value.split(",").map(item => item.trim().slice(0, 100)).filter(Boolean))].slice(0, max);
     return {
       title: nextFilters.title.trim().slice(0, 100),
       searchQuery: (nextFilters.searchQuery ?? "").trim().slice(0, 4000),
@@ -1078,6 +1081,17 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
       >
         <ArrowLeft size={18} aria-hidden="true" />
       </button>
+      <button
+        type="button"
+        className="discovery-header-icon-btn"
+        aria-label="Job details"
+        title="Job details"
+        aria-expanded={showDetails}
+        aria-controls="intake-job-details"
+        onClick={onToggleDetails}
+      >
+        <Info size={18} aria-hidden="true" />
+      </button>
       <div className="agent-match-job-selector-wrap intake-job-selector">
         <select
           aria-label="Confirmed job"
@@ -1092,39 +1106,20 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
         </select>
         <CaretDown size={14} weight="bold" className="agent-match-job-selector-caret" aria-hidden="true" />
       </div>
-      <button
-        type="button"
-        className="secondary"
-        aria-expanded={showDetails}
-        aria-controls="intake-job-details"
-        onClick={onToggleDetails}
-      >
-        Job details
-      </button>
       <div className="intake-control-actions">
         <button
           type="button"
           className="secondary intake-preferences-btn"
           aria-haspopup="dialog"
-          aria-expanded={preferencesOpen}
+          aria-expanded={targetsOpen}
           aria-controls="intake-preferences-drawer"
           onClick={() => {
-            preferencesDrawer.current?.showModal();
-            setPreferencesOpen(true);
+            targetsDrawer.current?.showModal();
+            setTargetsOpen(true);
           }}
         >
           <SlidersHorizontal size={16} aria-hidden="true" />
-          <span>Search preferences</span>
-        </button>
-        <button
-          type="button"
-          className="secondary intake-ai-icon-btn"
-          aria-label="Refine search with AI"
-          disabled={loadingSuggestions}
-          title="Refine search with AI"
-          onClick={() => setAiOpen(true)}
-        >
-          <Sparkle size={16} weight="fill" aria-hidden="true" />
+          <span>Targets</span>
         </button>
         <button
           type="button"
@@ -1147,43 +1142,45 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
 
     <dialog
       id="intake-preferences-drawer"
-      ref={preferencesDrawer}
+      ref={targetsDrawer}
       className={"intake-preferences-drawer" + (chatExpanded ? " has-expanded-chat" : "")}
       aria-labelledby="intake-preferences-title"
-      onClose={() => { setPreferencesOpen(false); setSchemaPreview(null); setSchemaError(""); }}
+      onClose={() => { setTargetsOpen(false); setSchemaPreview(null); setSchemaError(""); }}
       onClick={event => {
-        if (event.target === event.currentTarget) preferencesDrawer.current?.close();
+        if (event.target === event.currentTarget) targetsDrawer.current?.close();
       }}
     >
       <header className="intake-preferences-header">
         <div>
-          <h2 id="intake-preferences-title">Search preferences</h2>
+          <h2 id="intake-preferences-title">Targets</h2>
           <p>{job.data.title || "Untitled job"}</p>
         </div>
         <div className="modal-header-actions">
           <button
             type="button"
-            className="secondary"
-            onClick={() => void viewSchema()}
-            disabled={schemaLoading || busy || !valid}
-            aria-expanded={Boolean(schemaPreview)}
+            className="icon-button"
+            aria-label="Close targets"
+            autoFocus
+            onClick={() => targetsDrawer.current?.close()}
           >
-            {schemaLoading ? "Building preview…" : schemaPreview ? "Hide API schema" : "View API schema"}
+            <X size={18} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className="icon-button"
-            aria-label="Close search preferences"
-            autoFocus
-            onClick={() => preferencesDrawer.current?.close()}
+            className={"icon-button" + (schemaPreview ? " is-active" : "")}
+            onClick={() => void viewSchema()}
+            disabled={schemaLoading || busy || !valid}
+            aria-expanded={Boolean(schemaPreview)}
+            aria-label={schemaLoading ? "Building API schema preview" : schemaPreview ? "Hide API schema" : "View API schema"}
+            title={schemaLoading ? "Building API schema preview" : schemaPreview ? "Hide API schema" : "View API schema"}
           >
-            <X size={18} aria-hidden="true" />
+            <Code size={18} aria-hidden="true" />
           </button>
         </div>
       </header>
       <div className="intake-preferences-body">
-        {preferencesOpen && loadingSuggestions && <p role="status">Generating search preferences…</p>}
-        {preferencesOpen && !loadingSuggestions && schemaPreview && (
+        {targetsOpen && loadingSuggestions && <p role="status">Generating targets…</p>}
+        {targetsOpen && !loadingSuggestions && schemaPreview && (
           <div className="intake-api-exchange is-full-sidebar" aria-label="LinkedIn API request preview">
             <p className="muted">Preview of the next profile search. Email and mobile lookups are separate.</p>
             <div className="intake-api-schema-toolbar">
@@ -1309,7 +1306,7 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
             )}
           </div>
         )}
-        {preferencesOpen && !loadingSuggestions && !schemaPreview && (
+        {targetsOpen && !loadingSuggestions && !schemaPreview && (
           <>
             {scorecard && !scorecardError && (
               <div className="agent-search-summary">
@@ -1327,31 +1324,95 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
               {suggestionError && <p role="status">{suggestionError}</p>}
             </section>
             <section className="intake-preferences-section" aria-labelledby="intake-title-employer-title">
-              <h3 id="intake-title-employer-title">Titles and employers</h3>
-              <div className="intake-title-employer-fields">
-                <label>
-                  <span>Related job titles</span>
-                  <textarea
-                    value={relatedTitles}
-                    rows={4}
-                    onChange={event => setRelatedTitlesDraft(event.target.value)}
-                    onBlur={() => {
-                      if (relatedTitlesDraft !== undefined) void save(enabled, { ...filters, customParams: null });
-                    }}
-                  />
-                </label>
-                <label>
-                  <span>Target employers</span>
-                  <textarea
-                    value={targetEmployers}
-                    rows={4}
-                    onChange={event => setTargetEmployersDraft(event.target.value)}
-                    onBlur={() => {
-                      if (targetEmployersDraft !== undefined) void save(enabled, { ...filters, customParams: null });
-                    }}
-                  />
-                </label>
-              </div>
+              <button
+                type="button"
+                className="intake-target-section-toggle"
+                aria-expanded={titlesSectionOpen}
+                onClick={() => setTitlesSectionOpen(open => !open)}
+              >
+                <h3 id="intake-title-employer-title">Titles and companies</h3>
+                {titlesSectionOpen ? <CaretUp size={16} aria-hidden="true" /> : <CaretDown size={16} aria-hidden="true" />}
+              </button>
+              {titlesSectionOpen && (
+                <div className="intake-title-employer-fields">
+                  <div className="intake-target-group">
+                    <div className="intake-target-group-head">
+                      <span className="intake-target-label">Job titles</span>
+                      <button
+                        type="button"
+                        className="discovery-header-icon-btn intake-target-edit-btn"
+                        aria-label={titlesExpanded ? "Done editing job titles" : "Edit job titles"}
+                        title={titlesExpanded ? "Done" : "Edit"}
+                        aria-expanded={titlesExpanded}
+                        onClick={() => setTitlesExpanded(open => !open)}
+                      >
+                        {titlesExpanded ? <Check size={14} aria-hidden="true" /> : <PencilSimple size={14} aria-hidden="true" />}
+                      </button>
+                    </div>
+                    {!titlesExpanded ? (
+                      relatedTitlesList.length > 0 ? (
+                        <ul className="intake-target-list" aria-label="Job titles in search schema">
+                          {relatedTitlesList.map((item, idx) => (
+                            <li key={`${item}-${idx}`} className="intake-target-chip">{item}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="muted">No job titles set</p>
+                      )
+                    ) : (
+                      <label>
+                        <span className="sr-only">Edit job titles</span>
+                        <textarea
+                          value={relatedTitles}
+                          rows={4}
+                          onChange={event => setRelatedTitlesDraft(event.target.value)}
+                          onBlur={() => {
+                            if (relatedTitlesDraft !== undefined) void save(enabled, { ...filters, customParams: null });
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                  <div className="intake-target-group">
+                    <div className="intake-target-group-head">
+                      <span className="intake-target-label">Companies &amp; organizations</span>
+                      <button
+                        type="button"
+                        className="discovery-header-icon-btn intake-target-edit-btn"
+                        aria-label={companiesExpanded ? "Done editing companies and organizations" : "Edit companies and organizations"}
+                        title={companiesExpanded ? "Done" : "Edit"}
+                        aria-expanded={companiesExpanded}
+                        onClick={() => setCompaniesExpanded(open => !open)}
+                      >
+                        {companiesExpanded ? <Check size={14} aria-hidden="true" /> : <PencilSimple size={14} aria-hidden="true" />}
+                      </button>
+                    </div>
+                    {!companiesExpanded ? (
+                      targetCompaniesList.length > 0 ? (
+                        <ul className="intake-target-list" aria-label="Companies and organizations in search schema">
+                          {targetCompaniesList.map((item, idx) => (
+                            <li key={`${item}-${idx}`} className="intake-target-chip">{item}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="muted">No companies or organizations set</p>
+                      )
+                    ) : (
+                      <label>
+                        <span className="sr-only">Edit companies and organizations</span>
+                        <textarea
+                          value={targetEmployers}
+                          rows={4}
+                          onChange={event => setTargetEmployersDraft(event.target.value)}
+                          onBlur={() => {
+                            if (targetEmployersDraft !== undefined) void save(enabled, { ...filters, customParams: null });
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
             </section>
             <section className="intake-preferences-section" aria-labelledby="intake-contact-search-title">
               <h3 id="intake-contact-search-title">Contact lookup</h3>
@@ -1449,50 +1510,38 @@ function AutoIntakeSettings({ job, settings, jobs, activeJobId, showDetails, onJ
           className="intake-preferences-chat-form"
           onSubmit={async (event) => {
             event.preventDefault();
-            const prompt = preferencesChatInput.trim();
+            const prompt = targetsChatInput.trim();
             if (!prompt) return;
             const sent = await handleAiSend(prompt);
-            if (sent) setPreferencesChatInput("");
+            if (sent) setTargetsChatInput("");
           }}
         >
           <input
             type="text"
-            aria-label="Chat with AI to update search preferences"
+            aria-label="Chat with AI to update targets"
             placeholder="Ask AI to update preferences (e.g. only Singapore candidates)…"
             maxLength={16000}
-            value={preferencesChatInput}
+            value={targetsChatInput}
             disabled={chatBusy || busy || loadingSuggestions}
             onChange={(event) => {
               if (chatError) setChatError("");
-              setPreferencesChatInput(event.target.value);
+              setTargetsChatInput(event.target.value);
             }}
           />
           <button
             type="submit"
             className="primary intake-preferences-chat-send"
-            disabled={chatBusy || busy || loadingSuggestions || !preferencesChatInput.trim()}
+            disabled={chatBusy || busy || loadingSuggestions || !targetsChatInput.trim()}
           >
             <Sparkle size={15} weight="fill" aria-hidden="true" />
             <span>{chatBusy ? "Updating…" : "Ask AI"}</span>
           </button>
         </form>
-        <button type="button" className="secondary" onClick={() => preferencesDrawer.current?.close()}>Done</button>
+        <button type="button" className="secondary" onClick={() => targetsDrawer.current?.close()}>Done</button>
       </footer>
     </dialog>
-    {!preferencesOpen && saveError && <p className="error" role="alert">{saveError}</p>}
-    {!preferencesOpen && message && <p className="muted" role="status">{message}</p>}
-
-    <RefineSearchDrawer
-      open={aiOpen}
-      onClose={() => setAiOpen(false)}
-      jobTitle={[job.data.title || "Untitled job", job.data.company].filter(Boolean).join(" · ")}
-      searchSummary={drawerSummaryParts.join(" · ")}
-      messages={chatMessages}
-      busy={chatBusy}
-      error={chatError}
-      onClearError={() => setChatError("")}
-      onSend={handleAiSend}
-    />
+    {!targetsOpen && saveError && <p className="error" role="alert">{saveError}</p>}
+    {!targetsOpen && message && <p className="muted" role="status">{message}</p>}
   </section>;
 }
 

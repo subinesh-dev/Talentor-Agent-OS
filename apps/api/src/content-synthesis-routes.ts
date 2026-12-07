@@ -7,17 +7,19 @@ import {config} from "./config.js";
 import {validateSearchMessage} from "./discovery-planner.js";
 import {hostedDiscoveryEnabled,runHostedDiscovery} from "./hosted-discovery.js";
 import {agentServerEnabled,persistentBackendEnabled} from "./config.js";
-import {buildReviewOutreach, reviewDraftRequest, reviewOutreachJob} from "./review-outreach-drafts.js";
+import {buildReviewOutreach, reviewDraftRequest, reviewOutreachJob} from "./content-synthesis-drafts.js";
 import {invokeDevWorkflow} from "./dev-workflow-trace.js";
-import {buildJobPostDraftingGraph} from "./job-post-drafting-graph.js";
+import {buildJobPostDraftingGraph, synthesizeContent} from "./content-synthesis-graph.js";
 
 let drafting: ReturnType<typeof buildJobPostDraftingGraph> | undefined;
 
 async function runDraftingRequest(db: Database, request: z.infer<typeof reviewDraftRequest>) {
- if (agentServerEnabled()) return invokeDevWorkflow("drafting", {runName:"Review outreach draft"},
+ if (agentServerEnabled()) return invokeDevWorkflow("drafting", {runName:"Content synthesis"},
   async (trace) => (await (drafting ??= buildJobPostDraftingGraph()).invoke({request},trace)).result);
  if (hostedDiscoveryEnabled() || persistentBackendEnabled())
   return runHostedDiscovery(request,"job_post_drafting",db);
+ if (request.operation === "synthesize_content") return synthesizeContent(request);
+ if (request.operation === "candidate_pitch_draft") return (await (drafting ??= buildJobPostDraftingGraph()).invoke({ request })).result;
  return request.operation === "outreach_draft" ? buildReviewOutreach(db,request.jobId) : rewriteOutreach(db,request);
 }
 
@@ -25,7 +27,7 @@ export function outreachRewriteRoutes(app:Express,db:Database){
  app.get("/api/discovery/jobs/:id/outreach-draft",async(req,res)=>{
  requireRole(res.locals.user.role,["admin","recruiter"]);
  const request=reviewDraftRequest.parse({operation:"outreach_draft",jobId:req.params.id});
- await reviewOutreachJob(db, request.jobId);
+ await reviewOutreachJob(db, req.params.id);
  res.json(await runDraftingRequest(db,request));
  });
  app.post("/api/discovery/jobs/:id/outreach-rewrite",async(req,res)=>{

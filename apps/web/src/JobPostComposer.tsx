@@ -624,7 +624,7 @@ function Composer({
         {source && (
           <div className="jp-save">
             {source.preparedByAgent && (
-              <span className="jp-draft-agent-badge" title="Starting draft prepared by Job Post Drafting">
+              <span className="jp-draft-agent-badge" title="Starting draft prepared by Content Synthesis Engine">
                 <AgentAvatar agent="drafting" size={22} />
                 <span>Agent-prepared draft</span>
               </span>

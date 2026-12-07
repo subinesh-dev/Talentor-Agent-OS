@@ -490,6 +490,16 @@
   opacity: 1;
 }
 
+:root[data-talent-theme="sketch-black"] {
+  --talent-background-tail: #000000; --ink: #ffffff; --muted: #a1a1aa; --teal: #e4e4e7; --line: #3f3f46;
+  --glass: #000000; --glass-strong: #0a0a0a; --glass-soft: #050505; --wash: #1f1f23; --input: #050505;
+  --accent-bg: #ffffff; --accent-ink: #000000; --accent-hover: #d4d4d8; --accent-wash: #18181b;
+  --talent-background: #000000;
+}
+:root[data-talent-theme="sketch-black"] :is(.panel, .metric, .discovery-job-card, .workspace-record-row, .vacancy-overview, .chart-panel, .discovery-mode-card) {
+  background: #000000;
+  border-color: #27272a;
+}
 :root[data-talent-theme="sketch-ink"] {
   --teal: #111111; --accent-bg: #111111; --accent-ink: #ffffff; --accent-hover: #27272a; --accent-wash: rgba(17,17,17,0.08);
 }

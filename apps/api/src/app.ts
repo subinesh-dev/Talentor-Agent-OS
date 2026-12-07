@@ -1,5 +1,8 @@
-import {outreachRewriteRoutes} from "./outreach-rewrite.js";
-import { criteriaRevisionRequest, matchCriteria, reviseMatchCriteria } from "./match-criteria.js";
+import {outreachRewriteRoutes} from "./content-synthesis-routes.js";
+import { criteriaRevisionRequest, matchCriteria } from "./match-criteria.js";
+import { buildMatchEvidenceGraph } from "./match-evidence-graph.js";
+import { buildJobDiscoveryGraph } from "./job-discovery-graph.js";
+import { buildCandidateIntakeGraph } from "./candidate-intake-graph.js";
 import {requestRateKey} from "./rate-key.js";
 import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import { scanJobDrive } from "./job-drive.js";
@@ -789,6 +792,50 @@ export function createApp(
     res.setHeader("Cache-Control", "no-store");
     res.json(record);
   });
+  app.post("/api/records/:id/summarize", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 15 }), async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const record = (
+      await db.query<{ id: string; kind: string; data: Record<string, unknown> }>(
+        "SELECT id, kind, data FROM records WHERE id=$1",
+        [req.params.id],
+      )
+    ).rows[0];
+    if (!record) return res.status(404).json({ error: "Record not found" });
+    if (record.kind !== "job" && record.kind !== "candidate") {
+      return res.status(400).json({ error: "Only job and candidate records can be summarized." });
+    }
+    const d = record.data ?? {};
+    const fields = record.kind === "job"
+      ? [
+          d.title && `Title: ${d.title}`,
+          d.company && `Company: ${d.company}`,
+          d.location && `Location: ${d.location}`,
+          d.employmentType && `Employment type: ${d.employmentType}`,
+          d.experience && `Experience: ${d.experience}`,
+          d.skills && `Skills: ${d.skills}`,
+          d.description && `Description: ${String(d.description).replace(/<[^>]+>/g, " ")}`,
+          d.requirements && `Requirements: ${Array.isArray(d.requirements) ? d.requirements.join("; ") : d.requirements}`,
+        ]
+      : [
+          d.name && `Name: ${d.name}`,
+          d.headline && `Headline: ${d.headline}`,
+          d.role && `Role: ${d.role}`,
+          d.location && `Location: ${d.location}`,
+          d.experience && `Experience: ${d.experience}`,
+          d.skills && `Skills: ${d.skills}`,
+          d.notes && `Notes: ${d.notes}`,
+        ];
+    const sourceText = fields.filter(Boolean).join("\n").slice(0, 16000);
+    if (!sourceText) return res.status(400).json({ error: "No details available to summarize." });
+    const output = record.kind === "job"
+      ? await buildJobDiscoveryGraph(db).invoke({
+          request: { operation: "summarize_job", sourceText, context: "Job details sidebar summary" },
+        })
+      : await buildCandidateIntakeGraph(db).invoke({
+          request: { operation: "summarize_candidate", sourceText, context: "Candidate details sidebar summary" },
+        });
+    return res.json(output.result);
+  });
   app.post("/api/records", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const i = z
@@ -1136,7 +1183,10 @@ export function createApp(
     )).rows[0]?.data;
     if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter || job.vacancyConfirmed !== true)
       return res.status(409).json({ error: "Select a confirmed job to revise its criteria." });
-    res.json(await reviseMatchCriteria(job, input));
+    const output = await buildMatchEvidenceGraph({ db }).invoke({
+      request: { operation: "revise_criteria", job, input },
+    });
+    res.json(output.result);
   });
   app.get("/api/jobs/:id/agent-match", async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
@@ -1179,7 +1229,15 @@ export function createApp(
     await ensureHostedJobOutputs(db);
     const user = res.locals.user;
     requireRole(user.role, ["admin", "recruiter"]);
-    res.json(await editJobScorecard(db, req.params.id, scorecardEdit.parse(req.body), user.id));
+    const output = await buildMatchEvidenceGraph({ db }).invoke({
+      request: {
+        operation: "save_scorecard",
+        jobId: req.params.id,
+        edit: scorecardEdit.parse(req.body),
+        userId: user.id,
+      },
+    });
+    res.json(output.result);
   });
   recruiterWorkspaceRoutes(app, db);
   candidateSourcingRoutes(app, db);

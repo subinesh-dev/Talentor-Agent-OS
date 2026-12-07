@@ -34,6 +34,21 @@
   --profile-accent: #a8c8ff;
 }
 
+:root[data-talent-theme="sketch-black"] .modal.modal-linkedin-drawer {
+  --profile-canvas: #000000;
+  --profile-surface: #050505;
+  --profile-wash: #1f1f23;
+  --profile-line: #27272a;
+  --profile-ink: #ffffff;
+  --profile-muted: #a1a1aa;
+  --profile-accent: #ffffff;
+}
+
+:root[data-talent-theme="sketch-black"] .modal.modal-linkedin-drawer .li-card {
+  background: var(--profile-surface);
+  border-color: var(--profile-line);
+}
+
 :is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer > header {
   z-index: 4;
   gap: 12px;
@@ -95,6 +110,184 @@
 :is(:root, :root[data-talent-theme]) .modal.modal-linkedin-drawer .modal-header-actions .icon-button:is(:hover, .is-active) {
   background: var(--profile-wash);
   color: var(--profile-accent);
+}
+
+@media (min-width: 881px) {
+  :is(:root, :root[data-talent-theme]) .modal:is(.modal-linkedin-drawer, .rank-candidate-drawer) {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    height: auto;
+    max-height: calc(100vh - 24px);
+    width: min(816px, calc(100vw - 76px));
+    border: 1px solid var(--profile-line, var(--line));
+    border-radius: max(10px, var(--ui-corner-radius, 10px));
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  }
+}
+
+:is(:root, :root[data-talent-theme]) .modal-backdrop:has(> :is(.modal-linkedin-drawer, .rank-candidate-drawer)) .modal-drawer-floating-actions {
+  --profile-surface: #fff;
+  --profile-wash: #f5f5f3;
+  --profile-line: #dce0e5;
+  --profile-muted: #505865;
+  --profile-accent: #0a66c2;
+  position: fixed;
+  top: 16px;
+  right: calc(min(816px, calc(100vw - 76px)) + 22px);
+  z-index: 60;
+}
+
+:root[data-theme="dark"] .modal-backdrop:has(> :is(.modal-linkedin-drawer, .rank-candidate-drawer)) .modal-drawer-floating-actions {
+  --profile-surface: #222932;
+  --profile-wash: #2a3440;
+  --profile-line: #3b4652;
+  --profile-muted: #c2cbd6;
+  --profile-accent: #a8c8ff;
+}
+
+:root[data-talent-theme="sketch-black"] .modal-backdrop:has(> :is(.modal-linkedin-drawer, .rank-candidate-drawer)) .modal-drawer-floating-actions {
+  --profile-surface: #050505;
+  --profile-wash: #1f1f23;
+  --profile-line: #27272a;
+  --profile-muted: #a1a1aa;
+  --profile-accent: #ffffff;
+}
+
+:is(:root, :root[data-talent-theme]) .modal-drawer-floating-actions .modal-header-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal-drawer-floating-actions .icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  margin: 0;
+  padding: 0;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--profile-line);
+  border-radius: 5px;
+  background: var(--profile-surface);
+  color: var(--profile-muted);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+:is(:root, :root[data-talent-theme]) .modal-drawer-floating-actions .icon-button:is(:hover, .is-active) {
+  background: var(--profile-wash);
+  color: var(--profile-accent);
+}
+
+@media (max-width: 880px) {
+  :is(:root, :root[data-talent-theme]) .modal-backdrop:has(> :is(.modal-linkedin-drawer, .rank-candidate-drawer)) .modal-drawer-floating-actions {
+    top: 10px;
+    right: 12px;
+  }
+  :is(:root, :root[data-talent-theme]) .modal-drawer-floating-actions .modal-header-actions {
+    flex-direction: row;
+  }
+}
+
+.rank-pinned-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--teal, var(--ink));
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-record-edit-left {
+  --profile-canvas: #f4f2ee;
+  --profile-surface: #fff;
+  --profile-wash: #f5f5f3;
+  --profile-line: #dce0e5;
+  --profile-ink: #1b1c1a;
+  --profile-muted: #505865;
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  bottom: 12px;
+  right: auto;
+  height: auto;
+  max-height: calc(100vh - 24px);
+  width: min(460px, calc(100vw - min(816px, calc(100vw - 76px)) - 84px));
+  padding: 0 0 24px;
+  border: 1px solid var(--profile-line);
+  border-radius: max(10px, var(--ui-corner-radius, 10px));
+  background: var(--profile-canvas);
+  color: var(--profile-ink);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  overflow-y: auto;
+  z-index: 65;
+}
+
+:root[data-theme="dark"] .modal.modal-record-edit-left {
+  --profile-canvas: #181d23;
+  --profile-surface: #222932;
+  --profile-wash: #2a3440;
+  --profile-line: #3b4652;
+  --profile-ink: #f4f6f8;
+  --profile-muted: #c2cbd6;
+}
+
+:root[data-talent-theme="sketch-black"] .modal.modal-record-edit-left {
+  --profile-canvas: #000000;
+  --profile-surface: #050505;
+  --profile-wash: #1f1f23;
+  --profile-line: #27272a;
+  --profile-ink: #ffffff;
+  --profile-muted: #a1a1aa;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-record-edit-left > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 12px;
+  padding: 12px 18px;
+  background: var(--profile-surface);
+  border-bottom: 1px solid var(--profile-line);
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-record-edit-left > form {
+  padding: 0 18px;
+  display: grid;
+  gap: 12px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-record-edit-left .record-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal.modal-record-edit-left .record-form-grid label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+:is(:root, :root[data-talent-theme]) .modal-record-summary-body {
+  padding: 4px 18px 18px;
+  display: grid;
+  gap: 10px;
+}
+
+:is(:root, :root[data-talent-theme]) .modal-record-summary-text {
+  white-space: pre-line;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--profile-ink);
+}
+
+@media (max-width: 1180px) {
+  :is(:root, :root[data-talent-theme]) .modal.modal-record-edit-left {
+    width: min(440px, calc(100vw - 24px));
+  }
 }
 
 .li-header-badge {

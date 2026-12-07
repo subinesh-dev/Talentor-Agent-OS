@@ -10,6 +10,7 @@ import { discoveryChatTick } from "./discovery-chat.js";
 import { discoveryTick } from "./discovery.js";
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { scanJobDrive } from "./job-drive.js";
+import { synthesizeContent } from "./content-synthesis-graph.js";
 import type { Database } from "./db.js";
 
 const requestSchema = z.discriminatedUnion("operation", [
@@ -34,6 +35,11 @@ const requestSchema = z.discriminatedUnion("operation", [
       }).strict(),
       createdAt: z.iso.datetime(),
     }).strict(),
+  }).strict(),
+  z.object({
+    operation: z.literal("summarize_job"),
+    sourceText: z.string().trim().min(1).max(16000),
+    context: z.string().trim().max(2000).optional(),
   }).strict(),
 ]);
 
@@ -73,6 +79,18 @@ export function buildJobDiscoveryGraph(database?: Database) {
   return new StateGraph(State)
   .addNode("plan_with_gemini", plan)
   .addNode("search_mindcase", search)
+  .addNode("summarize_job", async ({ request }) => {
+    const parsed = requestSchema.parse(request);
+    if (parsed.operation !== "summarize_job") throw Error("Expected a job summary request.");
+    return {
+      result: await synthesizeContent({
+        kind: "job_summary",
+        sourceText: parsed.sourceText,
+        instruction: "Summarize this job clearly in 3-5 concise bullet points covering the role focus, key responsibilities, required qualifications, and location or work setup.",
+        context: parsed.context,
+      }),
+    };
+  })
   .addNode("queue_due_searches", async () => {
     await tickDiscoveryAuto(database ?? await agentDatabase());
     return {};
@@ -88,11 +106,13 @@ export function buildJobDiscoveryGraph(database?: Database) {
     plan: "plan_with_gemini",
     search: "search_mindcase",
     scheduled: "queue_due_searches",
+    summarize_job: "summarize_job",
   })
   .addEdge("queue_due_searches", "process_queued_searches")
   .addEdge("process_queued_searches", END)
   .addEdge("plan_with_gemini", END)
   .addEdge("search_mindcase", END)
+  .addEdge("summarize_job", END)
     .compile();
 }
 

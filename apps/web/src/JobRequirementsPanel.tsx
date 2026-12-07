@@ -98,7 +98,7 @@ export function JobRequirementsPanel({
   }, [jobId]);
 
   if (!scorecard) {
-    return <p className="muted">Loading search details…</p>;
+    return <p className="muted">Loading parameters…</p>;
   }
 
   const items: Array<{

@@ -835,13 +835,14 @@ td, .history-row, .team-row { border-color: var(--line); }
 :root[data-talent-theme] :is(.discovery-row-title, .discovery-row-sub, .discovery-row-meta strong) { color: var(--ink); }
 :root[data-talent-theme] :is(.discovery-row-meta span, .discovery-job-card .muted) { color: var(--muted); }
 .shell .panel.agent-selected-job,
+.shell .panel.intake-search-settings,
 .shell .panel.agent-results,
 .shell .panel.candidate-records,
 .shell .panel.list-records-panel,
 .shell .panel.match-records,
 .shell .panel.agent-match-jobs-panel,
 .shell .panel.talent-sourcing,
-:root[data-talent-theme] .panel:is(.agent-selected-job, .agent-results, .candidate-records, .list-records-panel, .match-records, .agent-match-jobs-panel, .talent-sourcing) {
+:root[data-talent-theme] .panel:is(.agent-selected-job, .intake-search-settings, .agent-results, .candidate-records, .list-records-panel, .match-records, .agent-match-jobs-panel, .talent-sourcing) {
   background: transparent;
   border: 0;
   border-color: transparent;
@@ -850,7 +851,8 @@ td, .history-row, .team-row { border-color: var(--line); }
   -webkit-backdrop-filter: none;
   border-radius: 0;
 }
-.shell .panel.agent-selected-job { padding: 8px 0; }
+.shell .panel.agent-selected-job,
+.shell .panel.intake-search-settings { padding: 8px 0; }
 .shell .panel:is(.agent-results, .candidate-records, .list-records-panel, .match-records, .agent-match-jobs-panel, .talent-sourcing) {
   padding: 4px 0 0;
 }
@@ -908,7 +910,8 @@ td, .history-row, .team-row { border-color: var(--line); }
   color: var(--ink);
   border-color: var(--line);
 }
-:root[data-talent-theme] .agent-selected-job :is(.agent-jobs-back, .agent-match-job-controls button.secondary, .agent-match-job-controls select) {
+:root[data-talent-theme] .agent-selected-job :is(.agent-jobs-back, .agent-match-job-controls .discovery-header-icon-btn, .agent-match-job-controls button.secondary, .agent-match-job-controls select),
+:root[data-talent-theme] .intake-search-settings :is(.discovery-header-icon-btn, .intake-control-row button.secondary, .intake-control-row select) {
   background: var(--glass-strong);
   color: var(--ink);
   border-color: var(--line);

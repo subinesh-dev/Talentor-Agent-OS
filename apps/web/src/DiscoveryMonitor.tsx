@@ -1,24 +1,30 @@
-import { EmployerAvatar } from "./AgentAvatar";
+import { EmployerAvatar, LinkedInIcon } from "./AgentAvatar";
 import {RecruiterOutreach} from "./RecruiterOutreach";
 import { DiscoveryLogsModal } from "./DiscoveryLogsModal";
+import GlassFolder, { type ArtPreset, type FolderFile } from "./components/ui/glass-folder-cards";
 import { pageLabel } from "./job-page-labels";
+import "./agent-match.css";
 import "./discovery.css";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Envelope,
+  EnvelopeSimple,
   CaretDown,
   CaretLeft,
   CaretRight,
   CaretUp,
   CheckSquare,
+  List,
   MagnifyingGlass,
+  Phone,
   Plus,
   Play,
   Pause,
   ArrowsClockwise,
   ArrowSquareOut,
   Check,
+  SquaresFour,
   X,
   ClockCounterClockwise,
   CircleNotch,
@@ -111,6 +117,98 @@ export function JobSourceButton({ source }: { source: unknown }) {
 
 type RecruiterContactMedium = "email" | "chat";
 
+export function JobFolderContactActions({
+  profileUrl,
+  email,
+  phone,
+}: {
+  profileUrl?: unknown;
+  email?: unknown;
+  phone?: unknown;
+}) {
+  const parsedProfile = typeof profileUrl === "string" ? URL.parse(profileUrl.trim()) : null;
+  const safeProfile =
+    parsedProfile && parsedProfile.protocol === "https:" && !parsedProfile.username && !parsedProfile.password
+      ? parsedProfile.href
+      : "";
+  const address = typeof email === "string" ? email.trim() : "";
+  const safeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
+    ? `mailto:${encodeURIComponent(address).replace("%40", "@")}`
+    : "";
+  const number = typeof phone === "string" ? phone.trim().replace(/[\s().-]/g, "") : "";
+  const safePhone = /^\+?\d{7,15}$/.test(number) ? `tel:${number}` : "";
+
+  return (
+    <div className="candidate-contact">
+      {safeProfile ? (
+        <a
+          className="candidate-contact-action candidate-contact-action--linkedin"
+          href={safeProfile}
+          target="_blank"
+          rel="noreferrer"
+          aria-label="Open LinkedIn profile"
+          title="Open LinkedIn profile"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <LinkedInIcon size={18} aria-hidden="true" />
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="candidate-contact-action"
+          disabled
+          aria-label="LinkedIn link unavailable"
+          title="LinkedIn link unavailable"
+        >
+          <LinkedInIcon size={18} aria-hidden="true" />
+        </button>
+      )}
+      {safeEmail ? (
+        <a
+          className="candidate-contact-action"
+          href={safeEmail}
+          aria-label="Mail"
+          title="Mail"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <EnvelopeSimple size={18} aria-hidden="true" />
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="candidate-contact-action"
+          disabled
+          aria-label="Mail unavailable"
+          title="Mail unavailable"
+        >
+          <EnvelopeSimple size={18} aria-hidden="true" />
+        </button>
+      )}
+      {safePhone ? (
+        <a
+          className="candidate-contact-action"
+          href={safePhone}
+          aria-label="Call"
+          title="Call"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Phone size={18} aria-hidden="true" />
+        </a>
+      ) : (
+        <button
+          type="button"
+          className="candidate-contact-action"
+          disabled
+          aria-label="Call unavailable"
+          title="Call unavailable"
+        >
+          <Phone size={18} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, onOpen }: {
   email: unknown;
   profile: unknown;
@@ -156,7 +254,8 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
     [jobList, setJobList] = useState<any>({ jobs: [], total: 0, companies: [], providers: [] }),
     [descExpanded, setDescExpanded] = useState(false),
     [scanLimit, setScanLimit] = useState(10),
-    [scanResult, setScanResult] = useState("");
+    [scanResult, setScanResult] = useState(""),
+    [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [outreachMedium,setOutreachMedium]=useState<"email"|"chat">("email");
   const jobsUrl = "/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: view === "verification" ? "verification" : "all" }).toString();
   const [jobListStatus, setJobListStatus] = useState<{ url: string; error?: string }>();
@@ -717,6 +816,28 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                     onChange={(e) => setFilter("search", e.target.value)}
                   />
                 </div>
+                <div className="rank-view-toggle" role="group" aria-label="View mode">
+                  <button
+                    type="button"
+                    className={"secondary" + (viewMode === "list" ? " is-active" : "")}
+                    aria-label="List view"
+                    title="List view"
+                    aria-pressed={viewMode === "list"}
+                    onClick={() => setViewMode("list")}
+                  >
+                    <List size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className={"secondary" + (viewMode === "grid" ? " is-active" : "")}
+                    aria-label="Grid view"
+                    title="Grid view"
+                    aria-pressed={viewMode === "grid"}
+                    onClick={() => setViewMode("grid")}
+                  >
+                    <SquaresFour size={18} aria-hidden="true" />
+                  </button>
+                </div>
                 <button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button>
               </div>
             </div>
@@ -742,6 +863,113 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
               </div>
             )}
             {!jobListLoading && !jobListError && jobList.jobs.length > 0 && (
+              view === "review" && viewMode === "grid" ? (
+                <div className="rank-jobs-folder-grid" aria-label="Jobs grid">
+                  {jobList.jobs.map((p: any, index: number) => {
+                    const artPresets: ArtPreset[] = ["aurora", "glacier", "dusk", "verdant", "ember"];
+                    const isDarkTheme =
+                      typeof document !== "undefined" &&
+                      (document.documentElement.dataset.theme === "dark" ||
+                        ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum"].includes(
+                          document.documentElement.dataset.talentTheme ?? "",
+                        ));
+                    const stageLabel =
+                      p.stage === "confirmed" || p.data?.vacancyConfirmed
+                        ? "Confirmed"
+                        : p.stage === "verification"
+                          ? "In Pitch"
+                          : "Review";
+                    const canPitch =
+                      !busy &&
+                      p.stage !== "confirmed" &&
+                      p.stage !== "verification" &&
+                      !p.data?.vacancyConfirmed;
+                    const folderFiles: FolderFile[] = [
+                      {
+                        name: p.data?.location?.trim() || "Location unspecified",
+                        meta: "Location",
+                      },
+                      {
+                        name: p.data?.company?.trim() || "Company not stated",
+                        meta: "Company",
+                      },
+                      {
+                        name: p.data?.title || "Untitled job",
+                        meta: "Role",
+                      },
+                    ];
+                    return (
+                      <div
+                        key={p.id}
+                        className="rank-jobs-folder-cell"
+                        style={{ flexDirection: "column", alignItems: "center", gap: 12 }}
+                      >
+                        <GlassFolder
+                          label={p.data?.title || "Untitled job"}
+                          meta={
+                            [
+                              p.data?.company,
+                              p.data?.employmentType && p.data.employmentType !== "Not published"
+                                ? p.data.employmentType
+                                : undefined,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") || undefined
+                          }
+                          tone={isDarkTheme ? "dark" : "light"}
+                          art={artPresets[index % artPresets.length]}
+                          seed={index + 3}
+                          width={300}
+                          appearDelay={Math.min(index * 70, 350)}
+                          action="none"
+                          logo={<EmployerAvatar company={p.data?.company} logoUrl={p.data?.logoUrl ?? p.data?.companyLogo} size={40} />}
+                          files={folderFiles}
+                          menu={[
+                            { label: "Open job", onSelect: () => openJob(p) },
+                            ...(canPitch
+                              ? [
+                                  {
+                                    label: "Move to Pitch",
+                                    onSelect: () =>
+                                      void act(async () => {
+                                        if (p.kind === "proposal") {
+                                          await api("/discovery/proposals/" + p.id + "/review", "POST", {
+                                            decision: "approved",
+                                            job: p.data,
+                                          });
+                                        } else {
+                                          await api("/discovery/jobs/" + p.id + "/verification", "POST");
+                                        }
+                                        await saved();
+                                        await loadJobs(true);
+                                      }),
+                                  },
+                                ]
+                              : []),
+                            ...(p.data?.sourceUrl
+                              ? [
+                                  {
+                                    label: "Open source",
+                                    onSelect: () =>
+                                      window.open(p.data.sourceUrl, "_blank", "noopener,noreferrer"),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                          open={false}
+                          onOpenChange={() => openJob(p)}
+                          onFileSelect={() => openJob(p)}
+                        />
+                        <JobFolderContactActions
+                          profileUrl={p.data?.contactProfileUrl ?? p.data?.sourceUrl}
+                          email={p.data?.contactEmail}
+                          phone={p.data?.contactPhone ?? p.data?.phone}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
               <div className="discovery-horizontal-list">
                 {jobList.jobs.map((p: any) => (
                   <div
@@ -907,6 +1135,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                   </div>
                 ))}
               </div>
+              )
             )}
 
             <nav className="job-list-pagination" aria-label="Job list pagination">

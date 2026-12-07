@@ -2,7 +2,7 @@ import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { agentDatabase } from "./agent-server-db.js";
 import { buildJobDiscoveryGraph } from "./job-discovery-graph.js";
 import { buildCandidateIntakeGraph } from "./candidate-intake-graph.js";
-import { buildJobPostDraftingGraph } from "./job-post-drafting-graph.js";
+import { buildJobPostDraftingGraph } from "./content-synthesis-graph.js";
 import { buildMatchEvidenceGraph } from "./match-evidence-graph.js";
 import { invokeDevWorkflow } from "./dev-workflow-trace.js";
 import { tick } from "./workflow.js";
@@ -58,7 +58,7 @@ export function buildAgentWorkerGraph(database?: Database) {
   })
   .addNode("run_job_post_drafting", async () => {
     const { steps } = await runStep("drafting", () =>
-      invokeDevWorkflow("drafting", { runName: "Scheduled job post drafting", metadata },
+      invokeDevWorkflow("drafting", { runName: "Scheduled content synthesis", metadata },
         (config) => drafting.invoke({}, config)));
     return { steps };
   })

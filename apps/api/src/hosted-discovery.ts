@@ -37,7 +37,7 @@ export async function runHostedDiscovery(
       const { buildJobDiscoveryGraph } = await import("./job-discovery-graph.js");
       return (await buildJobDiscoveryGraph(db).invoke({ request: input })).result;
     }
-    const { buildJobPostDraftingGraph } = await import("./job-post-drafting-graph.js");
+    const { buildJobPostDraftingGraph } = await import("./content-synthesis-graph.js");
     if (!db) throw Error("The local job-post drafting graph requires the persistent database connection.");
     return (await buildJobPostDraftingGraph(db).invoke({ request: input })).result;
   }

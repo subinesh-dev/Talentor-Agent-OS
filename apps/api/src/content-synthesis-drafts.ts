@@ -10,6 +10,19 @@ export const reviewDraftRequest = z.discriminatedUnion("operation", [
     text: z.string().trim().min(1).max(6000),
     instruction: z.string().trim().min(1).max(800),
   }).strict(),
+  z.object({
+    operation: z.literal("candidate_pitch_draft"),
+    medium: z.enum(["email", "chat"]),
+    text: z.string().trim().min(1).max(8000),
+    instruction: z.string().trim().min(1).max(800),
+  }).strict(),
+  z.object({
+    operation: z.literal("synthesize_content"),
+    kind: z.enum(["candidate_summary", "job_summary", "passage", "custom"]).default("passage"),
+    sourceText: z.string().trim().min(1).max(16000),
+    instruction: z.string().trim().max(800).optional(),
+    context: z.string().trim().max(2000).optional(),
+  }).strict(),
 ]);
 
 export async function reviewOutreachJob(db: Database, id: string) {

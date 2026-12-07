@@ -4,6 +4,7 @@ import { WhatsAppLinkModal, useWhatsAppStatus } from "./WhatsAppLinkModal";
 import { EmployerAvatar } from "./AgentAvatar";
 import {
   JobSourceButton,
+  JobFolderContactActions,
   RecruiterContactButtons,
   jobBasicDetails,
   candidateNeedSummary,
@@ -36,6 +37,7 @@ import {
   GearSix,
   QrCode,
   Palette,
+  Sparkle,
   User,
 } from "@phosphor-icons/react";
 import "./style.css";
@@ -53,6 +55,8 @@ import { MatchRecords } from "./MatchRecords";
 import { AgentMatch } from "./AgentMatch";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
 import { PitchContacts } from "./PitchContacts";
+import GlassFolder, { type ArtPreset, type FolderFile } from "./components/ui/glass-folder-cards";
+import "./agent-match.css";
 import { pageLabel } from "./job-page-labels";
 import { DiscoveryDashboard, isMetrics, type Metrics } from "./DiscoveryDashboard";
 import { LoadingLanding } from "./LoadingLanding";
@@ -108,7 +112,9 @@ function Modal({
   title,
   subtitle,
   actions,
+  headerRight,
   headerLead,
+  leftDrawer,
   className = "",
   close,
   children,
@@ -116,7 +122,9 @@ function Modal({
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  headerRight?: React.ReactNode;
   headerLead?: React.ReactNode;
+  leftDrawer?: React.ReactNode;
   className?: string;
   close: () => void;
   children: React.ReactNode;
@@ -152,8 +160,30 @@ function Modal({
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
   }, [close]);
+  const isLinkedInDrawer = className.split(/\s+/).includes("modal-linkedin-drawer");
+  const headerActions = (
+    <div className="modal-header-actions">
+      {actions}
+      <button
+        className="icon-button"
+        aria-label="Close dialog"
+        onClick={close}
+      >
+        <X size={22} />
+      </button>
+    </div>
+  );
   return (
     <div className="modal-backdrop" onClick={close}>
+      {leftDrawer}
+      {isLinkedInDrawer && (
+        <div
+          className="modal-drawer-floating-actions"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {headerActions}
+        </div>
+      )}
       <section
         ref={ref}
         className={className ? `modal ${className}` : "modal"}
@@ -170,16 +200,7 @@ function Modal({
               {subtitle && <p className="modal-subtitle">{subtitle}</p>}
             </div>
           </div>
-          <div className="modal-header-actions">
-            {actions}
-            <button
-              className="icon-button"
-              aria-label="Close dialog"
-              onClick={close}
-            >
-              <X size={22} />
-            </button>
-          </div>
+          {isLinkedInDrawer ? headerRight : headerActions}
         </header>
         {children}
       </section>
@@ -297,10 +318,17 @@ function App() {
     [modal, setModal] = useState(""),
     [selected, setSelected] = useState<Row | null>(null),
     [filter, setFilter] = useState(""),
+    [jobsViewMode, setJobsViewMode] = useState<"list" | "grid">("list"),
     [taskFilter, setTaskFilter] = useState("all"),
     [busy, setBusy] = useState(false),
     [settingsOpen, setSettingsOpen] = useState(false);
   const [whatsappModalOpen, setWhatsappModalOpen] = useState(false);
+  const [recordEditOpen, setRecordEditOpen] = useState(false);
+  const [recordSummaryOpen, setRecordSummaryOpen] = useState(false);
+  const [recordSummaryBusy, setRecordSummaryBusy] = useState(false);
+  const [recordSummaryText, setRecordSummaryText] = useState("");
+  const [recordSummaryError, setRecordSummaryError] = useState("");
+  const [recordSummaryId, setRecordSummaryId] = useState("");
   const { waStatus, setWaStatus } = useWhatsAppStatus(Boolean(user));
   const { workflow, page, tab, queueView, office: officeOpen, mode, talentStage, matchJobId: matchEntryJobId } = readWorkspaceRoute(pathname);
   useEffect(() => {
@@ -406,6 +434,7 @@ function App() {
       id: "sketch",
       label: "Mindcase Sketch",
       colors: [
+        { id: "sketch-black", label: "Pure Black", swatch: "#000000" },
         { id: "sketch-ink", label: "Sketch Ink", swatch: "#111111" },
         { id: "sketch-crimson", label: "Sketch Crimson", swatch: "#dc2626" },
         { id: "sketch-cobalt", label: "Sketch Cobalt", swatch: "#2563eb" },
@@ -1297,6 +1326,30 @@ function App() {
                       onChange={(e) => setFilter(e.target.value)}
                     />
                   </div>
+                  {tab === "Confirmed jobs" && (
+                    <div className="rank-view-toggle" role="group" aria-label="View mode">
+                      <button
+                        type="button"
+                        className={"secondary" + (jobsViewMode === "list" ? " is-active" : "")}
+                        aria-label="List view"
+                        title="List view"
+                        aria-pressed={jobsViewMode === "list"}
+                        onClick={() => setJobsViewMode("list")}
+                      >
+                        <List size={18} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        className={"secondary" + (jobsViewMode === "grid" ? " is-active" : "")}
+                        aria-label="Grid view"
+                        title="Grid view"
+                        aria-pressed={jobsViewMode === "grid"}
+                        onClick={() => setJobsViewMode("grid")}
+                      >
+                        <SquaresFour size={18} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
                   {tab.includes("jobs") && tab !== "Confirmed jobs" && (
                     <button
                       className="secondary"
@@ -1319,6 +1372,7 @@ function App() {
                 </div>
                 <RecruitmentTable
                   confirmed={tab === "Confirmed jobs"}
+                  viewMode={tab === "Confirmed jobs" ? jobsViewMode : "list"}
                   rows={data.records.filter(
                     (r) =>
                       r.kind ===
@@ -1654,6 +1708,82 @@ function App() {
       {modal === "record" && currentRecord && (
         <Modal
           className={currentRecord.kind === "candidate" || currentRecord.kind === "job" ? "modal-linkedin-drawer" : undefined}
+          leftDrawer={
+            recordEditOpen ? (
+              <section
+                className="modal modal-record-edit-left"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Edit recruitment record"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <header>
+                  <div>
+                    <h2>Edit recruitment record</h2>
+                  </div>
+                  <div className="modal-header-actions">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Close edit panel"
+                      title="Close edit panel"
+                      onClick={() => setRecordEditOpen(false)}
+                    >
+                      <X size={20} />
+                    </button>
+                  </div>
+                </header>
+                <RecordEditor
+                  api={api}
+                  record={selected}
+                  allowedTables={workflow === "jobs" ? ["Clients", "Jobs"] : workflow === "candidates" || (workflow === "match" && tab === "Candidates") ? ["Candidates"] : workflow === "match" && tab === "Confirmed jobs" ? ["Clients", "Jobs"] : workflow === "match" && tab === "Placements" ? ["Placements"] : undefined}
+                  initialTable={workflow === "jobs" ? (tab === "Clients" ? "Clients" : "Jobs") : workflow === "candidates" || (workflow === "match" && tab === "Candidates") ? "Candidates" : workflow === "match" && tab === "Confirmed jobs" ? "Jobs" : workflow === "match" && tab === "Placements" ? "Placements" : undefined}
+                  close={() => setRecordEditOpen(false)}
+                  saved={async () => {
+                    await refresh();
+                    try {
+                      setSelected(await api("/records/" + encodeURIComponent(currentRecord.id)));
+                    } catch {
+                      // Keep existing record if refresh lookup fails.
+                    }
+                    setRecordEditOpen(false);
+                  }}
+                />
+              </section>
+            ) : recordSummaryOpen ? (
+              <section
+                className="modal modal-record-edit-left modal-record-summary-left"
+                role="dialog"
+                aria-modal="true"
+                aria-label={currentRecord.kind === "job" ? "Job summary" : "Candidate summary"}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <header>
+                  <div>
+                    <h2>{currentRecord.kind === "job" ? "Job summary" : "Candidate summary"}</h2>
+                  </div>
+                  <div className="modal-header-actions">
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Close summary panel"
+                      title="Close summary panel"
+                      onClick={() => setRecordSummaryOpen(false)}
+                    >
+                      <X size={20} />
+                    </button>
+                  </div>
+                </header>
+                <div className="modal-record-summary-body">
+                  {recordSummaryBusy && <p className="muted">Summarizing via {currentRecord.kind === "job" ? "Job Discovery Agent" : "Candidate Intake Agent"}…</p>}
+                  {!recordSummaryBusy && recordSummaryError && <p className="error" role="alert">{recordSummaryError}</p>}
+                  {!recordSummaryBusy && !recordSummaryError && recordSummaryText && (
+                    <div className="modal-record-summary-text">{recordSummaryText}</div>
+                  )}
+                </div>
+              </section>
+            ) : undefined
+          }
           headerLead={
             currentRecord.kind === "candidate" || currentRecord.kind === "job" ? (
               <span className="li-header-badge" aria-hidden="true">
@@ -1689,25 +1819,29 @@ function App() {
                     .join(" · ") || undefined
                 : undefined
           }
+          headerRight={
+            currentRecord.kind === "job" &&
+            currentRecord.data?.workflowStage === "verification" &&
+            !currentRecord.data?.vacancyConfirmed ? (
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await api("/discovery/jobs/" + currentRecord.id + "/confirm", "POST", {});
+                      setModal("");
+                    }, "Job moved to Jobs")
+                  }
+                >
+                  Approve &amp; move to Jobs
+                </button>
+              </div>
+            ) : undefined
+          }
           actions={
             <>
-              {currentRecord.kind === "job" &&
-                currentRecord.data?.workflowStage === "verification" &&
-                !currentRecord.data?.vacancyConfirmed && (
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void act(async () => {
-                        await api("/discovery/jobs/" + currentRecord.id + "/confirm", "POST", {});
-                        setModal("");
-                      }, "Job moved to Jobs")
-                    }
-                  >
-                    Approve &amp; move to Jobs
-                  </button>
-                )}
               {typeof currentRecord.data?.companyWebsite === "string" &&
                 /^https?:\/\//i.test(currentRecord.data.companyWebsite.trim()) && (
                   <a
@@ -1733,18 +1867,56 @@ function App() {
                   <ArrowSquareOut size={20} aria-hidden="true" />
                 </a>
               )}
+              {(currentRecord.kind === "job" || currentRecord.kind === "candidate") && (
+                <button
+                  type="button"
+                  className={"icon-button" + (recordSummaryOpen ? " is-active" : "")}
+                  aria-label="Summarize"
+                  title="Summarize"
+                  aria-expanded={recordSummaryOpen}
+                  onClick={async () => {
+                    if (recordSummaryOpen) {
+                      setRecordSummaryOpen(false);
+                      return;
+                    }
+                    setRecordEditOpen(false);
+                    setRecordSummaryOpen(true);
+                    if (recordSummaryId === currentRecord.id && recordSummaryText) return;
+                    setRecordSummaryBusy(true);
+                    setRecordSummaryError("");
+                    setRecordSummaryText("");
+                    setRecordSummaryId(currentRecord.id);
+                    try {
+                      const result = await api("/records/" + encodeURIComponent(currentRecord.id) + "/summarize", "POST", {});
+                      setRecordSummaryText(typeof result?.text === "string" ? result.text : "");
+                    } catch (e) {
+                      setRecordSummaryError((e as Error).message);
+                    } finally {
+                      setRecordSummaryBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkle size={20} />
+                </button>
+              )}
               {["job", "client", "candidate", "placement"].includes(
                 selected?.kind,
               ) && !selected?.data?.localOnly && (
                 <button
                   type="button"
-                  className="icon-button"
+                  className={"icon-button" + (recordEditOpen ? " is-active" : "")}
                   aria-label="Edit record"
                   title="Edit record"
+                  aria-expanded={recordEditOpen}
                   onClick={async () => {
+                    if (recordEditOpen) {
+                      setRecordEditOpen(false);
+                      return;
+                    }
+                    setRecordSummaryOpen(false);
                     try {
                       setSelected(await api("/records/" + encodeURIComponent(currentRecord.id)));
-                      setModal("editRecord");
+                      setRecordEditOpen(true);
                     } catch (e) {
                       setError((e as Error).message);
                     }
@@ -1755,7 +1927,7 @@ function App() {
               )}
             </>
           }
-          close={() => setModal("")}
+          close={() => { setRecordEditOpen(false); setRecordSummaryOpen(false); setModal(""); }}
         >
           <RecordDetail record={currentRecord} records={data.records} />
         </Modal>
@@ -1790,14 +1962,95 @@ function RecruitmentTable({
   open,
   findMatches,
   confirmed,
+  viewMode = "list",
 }: {
   rows: Row[];
   confirmed?: boolean;
+  viewMode?: "list" | "grid";
   open: (r: Row) => void;
   findMatches?: (job: Row) => void;
 }) {
   const [openDetailsJobId, setOpenDetailsJobId] = useState<string | null>(null);
   if (confirmed) return rows.length ? (
+    viewMode === "grid" ? (
+      <div className="rank-jobs-folder-grid" aria-label="Confirmed jobs grid">
+        {rows.map((job, index) => {
+          const artPresets: ArtPreset[] = ["aurora", "glacier", "dusk", "verdant", "ember"];
+          const isDarkTheme =
+            typeof document !== "undefined" &&
+            (document.documentElement.dataset.theme === "dark" ||
+              ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum"].includes(
+                document.documentElement.dataset.talentTheme ?? "",
+              ));
+          const folderFiles: FolderFile[] = [
+            {
+              name: job.data?.location?.trim() || "Location unspecified",
+              meta: "Location",
+            },
+            {
+              name: job.data?.company?.trim() || "Company not stated",
+              meta: "Company",
+            },
+            {
+              name: job.data?.title || "Untitled job",
+              meta: "Role",
+            },
+          ];
+          return (
+            <div
+              key={job.id}
+              className="rank-jobs-folder-cell"
+              style={{ flexDirection: "column", alignItems: "center", gap: 12 }}
+            >
+              <GlassFolder
+                label={job.data?.title || "Untitled job"}
+                meta={
+                  [
+                    job.data?.company,
+                    job.data?.employmentType && job.data.employmentType !== "Not published"
+                      ? job.data.employmentType
+                      : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
+                }
+                tone={isDarkTheme ? "dark" : "light"}
+                art={artPresets[index % artPresets.length]}
+                seed={index + 3}
+                width={300}
+                appearDelay={Math.min(index * 70, 350)}
+                action="none"
+                logo={<EmployerAvatar company={job.data?.company} logoUrl={job.data?.logoUrl ?? job.data?.companyLogo} size={40} />}
+                files={folderFiles}
+                menu={[
+                  { label: "View details", onSelect: () => open(job) },
+                  ...(findMatches
+                    ? [{ label: "Find matches", onSelect: () => findMatches(job) }]
+                    : []),
+                  ...(job.data?.sourceUrl
+                    ? [
+                        {
+                          label: "Open source",
+                          onSelect: () =>
+                            window.open(job.data.sourceUrl, "_blank", "noopener,noreferrer"),
+                        },
+                      ]
+                    : []),
+                ]}
+                open={false}
+                onOpenChange={() => open(job)}
+                onFileSelect={() => open(job)}
+              />
+              <JobFolderContactActions
+                profileUrl={job.data?.contactProfileUrl ?? job.data?.sourceUrl}
+                email={job.data?.contactEmail}
+                phone={job.data?.contactPhone ?? job.data?.phone}
+              />
+            </div>
+          );
+        })}
+      </div>
+    ) : (
     <div className="discovery-horizontal-list" aria-label="Confirmed jobs">
       {rows.map((job) => {
         const timestamp = job.updated_at || job.created_at || job.data?.confirmedAt || job.data?.retrievedAt;
@@ -1895,6 +2148,7 @@ function RecruitmentTable({
         );
       })}
     </div>
+    )
   ) : <p className="muted">No confirmed jobs in this view.</p>;
   return rows.length ? (
     <div className="table-wrap">

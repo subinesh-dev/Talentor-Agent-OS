@@ -267,7 +267,15 @@ export function RecordEditor({
         {allowedTables ? "Leave unpublished contact fields blank." : "Stable IDs connect clients, jobs, candidates and placements. Leave unpublished contact fields blank. Candidate records require consent."}
       </p>
       <div className="record-form-grid" key={table}>
-        {fields[table].map((h) => (
+        {(record
+          ? fields[table].filter((h) => ![
+              "jobId", "status", "skills", "experience", "resumeId",
+              "clientId", "description", "requirements", "sourceStatus",
+              "companyType", "contactRole", "contactEvidenceUrl",
+              "retrievedAt", "contactVerification",
+            ].includes(h))
+          : fields[table]
+        ).map((h) => (
           <label key={h}>
             {nice(h)}
             {[

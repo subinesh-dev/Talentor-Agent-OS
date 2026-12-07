@@ -12,9 +12,13 @@ import {
   CheckCircle,
   CircleNotch,
   DownloadSimple,
+  Info,
+  List,
   MagnifyingGlass,
+  PushPin,
   SlidersHorizontal,
   Sparkle,
+  SquaresFour,
   User,
   X,
 } from "@phosphor-icons/react";
@@ -28,7 +32,8 @@ import { LinkedInEvidence } from "./TalentSourcing";
 import { CandidateResumeProfile, SkillTagsList } from "./CandidateRecords";
 import { CandidateSidebarProfile, candidateProfileLocation } from "./CandidateSidebarProfile";
 import { JobDetailsDrawer } from "./MatchRecords";
-import { jobBasicDetails, candidateNeedSummary } from "./DiscoveryMonitor";
+import GlassFolder, { type ArtPreset, type FolderFile } from "./components/ui/glass-folder-cards";
+import { jobBasicDetails, candidateNeedSummary, JobFolderContactActions } from "./DiscoveryMonitor";
 import "./agent-match.css";
 
 type Job = {
@@ -125,9 +130,9 @@ type AgentResponse = {
   linkedInMatches?: LinkedInMatch[];
   excludedLinkedInCount?: number;
   excludedLinkedInMatches?: Array<LinkedInMatch & { exclusionReason?: string }>;
-  searchDetails?: RankSearchDetails;
+  searchDetails?: RankParameters;
 };
-type RankSearchDetails = {
+type RankParameters = {
   jobInputs: Record<string, string | string[]>;
   jobSource: string | null;
   indexedResumes: number;
@@ -136,9 +141,9 @@ type RankSearchDetails = {
   geminiEnabled?: boolean;
   resumeMethod: "gemini" | "rules" | null;
 };
-type RankSearchStatus = RankSearchDetails & { state: AgentResponse["state"] };
+type RankParametersStatus = RankParameters & { state: AgentResponse["state"] };
 
-function RankSearchOverview({ details, scorecard }: { details: RankSearchStatus | null; scorecard: JobScorecard | null }) {
+function RankSearchOverview({ details, scorecard }: { details: RankParametersStatus | null; scorecard: JobScorecard | null }) {
   if (!details) return null;
   const { jobInputs, indexedResumes, linkedInProfiles, geminiProfiles, geminiEnabled, resumeMethod, state } = details;
   const fields = [
@@ -194,16 +199,16 @@ function RankSearchOverview({ details, scorecard }: { details: RankSearchStatus 
   );
 }
 
-function RankSearchDetailsDrawer({
+function RankParametersDrawer({
   job,
   scorecard,
-  searchDetails,
+  parameters,
   onSaved,
   onClose,
 }: {
   job: Job;
   scorecard: JobScorecard | null;
-  searchDetails: RankSearchStatus | null;
+  parameters: RankParametersStatus | null;
   onSaved: (updated: JobScorecard) => void;
   onClose: () => void;
 }) {
@@ -247,14 +252,14 @@ function RankSearchDetailsDrawer({
       >
         <header className="intake-preferences-header">
           <div>
-            <h2 id="rank-search-details-drawer-title">Search details</h2>
+            <h2 id="rank-search-details-drawer-title">Parameters</h2>
             <p>{job.data.title || "Untitled job"}</p>
           </div>
           <div className="modal-header-actions">
             <button
               type="button"
               className="icon-button"
-              aria-label="Close search details"
+              aria-label="Close parameters"
               onClick={(e) => {
                 e.stopPropagation();
                 onClose();
@@ -271,12 +276,12 @@ function RankSearchDetailsDrawer({
               <p>{buildSearchSummary(job, scorecard, searchFocus)}</p>
             </div>
           )}
-          {searchDetails && (
+          {parameters && (
             <section className="intake-preferences-section" aria-labelledby="rank-scope-title">
               <div className="intake-preferences-section-heading">
                 <h3 id="rank-scope-title">Search scope</h3>
                 <span className="muted">
-                  {searchDetails.indexedResumes} résumés · {searchDetails.linkedInProfiles} LinkedIn profiles
+                  {parameters.indexedResumes} résumés · {parameters.linkedInProfiles} LinkedIn profiles
                 </span>
               </div>
               <div className="intake-targeting-bar">
@@ -291,9 +296,9 @@ function RankSearchDetailsDrawer({
                 <div className="intake-filter-input">
                   <span>Gemini</span>
                   <strong className="rank-scope-value">
-                    {searchDetails.linkedInProfiles > 0
-                      ? `${searchDetails.geminiProfiles}/${searchDetails.linkedInProfiles} reviewed`
-                      : searchDetails.geminiEnabled ? "Enabled" : "Off"}
+                    {parameters.linkedInProfiles > 0
+                      ? `${parameters.geminiProfiles}/${parameters.linkedInProfiles} reviewed`
+                      : parameters.geminiEnabled ? "Enabled" : "Off"}
                   </strong>
                 </div>
               </div>
@@ -523,6 +528,7 @@ function AgentMatchJobs({
   }, [available, jobKey]);
 
   const [search, setSearch] = useState("");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [showFilters, setShowFilters] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [companyFilter, setCompanyFilter] = useState("");
@@ -564,6 +570,28 @@ function AgentMatchJobs({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
+          </div>
+          <div className="rank-view-toggle" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className={"secondary" + (viewMode === "list" ? " is-active" : "")}
+              aria-label="List view"
+              title="List view"
+              aria-pressed={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+            >
+              <List size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={"secondary" + (viewMode === "grid" ? " is-active" : "")}
+              aria-label="Grid view"
+              title="Grid view"
+              aria-pressed={viewMode === "grid"}
+              onClick={() => setViewMode("grid")}
+            >
+              <SquaresFour size={18} aria-hidden="true" />
+            </button>
           </div>
           <button
             type="button"
@@ -621,6 +649,72 @@ function AgentMatchJobs({
         </div>
       )}
       {visibleJobs.length ? (
+        viewMode === "grid" ? (
+          <div className="rank-jobs-folder-grid" aria-label="Jobs grid">
+            {visibleJobs.map((job, index) => {
+              const status = available ? statuses[job.id] : "unavailable";
+              const selectedCount = selectedCounts.get(job.id) ?? 0;
+              const title = job.data.title || "Untitled job";
+              const artPresets: ArtPreset[] = ["aurora", "glacier", "dusk", "verdant", "ember"];
+              const isDarkTheme =
+                typeof document !== "undefined" &&
+                (document.documentElement.dataset.theme === "dark" ||
+                  ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum"].includes(
+                    document.documentElement.dataset.talentTheme ?? "",
+                  ));
+              const linkedInCount = typeof status === "object" ? status.linkedInCount ?? 0 : 0;
+              const folderFiles: FolderFile[] = [
+                {
+                  name: job.data.location?.trim() || "Location unspecified",
+                  meta: "Location",
+                },
+                {
+                  name: job.data.company?.trim() || "Company not stated",
+                  meta: "Company",
+                },
+                {
+                  name: title,
+                  meta: "Role",
+                },
+              ];
+              return (
+                <div
+                  key={job.id}
+                  className="rank-jobs-folder-cell"
+                  style={{ flexDirection: "column", alignItems: "center", gap: 12 }}
+                >
+                  <GlassFolder
+                    label={title}
+                    meta={[job.data.company, selectedCount > 0 ? `${selectedCount} selected` : undefined].filter(Boolean).join(" · ") || undefined}
+                    tone={isDarkTheme ? "dark" : "light"}
+                    art={artPresets[index % artPresets.length]}
+                    seed={index + 3}
+                    width={300}
+                    appearDelay={Math.min(index * 70, 350)}
+                    action="none"
+                    logo={<EmployerAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={40} />}
+                    files={folderFiles}
+                    menu={[
+                      ...(available ? [{ label: "Open Rank", onSelect: () => onOpen(job.id) }] : []),
+                    ]}
+                    open={false}
+                    onOpenChange={() => {
+                      if (available) onOpen(job.id);
+                    }}
+                    onFileSelect={() => {
+                      if (available) onOpen(job.id);
+                    }}
+                  />
+                  <JobFolderContactActions
+                    profileUrl={(job.data as Record<string, unknown>)?.contactProfileUrl ?? (job.data as Record<string, unknown>)?.sourceUrl}
+                    email={(job.data as Record<string, unknown>)?.contactEmail}
+                    phone={(job.data as Record<string, unknown>)?.contactPhone ?? (job.data as Record<string, unknown>)?.phone}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <div className="discovery-horizontal-list" aria-label="Jobs">
           {visibleJobs.map((job) => {
             const status = available ? statuses[job.id] : "unavailable";
@@ -708,6 +802,7 @@ function AgentMatchJobs({
             );
           })}
         </div>
+        )
       ) : (
         <div className="empty">
           <p>
@@ -759,7 +854,7 @@ export function AgentMatch({
     setScorecard(updated);
     setReloadNonce(value => value + 1);
   }, []);
-  const [searchDetails, setSearchDetails] = useState<RankSearchStatus | null>(null);
+  const [parameters, setParameters] = useState<RankParametersStatus | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [rerunning, setRerunning] = useState(false);
   const [stuck, setStuck] = useState(false);
@@ -768,7 +863,7 @@ export function AgentMatch({
     setDetails(false);
     setShowRequirements(false);
     setScorecard(null);
-    setSearchDetails(null);
+    setParameters(null);
   }, [initialJobId]);
   const job = jobs.find(({ id }) => id === initialJobId);
   useEffect(() => {
@@ -846,6 +941,25 @@ export function AgentMatch({
             {job ? (
               <>
                 <div className="agent-match-job-controls">
+                  <button
+                    type="button"
+                    className="discovery-header-icon-btn"
+                    aria-label="Job details"
+                    title="Job details"
+                    aria-expanded={onOpenJobDetails ? undefined : details}
+                    aria-controls={onOpenJobDetails ? undefined : "agent-match-job-details"}
+                    onClick={() => {
+                      setShowRequirements(false);
+                      if (onOpenJobDetails) {
+                        setDetails(false);
+                        onOpenJobDetails(job);
+                      } else {
+                        setDetails(!details);
+                      }
+                    }}
+                  >
+                    <Info size={18} aria-hidden="true" />
+                  </button>
                   <div className="agent-match-job-selector-wrap">
                     <select
                       id="agent-match-job"
@@ -861,6 +975,19 @@ export function AgentMatch({
                     </select>
                     <CaretDown size={14} weight="bold" className="agent-match-job-selector-caret" aria-hidden="true" />
                   </div>
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-expanded={showRequirements}
+                    aria-controls="agent-match-search-details"
+                    disabled={!available}
+                    onClick={() => {
+                      setShowRequirements(true);
+                      setDetails(false);
+                    }}
+                  >
+                    Parameters
+                  </button>
                   <button
                     type="button"
                     className="secondary"
@@ -880,36 +1007,6 @@ export function AgentMatch({
                   >
                     <ArrowClockwise size={15} aria-hidden="true" /> {rerunning ? "Rerunning…" : "Rerun"}
                   </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    aria-expanded={showRequirements}
-                    aria-controls="agent-match-search-details"
-                    disabled={!available}
-                    onClick={() => {
-                      setShowRequirements(true);
-                      setDetails(false);
-                    }}
-                  >
-                    Search details
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    aria-expanded={onOpenJobDetails ? undefined : details}
-                    aria-controls={onOpenJobDetails ? undefined : "agent-match-job-details"}
-                    onClick={() => {
-                      setShowRequirements(false);
-                      if (onOpenJobDetails) {
-                        setDetails(false);
-                        onOpenJobDetails(job);
-                      } else {
-                        setDetails(!details);
-                      }
-                    }}
-                  >
-                    Job details
-                  </button>
                 </div>
                 {!onOpenJobDetails && details && (
                   <JobDetailsDrawer
@@ -924,11 +1021,11 @@ export function AgentMatch({
             )}
           </div>
           {job && showRequirements && (
-            <RankSearchDetailsDrawer
+            <RankParametersDrawer
               key={"search-details:" + job.id}
               job={job}
               scorecard={scorecard}
-              searchDetails={searchDetails}
+              parameters={parameters}
               onSaved={saveRankCriteria}
               onClose={() => setShowRequirements(false)}
             />
@@ -945,7 +1042,7 @@ export function AgentMatch({
                 passedResumes={passedResumes}
                 onRefresh={onRefresh}
                 onScorecard={setScorecard}
-                onSearchDetails={setSearchDetails}
+                onParameters={setParameters}
               />
             ) : (
               <p className="panel muted">
@@ -968,7 +1065,7 @@ function JobAgentReview({
   passedResumes,
   onRefresh,
   onScorecard,
-  onSearchDetails,
+  onParameters,
 }: {
   job: Job;
   jobId: string;
@@ -978,7 +1075,7 @@ function JobAgentReview({
   passedResumes: Set<string>;
   onRefresh?: () => Promise<void>;
   onScorecard: (scorecard: JobScorecard | null) => void;
-  onSearchDetails: (details: RankSearchStatus | null) => void;
+  onParameters: (details: RankParametersStatus | null) => void;
 }) {
   const [view, setView] = useState<AgentResponse>();
   const [error, setError] = useState("");
@@ -986,6 +1083,33 @@ function JobAgentReview({
   const [candidateId, setCandidateId] = useState("");
   const candidateDrawer = useRef<HTMLElement>(null);
   const [drawerMode, setDrawerMode] = useState<"match" | "profile">("match");
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`talentor.rank.pinned.${jobId}`);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`talentor.rank.pinned.${jobId}`);
+      setPinnedIds(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setPinnedIds([]);
+    }
+  }, [jobId]);
+  const togglePin = useCallback((id: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [id, ...prev];
+      try {
+        localStorage.setItem(`talentor.rank.pinned.${jobId}`, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors.
+      }
+      return next;
+    });
+  }, [jobId]);
   const [placementOverrides, setPlacementOverrides] = useState<Record<string, boolean>>({});
   const [togglingHash, setTogglingHash] = useState("");
   const [candidateQuery, setCandidateQuery] = useState("");
@@ -1178,7 +1302,7 @@ function JobAgentReview({
         if (active) {
           setView(result);
           onScorecard(result.scorecard ?? null);
-          onSearchDetails(result.searchDetails ? { ...result.searchDetails, state: result.state } : null);
+          onParameters(result.searchDetails ? { ...result.searchDetails, state: result.state } : null);
           setError("");
         }
       } catch (cause) {
@@ -1493,6 +1617,8 @@ function JobAgentReview({
   });
 
   const sortedLinkedInMatches = [...filteredLinkedInMatches].sort((a, b) => {
+    const pinDiff = Number(pinnedIds.includes("linkedin:" + b.source_id)) - Number(pinnedIds.includes("linkedin:" + a.source_id));
+    if (pinDiff !== 0) return pinDiff;
     const scoreA = a.assessment.overallScore ?? -1;
     const scoreB = b.assessment.overallScore ?? -1;
     if (scoreA !== scoreB) {
@@ -1505,6 +1631,8 @@ function JobAgentReview({
     );
   });
   const sortedCandidates = [...filteredCandidates].sort((a, b) => {
+    const pinDiff = Number(pinnedIds.includes(b.resumeHash)) - Number(pinnedIds.includes(a.resumeHash));
+    if (pinDiff !== 0) return pinDiff;
     const scoreA = a.cvScore ?? -1;
     const scoreB = b.cvScore ?? -1;
     if (scoreA !== scoreB) {
@@ -2176,6 +2304,11 @@ function JobAgentReview({
                       <span className="workspace-record-copy">
                         <span className="agent-candidate-title-row">
                           <strong>{profile.name}</strong>
+                          {pinnedIds.includes(rowId) && (
+                            <span className="rank-pinned-badge" title="Pinned candidate">
+                              <PushPin size={13} weight="fill" aria-label="Pinned" />
+                            </span>
+                          )}
                           <span className={"agent-recommendation-pill " + (assessment.recommended ? "is-recommended" : "is-review")}>
                             {assessment.recommended && <Check size={12} weight="bold" aria-hidden="true" />}
                             {assessment.recommended ? "Recommended" : "Needs review"}
@@ -2277,6 +2410,11 @@ function JobAgentReview({
                   <div className="workspace-record-copy">
                     <div className="agent-candidate-title-row">
                       <strong>{candidate.candidateName}</strong>
+                      {pinnedIds.includes(candidate.resumeHash) && (
+                        <span className="rank-pinned-badge" title="Pinned candidate">
+                          <PushPin size={13} weight="fill" aria-label="Pinned" />
+                        </span>
+                      )}
                       <span
                         className={
                           "agent-recommendation-pill " +
@@ -2396,11 +2534,57 @@ function JobAgentReview({
         const totalCount = required + preferred;
         const placementKey = "linkedin:" + source_id;
         const isPassed = placementOverrides[placementKey] ?? passedResumes.has(placementKey);
+        const isPinned = pinnedIds.includes(placementKey);
         return (
           <div className="modal-backdrop" onClick={() => setCandidateId("")}>
+            <div className="modal-drawer-floating-actions" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header-actions">
+                {profile.sourceUrl && /^https?:\/\//i.test(profile.sourceUrl.trim()) && (
+                  <a
+                    className="icon-button"
+                    href={profile.sourceUrl.trim()}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open LinkedIn profile"
+                    title="Open LinkedIn profile"
+                  >
+                    <ArrowSquareOut size={18} aria-hidden="true" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className={"icon-button" + (drawerMode === "profile" ? " is-active" : "")}
+                  aria-pressed={drawerMode === "profile"}
+                  aria-label={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
+                  title={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
+                  onClick={() => setDrawerMode((mode) => (mode === "profile" ? "match" : "profile"))}
+                >
+                  <User size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={"icon-button" + (isPinned ? " is-active" : "")}
+                  aria-pressed={isPinned}
+                  aria-label={isPinned ? "Unpin candidate" : "Pin candidate"}
+                  title={isPinned ? "Unpin candidate" : "Pin candidate"}
+                  onClick={() => togglePin(placementKey)}
+                >
+                  <PushPin size={18} weight={isPinned ? "fill" : "regular"} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={() => setCandidateId("")}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
             <section
               ref={candidateDrawer}
-              className={drawerMode === "profile" ? "modal modal-linkedin-drawer" : "modal job-details-drawer"}
+              className={(drawerMode === "profile" ? "modal modal-linkedin-drawer" : "modal job-details-drawer") + " rank-candidate-drawer"}
               role="dialog"
               aria-modal="true"
               aria-labelledby="rank-candidate-drawer-title"
@@ -2436,28 +2620,6 @@ function JobAgentReview({
                   </div>
                 )}
                 <div className="modal-header-actions">
-                  {profile.sourceUrl && /^https?:\/\//i.test(profile.sourceUrl.trim()) && (
-                    <a
-                      className="icon-button"
-                      href={profile.sourceUrl.trim()}
-                      target="_blank"
-                      rel="noreferrer"
-                      aria-label="Open LinkedIn profile"
-                      title="Open LinkedIn profile"
-                    >
-                      <ArrowSquareOut size={18} aria-hidden="true" />
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    className={"icon-button" + (drawerMode === "profile" ? " is-active" : "")}
-                    aria-pressed={drawerMode === "profile"}
-                    aria-label={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
-                    title={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
-                    onClick={() => setDrawerMode((mode) => (mode === "profile" ? "match" : "profile"))}
-                  >
-                    <User size={18} aria-hidden="true" />
-                  </button>
                   {excludedLinkedInMatches.some((item) => item.source_id === selectedLinkedIn.source_id) ? (
                     <button
                       type="button"
@@ -2480,14 +2642,6 @@ function JobAgentReview({
                       Exclude
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Close"
-                    onClick={() => setCandidateId("")}
-                  >
-                    <X size={18} aria-hidden="true" />
-                  </button>
                 </div>
               </header>
               <div className="agent-sourced-body">
@@ -2629,11 +2783,45 @@ function JobAgentReview({
           criteria: summaryCriteria,
           summary: candidate.summary,
         });
+        const isResumePinned = pinnedIds.includes(candidate.resumeHash);
         return (
           <div className="modal-backdrop" onClick={() => setCandidateId("")}>
+            <div className="modal-drawer-floating-actions" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header-actions">
+                <button
+                  type="button"
+                  className={"icon-button" + (drawerMode === "profile" ? " is-active" : "")}
+                  aria-pressed={drawerMode === "profile"}
+                  aria-label={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
+                  title={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
+                  onClick={() => setDrawerMode((mode) => (mode === "profile" ? "match" : "profile"))}
+                >
+                  <User size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={"icon-button" + (isResumePinned ? " is-active" : "")}
+                  aria-pressed={isResumePinned}
+                  aria-label={isResumePinned ? "Unpin candidate" : "Pin candidate"}
+                  title={isResumePinned ? "Unpin candidate" : "Pin candidate"}
+                  onClick={() => togglePin(candidate.resumeHash)}
+                >
+                  <PushPin size={18} weight={isResumePinned ? "fill" : "regular"} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={() => setCandidateId("")}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
             <section
               ref={candidateDrawer}
-              className={drawerMode === "profile" ? "modal modal-linkedin-drawer" : "modal job-details-drawer"}
+              className={(drawerMode === "profile" ? "modal modal-linkedin-drawer" : "modal job-details-drawer") + " rank-candidate-drawer"}
               role="dialog"
               aria-modal="true"
               aria-labelledby="rank-candidate-drawer-title"
@@ -2671,26 +2859,6 @@ function JobAgentReview({
                     </div>
                   </div>
                 )}
-                <div className="modal-header-actions">
-                  <button
-                    type="button"
-                    className={"icon-button" + (drawerMode === "profile" ? " is-active" : "")}
-                    aria-pressed={drawerMode === "profile"}
-                    aria-label={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
-                    title={drawerMode === "profile" ? "Show match review" : "View candidate profile"}
-                    onClick={() => setDrawerMode((mode) => (mode === "profile" ? "match" : "profile"))}
-                  >
-                    <User size={18} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Close"
-                    onClick={() => setCandidateId("")}
-                  >
-                    <X size={18} aria-hidden="true" />
-                  </button>
-                </div>
               </header>
               <div className={drawerMode === "match" ? "agent-match-evidence" : undefined}>
                 {drawerMode === "profile" ? (

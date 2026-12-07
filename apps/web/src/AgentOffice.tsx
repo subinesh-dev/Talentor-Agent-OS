@@ -10,7 +10,7 @@ const Scene = lazy(() => import("./AgentOfficeScene"));
 const roster = [
   { id: "coordinator", name: "Coordinator", color: "#b0a16f" },
   { id: "discovery", name: "Job Discovery", color: "#9294bd" },
-  { id: "drafting", name: "Job Post Drafting", color: "#709db4" },
+  { id: "drafting", name: "Content Synthesis Engine", color: "#709db4" },
   { id: "intake", name: "Candidate Intake", color: "#72a996" },
   { id: "match", name: "Match Evidence", color: "#a2809e" },
 ] as const;

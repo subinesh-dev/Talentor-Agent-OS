@@ -815,6 +815,20 @@ tbody tr:last-child td {
 .candidate-contact-action:not(:disabled):hover {
   background: #303134;
 }
+.candidate-contact-action--linkedin,
+a.candidate-contact-action {
+  background: #0a66c2;
+  color: #fff;
+}
+.candidate-contact-action--linkedin .source-brand-icon.is-linkedin,
+.candidate-contact-action--linkedin svg,
+a.candidate-contact-action svg {
+  color: #fff !important;
+}
+.candidate-contact-action--linkedin:not(:disabled):hover,
+a.candidate-contact-action:not(:disabled):hover {
+  background: #004182;
+}
 .candidate-contact-action:disabled {
   background: #ededed;
   color: #777;

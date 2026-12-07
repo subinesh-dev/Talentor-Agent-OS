@@ -302,6 +302,70 @@ main:has(.agent-selected-job) > .page-footer { display: none; }
   color: var(--muted);
 }
 .agent-match-job-controls button { white-space: nowrap; }
+.rank-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rank-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  margin: 0;
+}
+.rank-view-toggle button.is-active {
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+.rank-jobs-folder-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px 24px;
+  padding: 36px 16px 24px;
+  justify-items: center;
+  align-items: end;
+  overflow: visible;
+}
+.rank-jobs-folder-cell {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  position: relative;
+}
+.rank-jobs-folder-cell:hover {
+  z-index: 20;
+}
+@media (max-width: 1080px) {
+  .rank-jobs-folder-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 36px 24px 24px;
+  }
+  .rank-jobs-folder-cell:nth-child(n) {
+    transform: none;
+  }
+}
+@media (max-width: 700px) {
+  .rank-jobs-folder-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.agent-match-job-controls > .discovery-header-icon-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  flex: 0 0 36px;
+  align-self: center;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ui-corner-radius);
+}
 .agent-match-top .match-job-detail-panel { margin-top: 12px; }
 .agent-match-top .match-job-detail-panel p { margin-block: 8px; }
 .agent-evidence-heading {
