@@ -1,6 +1,6 @@
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { backfillMissingJobSummaries, scanJobDrive } from "./job-drive.js";
-import { processCandidateSearch } from "./candidate-sourcing.js";
+import { processCandidateSearch, tickAutoSourcingRevisions } from "./candidate-sourcing.js";
 import { normalizeInternationalPhone, normalizeLinkedInProfileUrl } from "./candidate-sourcing-profile.js";
 import { ensureHostedJobOutputs, matchConfirmedJob } from "./hosted-job-outputs.js";
 import { indexHostedResume } from "./hosted-resumes.js";
@@ -210,14 +210,18 @@ async function enrichMindcaseRecruiterPhones(
       const email = typeof item.email === "string" ? item.email.trim() : "";
       if (url && email && !emailByUrl.has(url)) emailByUrl.set(url, email);
     }
-    const remainingUrlsForPhone = linkedinUrls.filter((url) => !emailByUrl.has(url));
-    const phoneRows = remainingUrlsForPhone.length
-      ? await runMindcaseProfileLookup(
-          key,
-          "https://api.mindcase.co/v1/data/people/phone-lookup/run?wait=true&wait_timeout=15",
-          { linkedinUrls: remainingUrlsForPhone },
-          logEvent,
-        ).catch(() => [])
+    const phoneRows: unknown[] = process.env.DISCOVERY_PHONE_LOOKUP === "true"
+      ? await (() => {
+          const remainingUrlsForPhone = linkedinUrls.filter((url) => !emailByUrl.has(url));
+          return remainingUrlsForPhone.length
+            ? runMindcaseProfileLookup(
+                key,
+                "https://api.mindcase.co/v1/data/people/phone-lookup/run?wait=true&wait_timeout=15",
+                { linkedinUrls: remainingUrlsForPhone },
+                logEvent,
+              ).catch(() => [])
+            : Promise.resolve([]);
+        })()
       : [];
     const phoneByUrl = new Map<string, { phone: string; phoneType?: string }>();
     for (const raw of phoneRows) {
@@ -1275,10 +1279,10 @@ export function startDiscoveryWorker(db: Database) {
       await discoveryTick(db);
       await scanJobDrive(db);
       await backfillMissingJobSummaries(db, 5);
+      await tickAutoSourcingRevisions(db);
       await processCandidateSearch(db);
       await ensureHostedJobOutputs(db);
       await indexHostedResume(db);
-      await matchConfirmedJob(db, randomUUID());
     } catch (e: any) {
       console.error("Discovery background tick error:", e?.message);
     } finally {

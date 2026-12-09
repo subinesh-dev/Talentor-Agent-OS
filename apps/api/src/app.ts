@@ -1203,6 +1203,9 @@ export function createApp(
     if (includeLinkedIn) await initializeHostedCandidateSourcing(db);
     const result = await readRankMatch(db, req.params.id, includeLinkedIn);
     if (!result) return res.status(404).json({ error: "Confirmed job not found." });
+    if (includeLinkedIn && result.state === "queued") {
+      void matchConfirmedJob(db, randomUUID(), req.params.id).catch((err) => console.warn("Agent match on-demand failed:", err?.message));
+    }
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
   });
@@ -1216,7 +1219,7 @@ export function createApp(
     await ensureHostedJobOutputs(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const jobId = z.string().min(1).max(150).parse(req.params.id);
-    if (!devMatchReasoningEnabled()) await db.query(
+    await db.query(
       "INSERT INTO hosted_job_outputs(job_id) VALUES($1) ON CONFLICT(job_id) DO UPDATE SET match_version=NULL,lease_token=NULL,lease_until=NULL " +
       "WHERE hosted_job_outputs.lease_token IS NULL OR hosted_job_outputs.lease_until<=now()",
       [jobId],

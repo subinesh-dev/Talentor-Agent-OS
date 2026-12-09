@@ -216,7 +216,7 @@ export async function reasonMatchEvidence(
   const jobDetails = matchReasoningJobInputs(job);
   const callGemini = (name: string, request: unknown) => fetcher(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`,
-    { method: "POST", redirect: "error", signal: AbortSignal.timeout(35000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(request) },
+    { method: "POST", redirect: "error", signal: AbortSignal.timeout(90000), headers: { "content-type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(request) },
   );
   const responseText = async (response: Response) => {
     const payload = await response.json();
@@ -232,6 +232,11 @@ export async function reasonMatchEvidence(
     };
     let response = await callGemini(model, request);
     if ([400, 404, 503].includes(response.status) && model !== "gemini-3.5-flash-lite") response = await callGemini("gemini-3.5-flash-lite", request);
+    for (const delay of [2000, 5000, 10000]) {
+      if (![429, 500, 502, 503, 504].includes(response.status)) break;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      response = await callGemini(model, request);
+    }
     if (!response.ok) throw new Error(`Gemini could not identify the core work (HTTP ${response.status}).`);
     roleContext = roleContextSchema.parse(JSON.parse(await responseText(response)));
   }
@@ -250,26 +255,33 @@ export async function reasonMatchEvidence(
         }) }] }],
         generationConfig: { responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(responseSchema), maxOutputTokens: 13000 },
       };
-      const call = (name: string) => callGemini(name, request);
+      const call = async (name: string) => {
+        try { return await callGemini(name, request); }
+        catch (err) {
+          if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return null;
+          throw err;
+        }
+      };
       let activeModel = model;
       let response = await call(activeModel);
-      if ([400, 404, 503].includes(response.status) && model !== "gemini-3.5-flash-lite") {
+      if ((!response || [400, 404, 503].includes(response.status)) && model !== "gemini-3.5-flash-lite") {
         activeModel = "gemini-3.5-flash-lite";
         response = await call(activeModel);
       }
-      for (const delay of [700, 1800]) {
-        if (![429, 500, 502, 503, 504].includes(response.status)) break;
-        const retryAfter = Number(response.headers.get("retry-after"));
-        if (response.status === 429 && retryAfter > 60) break;
-        const wait = response.status === 429 ? Math.max(35000, retryAfter * 1000 || 0) : delay;
+      for (const delay of [2000, 5000, 10000]) {
+        if (response && ![429, 500, 502, 503, 504].includes(response.status)) break;
+        const retryAfter = response ? Number(response.headers.get("retry-after")) : 0;
+        if (response?.status === 429 && retryAfter > 60) break;
+        const wait = response?.status === 429 ? Math.max(35000, retryAfter * 1000 || 0) : delay;
         await new Promise(resolve => setTimeout(resolve, wait));
         if (failed) throw new Error("Gemini review stopped after a failed batch.");
         response = await call(activeModel);
       }
-      if ([500, 502, 503, 504].includes(response.status) && batch.length > 1) {
+      if ((!response || [500, 502, 503, 504].includes(response.status)) && batch.length > 1) {
         const middle = Math.ceil(batch.length / 2);
         return [...await assessBatch(batch.slice(0, middle)), ...await assessBatch(batch.slice(middle))];
       }
+      if (!response) throw new Error("Gemini Match Evidence timed out.");
       if (!response.ok) throw new Error(`Gemini Match Evidence failed with HTTP ${response.status}.`);
       const text = await responseText(response);
       let parsed: z.infer<typeof responseSchema> | undefined;
@@ -299,7 +311,7 @@ export async function reasonMatchEvidence(
       }
     }
   }
-  const completed = await Promise.allSettled(Array.from({ length: Math.min(3, Math.ceil(candidates.length / batchSize)) }, async () => {
+  const completed = await Promise.allSettled(Array.from({ length: Math.min(2, Math.ceil(candidates.length / batchSize)) }, async () => {
     try { await worker(); }
     catch (error) { failed = true; throw error; }
   }));

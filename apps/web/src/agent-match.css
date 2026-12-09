@@ -1731,14 +1731,84 @@ button.candidate-skill-tag.is-more-btn:hover {
   box-sizing: border-box;
   padding: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   background: var(--glass-strong, #fff);
   border-left: 1px solid var(--line);
   box-shadow: var(--shadow);
 }
-.intake-preferences-drawer.rank-preferences-drawer.has-expanded-chat {
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+.rank-preferences-floating-actions {
+  --profile-surface: #fff;
+  --profile-wash: #f5f5f3;
+  --profile-line: #dce0e5;
+  --profile-muted: #505865;
+  --profile-accent: #0a66c2;
+  position: fixed;
+  top: 16px;
+  right: calc(min(720px, 100vw) + 14px);
+  z-index: 122;
+}
+.rank-floating-ai-chat {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  width: min(620px, calc(100vw - min(720px, 100vw) - 72px));
+  min-width: 280px;
+  max-height: 300px;
+  z-index: 122;
+  display: flex;
+  flex-direction: column;
+  background: var(--glass-strong, #fff);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.rank-floating-ai-chat.is-expanded {
+  max-height: min(560px, calc(100dvh - 40px));
+}
+.rank-floating-ai-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+}
+.rank-floating-ai-chat-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rank-floating-ai-chat-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rank-floating-ai-chat-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rank-floating-ai-chat-form {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 1020px) {
+  .rank-preferences-floating-actions {
+    right: 12px;
+  }
+  .rank-floating-ai-chat {
+    width: calc(100vw - 24px);
+    left: 12px;
+    bottom: 12px;
+  }
 }
 .intake-preferences-drawer.rank-preferences-drawer .intake-preferences-body {
   min-width: 0;

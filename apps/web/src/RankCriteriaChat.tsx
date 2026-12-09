@@ -18,12 +18,19 @@ export function RankCriteriaLists({ criteria }: { criteria: Criteria }) {
   );
 }
 
+export type RankExcludeAction = {
+  type: "none" | "keep_only_locations" | "exclude_locations" | "exclude_names" | "restore_all";
+  values: string[];
+};
+
 export type RankRevisionProposal = {
   revision: number;
   criteria: Criteria;
   focus: string;
   location: string;
   experience: string;
+  language: string;
+  excludeAction?: RankExcludeAction;
 };
 
 export function useRankCriteriaChat(
@@ -34,7 +41,14 @@ export function useRankCriteriaChat(
     focus?: string;
     location?: string;
     experience?: string;
-    onApplied?: (patch: { focus: string; location: string; experience: string }) => void;
+    language?: string;
+    onApplied?: (patch: {
+      focus: string;
+      location: string;
+      experience: string;
+      language: string;
+      excludeAction?: RankExcludeAction;
+    }) => void;
   },
 ) {
   const [messages, setMessages] = useState<SearchChatMessage[]>([]);
@@ -48,6 +62,7 @@ export function useRankCriteriaChat(
   const currentFocus = options?.focus ?? "";
   const currentLocation = options?.location ?? "";
   const currentExperience = options?.experience ?? "";
+  const currentLanguage = options?.language ?? "";
 
   function append(role: SearchChatMessage["role"], text: string) {
     const id = String(++messageId.current);
@@ -55,6 +70,48 @@ export function useRankCriteriaChat(
     requestAnimationFrame(() => {
       if (log.current) log.current.scrollTop = log.current.scrollHeight;
     });
+  }
+
+  async function applyProposal(nextProposal: RankRevisionProposal) {
+    const criteriaChanged = !scorecard || JSON.stringify(nextProposal.criteria) !== JSON.stringify(scorecard.criteria);
+    let updated: JobScorecard | null = scorecard;
+    if (criteriaChanged) {
+      updated = await api("/jobs/" + encodeURIComponent(jobId) + "/match-scorecard", "PUT", {
+        revision: nextProposal.revision,
+        criteria: nextProposal.criteria,
+      });
+    }
+    const scopeChanged =
+      nextProposal.location !== currentLocation ||
+      nextProposal.experience !== currentExperience ||
+      nextProposal.language !== currentLanguage;
+    if (scopeChanged) {
+      const latest = await api("/records/" + encodeURIComponent(jobId)) as {
+        kind: string;
+        version: number;
+        data: Record<string, unknown>;
+      };
+      await api("/records/" + encodeURIComponent(jobId), "PATCH", {
+        kind: "job",
+        version: latest.version,
+        data: {
+          ...latest.data,
+          id: jobId,
+          ...(nextProposal.location ? { location: nextProposal.location } : {}),
+          ...(nextProposal.experience ? { experience: nextProposal.experience } : {}),
+          ...(nextProposal.language ? { language: nextProposal.language } : {}),
+        },
+      });
+    }
+    if (updated) onSaved(updated);
+    options?.onApplied?.({
+      focus: nextProposal.focus,
+      location: nextProposal.location,
+      experience: nextProposal.experience,
+      language: nextProposal.language,
+      excludeAction: nextProposal.excludeAction,
+    });
+    setProposal(null);
   }
 
   async function send() {
@@ -66,34 +123,47 @@ export function useRankCriteriaChat(
       const result = await api("/matches/revise-criteria", "POST", {
         jobId,
         prompt: question,
-        criteria: currentProposal?.criteria ?? scorecard.criteria,
-        focus: currentProposal?.focus ?? currentFocus,
-        location: currentProposal?.location ?? currentLocation,
-        experience: currentProposal?.experience ?? currentExperience,
+        criteria: scorecard.criteria,
+        focus: currentFocus,
+        location: currentLocation,
+        experience: currentExperience,
+        language: currentLanguage,
         history: messages.slice(-8).map(({ role, text }) => ({ role, text })),
-      }) as { criteria: Criteria; focus?: string; location?: string; experience?: string; message: string };
-      append("user", question);
-      append("assistant", result.message);
-      setPrompt("");
+      }) as {
+        criteria: Criteria;
+        focus?: string;
+        location?: string;
+        experience?: string;
+        language?: string;
+        excludeAction?: RankExcludeAction;
+        message: string;
+      };
       const nextFocus = typeof result.focus === "string" ? result.focus : currentFocus;
       const nextLocation = typeof result.location === "string" && result.location.trim() ? result.location.trim() : currentLocation;
       const nextExperience = typeof result.experience === "string" && result.experience.trim() ? result.experience.trim() : currentExperience;
+      const nextLanguage = typeof result.language === "string" && result.language.trim() ? result.language.trim() : currentLanguage;
+      const nextExcludeAction = result.excludeAction && result.excludeAction.type !== "none" ? result.excludeAction : undefined;
       const unchanged =
         JSON.stringify(result.criteria) === JSON.stringify(scorecard.criteria) &&
         nextFocus === currentFocus &&
         nextLocation === currentLocation &&
-        nextExperience === currentExperience;
-      setProposal(
-        unchanged
-          ? null
-          : {
-              criteria: result.criteria,
-              revision: scorecard.revision,
-              focus: nextFocus,
-              location: nextLocation,
-              experience: nextExperience,
-            },
-      );
+        nextExperience === currentExperience &&
+        nextLanguage === currentLanguage &&
+        !nextExcludeAction;
+      append("user", question);
+      setPrompt("");
+      if (!unchanged) {
+        await applyProposal({
+          criteria: result.criteria,
+          revision: scorecard.revision,
+          focus: nextFocus,
+          location: nextLocation,
+          experience: nextExperience,
+          language: nextLanguage,
+          excludeAction: nextExcludeAction,
+        });
+      }
+      append("assistant", result.message);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Gemini could not respond. Try again.");
     } finally {
@@ -106,26 +176,7 @@ export function useRankCriteriaChat(
     setPending("apply");
     setError("");
     try {
-      const updated: JobScorecard = await api("/jobs/" + encodeURIComponent(jobId) + "/match-scorecard", "PUT", {
-        revision: currentProposal.revision,
-        criteria: currentProposal.criteria,
-      });
-      if (currentProposal.location !== currentLocation || currentProposal.experience !== currentExperience) {
-        await api("/records/" + encodeURIComponent(jobId), "PATCH", {
-          data: {
-            ...(currentProposal.location ? { location: currentProposal.location } : {}),
-            ...(currentProposal.experience ? { experience: currentProposal.experience } : {}),
-          },
-        }).catch(() => {});
-      }
-      onSaved(updated);
-      options?.onApplied?.({
-        focus: currentProposal.focus,
-        location: currentProposal.location,
-        experience: currentProposal.experience,
-      });
-      setProposal(null);
-      append("assistant", `Applied changes (scorecard revision ${updated.revision}).`);
+      await applyProposal(currentProposal);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save the proposed changes.");
     } finally {

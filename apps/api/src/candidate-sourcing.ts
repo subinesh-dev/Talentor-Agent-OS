@@ -456,9 +456,10 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
   if (!run) return false;
   const profileOnly = run.diagnostics?.profileOnly === true;
   const includeEmail = !profileOnly && run.diagnostics?.includeEmail !== false;
-  const includeMobile = !profileOnly && run.diagnostics?.includeMobile !== false;
-  const manuallyRequested = run.diagnostics?.manualPhoneRequested === true;
-  const chainedPhoneLookup = includeMobile || (production && run.diagnostics?.phoneLookupManual !== true);
+  const phoneLookupEnabled = process.env.CANDIDATE_PHONE_LOOKUP === "true";
+  const includeMobile = phoneLookupEnabled && !profileOnly && run.diagnostics?.includeMobile !== false;
+  const manuallyRequested = phoneLookupEnabled && run.diagnostics?.manualPhoneRequested === true;
+  const chainedPhoneLookup = includeMobile;
   const started = Date.now();
   const callStage = (phase: MindcasePhase, path: string, params: Record<string, unknown>, remoteId: string | null) => {
     const activity: Partial<Record<MindcasePhase, MindcaseActivity>> = { ...run.diagnostics?.activity };
@@ -592,6 +593,7 @@ export async function processCandidateSearch(db: Database, fetcher: typeof fetch
         await tx.query("UPDATE candidate_sourcing_runs SET email_remote_id=NULL,email_lookup_done=true,status=$3,diagnostics=$4,pending_profiles=$5,lease_token=NULL,lease_until=NULL,updated_at=now() WHERE id=$1 AND lease_token=$2",
           [run.id, token, chainedPhoneLookup ? "processing" : "completed", diagnostics, chainedPhoneLookup ? JSON.stringify(enriched) : null]);
       });
+      if (!chainedPhoneLookup) await maybeOptimizeNextRevision(db, run.id, fetcher).catch(() => {});
       return true;
     }
 
@@ -965,17 +967,19 @@ async function planAutoTargetsWithGemini(
 type IntakeFilters = z.infer<typeof candidateSearchSettings>;
 const pendingSuggestions = new WeakMap<Database, Map<string, Promise<Partial<IntakeFilters>>>>();
 
-export async function suggestIntakeFilters(db: Database, jobId: string, fetcher: typeof fetch = fetch) {
-  const cached = (await db.query<{ filters: Partial<IntakeFilters> }>(
-    "SELECT filters FROM candidate_sourcing_suggestions WHERE job_id=$1", [jobId],
-  )).rows[0];
-  if (cached) return cached.filters;
+export async function suggestIntakeFilters(db: Database, jobId: string, fetcher: typeof fetch = fetch, forceRefresh = false) {
+  if (!forceRefresh) {
+    const cached = (await db.query<{ filters: Partial<IntakeFilters> }>(
+      "SELECT filters FROM candidate_sourcing_suggestions WHERE job_id=$1", [jobId],
+    )).rows[0];
+    if (cached) return cached.filters;
+  }
   let pending = pendingSuggestions.get(db);
   if (!pending) {
     pending = new Map();
     pendingSuggestions.set(db, pending);
   }
-  const existingRequest = pending.get(jobId);
+  const existingRequest = !forceRefresh ? pending.get(jobId) : undefined;
   if (existingRequest) return existingRequest;
   const request = (async () => {
     const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
@@ -1001,11 +1005,371 @@ export async function suggestIntakeFilters(db: Database, jobId: string, fetcher:
       searchQuery: plan.searchQuery, location: plan.location, language: languages.join(", "), french: languages.includes("French"),
       experience: plan.experience, relatedJobTitles: plan.relatedJobTitles ?? [], targetCompanies: plan.targetCompanies ?? [],
     };
-    const inserted = await db.query("INSERT INTO candidate_sourcing_suggestions(job_id,filters) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING filters", [jobId, JSON.stringify(filters)]);
-    return inserted.rows[0]?.filters ?? (await db.query("SELECT filters FROM candidate_sourcing_suggestions WHERE job_id=$1", [jobId])).rows[0]?.filters ?? filters;
+    await db.query(
+      "INSERT INTO candidate_sourcing_suggestions(job_id,filters) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET filters=EXCLUDED.filters",
+      [jobId, JSON.stringify(filters)],
+    );
+    if (forceRefresh) {
+      await db.query(
+        "UPDATE candidate_sourcing_settings SET filters=jsonb_set(filters, '{customParams}', 'null'::jsonb) || $2::jsonb WHERE job_id=$1",
+        [jobId, JSON.stringify({
+          searchQuery: filters.searchQuery,
+          location: filters.location,
+          language: filters.language,
+          french: filters.french,
+          experience: filters.experience,
+          relatedJobTitles: filters.relatedJobTitles,
+          targetCompanies: filters.targetCompanies,
+        })],
+      );
+    }
+    return filters;
   })();
   pending.set(jobId, request);
   try { return await request; } finally { pending.delete(jobId); }
+}
+
+const MAX_OPTIMIZATION_ROUNDS = 5;
+
+const revisionEvaluationJsonSchema = {
+  type: "object",
+  properties: {
+    needsRefinement: { type: "boolean" },
+    diagnosis: { type: "string" },
+    schemaChangesSummary: { type: "string" },
+    updatedSchema: {
+      type: "object",
+      properties: {
+        searchQuery: { type: "string" },
+        locations: { type: "array", items: { type: "string" } },
+        currentJobTitles: { type: "array", items: { type: "string" } },
+        pastJobTitles: { type: "array", items: { type: "string" } },
+        currentCompanies: { type: "array", items: { type: "string" } },
+        pastCompanies: { type: "array", items: { type: "string" } },
+        yearsOfExperience: { type: "array", items: { type: "string" } },
+        profileLanguages: { type: "array", items: { type: "string" } },
+        schools: { type: "array", items: { type: "string" } },
+        companyHQLocations: { type: "array", items: { type: "string" } },
+      },
+      required: ["currentJobTitles"],
+    },
+    updatedTargets: {
+      type: "object",
+      properties: {
+        location: { type: "string" },
+        experience: { type: "string" },
+        language: { type: "string" },
+        searchQuery: { type: "string" },
+        relatedJobTitles: { type: "array", items: { type: "string" } },
+        targetCompanies: { type: "array", items: { type: "string" } },
+      },
+      required: ["location", "experience", "language", "searchQuery", "relatedJobTitles", "targetCompanies"],
+    },
+    candidateEvaluations: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          sourceId: { type: "string" },
+          fitLabel: { type: "string", enum: ["Must Have", "Good to Have", "Nice to Have", "Not Relevant"] },
+          reason: { type: "string" },
+        },
+        required: ["sourceId", "fitLabel", "reason"],
+      },
+    },
+  },
+  required: ["needsRefinement", "diagnosis", "schemaChangesSummary", "updatedSchema", "updatedTargets", "candidateEvaluations"],
+};
+
+async function evaluateAndRefineRevisionSchemaWithGemini(
+  job: Record<string, unknown>,
+  criteria: z.infer<typeof matchCriteria>,
+  currentSchema: Record<string, unknown>,
+  currentFilters: z.infer<typeof candidateSearchSettings>,
+  profiles: CandidateProfile[],
+  fetcher: typeof fetch = fetch,
+  returnedCount = profiles.length,
+) {
+  const key = process.env.GEMINI_API_KEY?.trim();
+  if (!key) return null;
+  const primaryModel = process.env.DISCOVERY_GEMINI_MODEL || process.env.GEMINI_MODEL || config.model;
+  const fallbackModel = "gemini-3.5-flash-lite";
+  const candidateSummaries = profiles.slice(0, 25).map((p, index) => ({
+    index: index + 1,
+    sourceId: p.sourceId,
+    name: p.name,
+    headline: p.headline,
+    location: p.location,
+    about: typeof p.about === "string" ? p.about.slice(0, 220) : "",
+    experience: (p.profileSections?.experience ?? []).slice(0, 2).map((e) => `${e.title}${e.subtitle ? " @ " + e.subtitle : ""}`),
+  }));
+  const body = JSON.stringify({
+    systemInstruction: {
+      parts: [{
+        text: [
+          "You are Talentor's Candidate Intake Schema Optimizer.",
+          "Evaluate the candidates fetched by the current Mindcase LinkedIn API schema against the full Job Description and criteria.",
+          "1) Evaluate each fetched candidate against the JD and assign a qualitative fitLabel ('Must Have', 'Good to Have', 'Nice to Have', or 'Not Relevant') plus a short 1-sentence reason in candidateEvaluations (use each candidate's exact sourceId). Never output numerical scores.",
+          "2) Diagnose what is missing in these candidates and WHY the current schema produced off-target or irrelevant candidates (e.g., overly broad searchQuery, wrong or missing currentJobTitles/pastJobTitles, noisy currentCompanies, wrong yearsOfExperience, missing locations/profileLanguages).",
+          "3) Set needsRefinement=true if the fetched candidates are largely irrelevant or missing core JD requirements; set needsRefinement=false only if most candidates closely match the JD.",
+          "4) When needsRefinement=true, directly adjust updatedSchema (add, remove, or rewrite searchQuery, currentJobTitles, pastJobTitles, currentCompanies, pastCompanies, locations, yearsOfExperience, profileLanguages, schools, companyHQLocations) so the next revision fetches candidates much closer to the JD.",
+          "5) Always keep updatedTargets (location, experience, language, searchQuery, relatedJobTitles, targetCompanies) synchronized with updatedSchema. For currentCompanies/targetCompanies, use ONLY real, specific named employers (never generic categories). Never leave currentJobTitles empty.",
+        ].join(" "),
+      }],
+    },
+    contents: [{
+      role: "user",
+      parts: [{
+        text: JSON.stringify({
+          job: {
+            title: job.title ?? "",
+            company: job.company ?? "",
+            location: job.location ?? "",
+            experience: job.experience ?? "",
+            requirements: job.requirements ?? [],
+            description: typeof job.description === "string" ? job.description.slice(0, 8000) : "",
+          },
+          criteria,
+          currentSchema,
+          currentTargets: {
+            location: currentFilters.location,
+            experience: currentFilters.experience,
+            language: currentFilters.language,
+            searchQuery: currentFilters.searchQuery,
+            relatedJobTitles: currentFilters.relatedJobTitles ?? [],
+            targetCompanies: currentFilters.targetCompanies ?? [],
+          },
+          fetchedCandidates: candidateSummaries,
+          runOutcome: profiles.length === 0
+            ? (returnedCount === 0
+              ? "The current schema returned 0 profiles (too narrow). Broaden or adjust searchQuery, currentJobTitles, pastJobTitles, currentCompanies, or yearsOfExperience so the next revision finds fresh relevant candidates."
+              : `The current schema returned ${returnedCount} profiles, all of which were already-seen duplicates (0 new profiles). Adjust searchQuery, currentJobTitles, pastJobTitles, or currentCompanies to discover fresh relevant candidates closer to the JD.`)
+            : undefined,
+        }),
+      }],
+    }],
+    generationConfig: {
+      maxOutputTokens: 8192,
+      responseMimeType: "application/json",
+      responseJsonSchema: revisionEvaluationJsonSchema,
+    },
+  });
+  const callModel = (modelName: string) =>
+    fetcher(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        signal: AbortSignal.timeout(45000),
+        redirect: "error",
+        body,
+      },
+    ).catch(() => null);
+  let response = await callModel(primaryModel);
+  if (response && !response.ok && (response.status === 500 || response.status === 503)) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    response = await callModel(primaryModel);
+  } else if (response && !response.ok && (response.status === 400 || response.status === 404) && primaryModel !== fallbackModel) {
+    response = await callModel(fallbackModel);
+  }
+  if (!response?.ok) return null;
+  const payload = await response.json().catch(() => null) as any;
+  const text = payload?.candidates?.[0]?.content?.parts
+    ?.filter((part: { thought?: boolean }) => !part.thought)
+    .map((part: { text?: string }) => part.text ?? "")
+    .join("") ?? "";
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as {
+      needsRefinement: boolean;
+      diagnosis: string;
+      schemaChangesSummary: string;
+      updatedSchema: Record<string, unknown>;
+      updatedTargets: {
+        location: string;
+        experience: string;
+        language: string;
+        searchQuery: string;
+        relatedJobTitles: string[];
+        targetCompanies: string[];
+      };
+      candidateEvaluations?: Array<{
+        sourceId: string;
+        fitLabel: "Must Have" | "Good to Have" | "Nice to Have" | "Not Relevant";
+        reason: string;
+      }>;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function maybeOptimizeNextRevision(db: Database, runId: string, fetcher: typeof fetch = fetch) {
+  const run = (await db.query<{
+    id: string; job_id: string; status: string; search_key: string; scorecard_revision: number;
+    params: Record<string, unknown>; diagnostics: Record<string, unknown> | null;
+  }>("SELECT id,job_id,status,search_key,scorecard_revision,params,diagnostics FROM candidate_sourcing_runs WHERE id=$1", [runId])).rows[0];
+  if (!run || run.status !== "completed") return false;
+  const round = Number(run.diagnostics?.optimizationRound ?? 0);
+  if (round >= MAX_OPTIMIZATION_ROUNDS) return false;
+  const setting = (await db.query<{ enabled: boolean; filters: Partial<IntakeFilters> }>(
+    "SELECT enabled,filters FROM candidate_sourcing_settings WHERE job_id=$1", [run.job_id],
+  )).rows[0];
+  if (!setting?.enabled) return false;
+  const results = (await db.query<{ profile: CandidateProfile }>(
+    "SELECT profile FROM candidate_sourcing_results WHERE job_id=$1 AND search_key=$2 ORDER BY updated_at DESC, source_id LIMIT 25",
+    [run.job_id, run.search_key],
+  )).rows;
+  const returnedCount = Number(run.diagnostics?.returned ?? results.length);
+  const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [run.job_id])).rows[0];
+  if (!job) return false;
+  const latestScorecard = await currentScorecard(db, run.job_id) ?? draftJobScorecard(job.data);
+  const currentFilters = candidateSearchSettings.parse({
+    enabled: true,
+    includeEmail: true,
+    title: String(setting.filters?.title || job.data.title || "Candidate").slice(0, 100),
+    searchQuery: String(setting.filters?.searchQuery || ""),
+    location: String(setting.filters?.location || ""),
+    french: Boolean(setting.filters?.french),
+    language: String(setting.filters?.language || ""),
+    skills: String(setting.filters?.skills || ""),
+    experience: String(setting.filters?.experience || ""),
+    notes: String(setting.filters?.notes || ""),
+    relatedJobTitles: setting.filters?.relatedJobTitles,
+    targetCompanies: setting.filters?.targetCompanies,
+  });
+
+  const evaluation = await evaluateAndRefineRevisionSchemaWithGemini(
+    job.data,
+    latestScorecard.criteria,
+    run.params ?? {},
+    currentFilters,
+    results.map((r) => r.profile),
+    fetcher,
+    returnedCount,
+  );
+  if (!evaluation) return false;
+
+  await db.query(
+    "UPDATE candidate_sourcing_runs SET diagnostics=COALESCE(diagnostics,'{}'::jsonb) || $2::jsonb WHERE id=$1",
+    [run.id, JSON.stringify({
+      geminiEvaluation: {
+        needsRefinement: evaluation.needsRefinement,
+        diagnosis: evaluation.diagnosis,
+        schemaChangesSummary: evaluation.schemaChangesSummary,
+        evaluatedAt: new Date().toISOString(),
+      },
+    })],
+  );
+  for (const item of evaluation.candidateEvaluations ?? []) {
+    if (!item?.sourceId || !item?.fitLabel) continue;
+    await db.query(
+      "UPDATE candidate_sourcing_results SET assessment=jsonb_set(COALESCE(assessment,'{}'::jsonb), '{intakeFit}', $3::jsonb) WHERE job_id=$1 AND source_id=$2",
+      [run.job_id, item.sourceId, JSON.stringify({ fitLabel: item.fitLabel, reason: item.reason ?? "" })],
+    );
+  }
+  if (!evaluation.needsRefinement) return false;
+
+  const cleanedSchema: Record<string, unknown> = { ...(run.params ?? {}), maxProfiles: 25 };
+  for (const [k, v] of Object.entries(evaluation.updatedSchema ?? {})) {
+    if (Array.isArray(v)) {
+      const items = v.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      if (items.length) cleanedSchema[k] = items;
+      else delete cleanedSchema[k];
+    } else if (typeof v === "string") {
+      if (v.trim()) cleanedSchema[k] = v.trim();
+      else delete cleanedSchema[k];
+    }
+  }
+  const parsedSchema = linkedInCandidateSearch.safeParse(cleanedSchema);
+  const nextCustomParams = parsedSchema.success
+    ? parsedSchema.data
+    : linkedInCandidateSearch.parse({
+        maxProfiles: 25,
+        currentJobTitles: evaluation.updatedTargets.relatedJobTitles.length
+          ? evaluation.updatedTargets.relatedJobTitles
+          : (Array.isArray(run.params?.currentJobTitles) && run.params.currentJobTitles.length
+              ? run.params.currentJobTitles
+              : [currentFilters.title]),
+        ...(evaluation.updatedTargets.location ? { locations: [evaluation.updatedTargets.location] } : {}),
+        ...(evaluation.updatedTargets.searchQuery ? { searchQuery: evaluation.updatedTargets.searchQuery } : {}),
+      });
+
+  const nextLanguage = evaluation.updatedTargets.language || currentFilters.language;
+  const nextFilters = candidateSearchSettings.parse({
+    ...currentFilters,
+    searchQuery: evaluation.updatedTargets.searchQuery ?? currentFilters.searchQuery,
+    location: evaluation.updatedTargets.location || currentFilters.location,
+    language: nextLanguage,
+    french: /\bfrench\b/i.test(nextLanguage),
+    experience: evaluation.updatedTargets.experience || currentFilters.experience,
+    relatedJobTitles: evaluation.updatedTargets.relatedJobTitles?.length
+      ? evaluation.updatedTargets.relatedJobTitles
+      : (Array.isArray(nextCustomParams.currentJobTitles) ? nextCustomParams.currentJobTitles : currentFilters.relatedJobTitles),
+    targetCompanies: evaluation.updatedTargets.targetCompanies?.length
+      ? evaluation.updatedTargets.targetCompanies
+      : (Array.isArray(nextCustomParams.currentCompanies) ? nextCustomParams.currentCompanies : currentFilters.targetCompanies),
+    customParams: nextCustomParams,
+  });
+  await db.query(
+    "INSERT INTO candidate_sourcing_suggestions(job_id,filters) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET filters=EXCLUDED.filters",
+    [run.job_id, JSON.stringify({
+      searchQuery: nextFilters.searchQuery,
+      location: nextFilters.location,
+      language: nextFilters.language,
+      french: nextFilters.french,
+      experience: nextFilters.experience,
+      relatedJobTitles: nextFilters.relatedJobTitles ?? [],
+      targetCompanies: nextFilters.targetCompanies ?? [],
+    })],
+  );
+  await persistScorecard(db, run.job_id, {
+    revision: latestScorecard.revision,
+    criteria: latestScorecard.criteria,
+    origin: "recruiter",
+  });
+  const saved = await saveAutoCandidateSearch(db, run.job_id, nextFilters, true);
+  if (saved.runId) {
+    await db.query(
+      "UPDATE candidate_sourcing_runs SET diagnostics=COALESCE(diagnostics,'{}'::jsonb) || $2::jsonb WHERE id=$1",
+      [saved.runId, JSON.stringify({
+        optimizationRound: round + 1,
+        previousRevision: run.scorecard_revision,
+        geminiDiagnosis: evaluation.diagnosis,
+        schemaChangesSummary: evaluation.schemaChangesSummary,
+      })],
+    );
+  }
+  return true;
+}
+
+export async function tickAutoSourcingRevisions(db: Database, fetcher: typeof fetch = fetch) {
+  await initializeHostedCandidateSourcing(db);
+  await db.query(
+    "UPDATE candidate_sourcing_runs SET status='failed', error='Timed out after 12 hours.', lease_token=NULL, lease_until=NULL, updated_at=now() WHERE status IN ('queued','submitting','waiting','processing') AND updated_at < now() - interval '12 hours'",
+  );
+  const due = (await db.query<{ run_id: string }>(`
+    SELECT latest.id AS run_id
+    FROM candidate_sourcing_settings s
+    JOIN LATERAL (
+      SELECT q.id, q.status, q.updated_at
+      FROM candidate_sourcing_runs q
+      WHERE q.job_id = s.job_id
+      ORDER BY q.created_at DESC
+      LIMIT 1
+    ) latest ON true
+    WHERE s.enabled = true
+      AND latest.status = 'completed'
+      AND latest.updated_at <= now() - interval '2 minutes'
+    LIMIT 3
+  `)).rows;
+  let triggered = 0;
+  for (const row of due) {
+    if (await maybeOptimizeNextRevision(db, row.run_id, fetcher).catch(() => false)) {
+      triggered++;
+    }
+  }
+  return triggered;
 }
 
 function intakeSearchParams(
@@ -1228,7 +1592,7 @@ export function queueCandidatePhoneLookup(db: Database, runId: string) {
 
 export async function runCandidateIntakeTargetRequest(db: Database, rawRequest: unknown) {
   const req = z.discriminatedUnion("operation", [
-    z.object({ operation: z.literal("suggest_targets"), jobId: validId }).strict(),
+    z.object({ operation: z.literal("suggest_targets"), jobId: validId, refresh: z.boolean().optional() }).strict(),
     z.object({ operation: z.literal("preview_targets"), jobId: validId, filters: candidateSearchSettings }).strict(),
     z.object({ operation: z.literal("save_targets"), jobId: validId, filters: candidateSearchSettings, start: z.boolean().default(false) }).strict(),
     z.object({
@@ -1241,7 +1605,7 @@ export async function runCandidateIntakeTargetRequest(db: Database, rawRequest: 
   ]).parse(rawRequest);
 
   if (req.operation === "suggest_targets") {
-    return { filters: await suggestIntakeFilters(db, req.jobId) };
+    return { filters: await suggestIntakeFilters(db, req.jobId, fetch, Boolean(req.refresh)) };
   }
   if (req.operation === "preview_targets") {
     return await previewAutoCandidateSearch(db, req.jobId, req.filters);
@@ -1589,7 +1953,8 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     await initializeHostedCandidateSourcing(db);
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
     const jobId = validId.parse(req.params.jobId);
-    const output = await buildCandidateIntakeGraph(db).invoke({ request: { operation: "suggest_targets", jobId } });
+    const refresh = Boolean((req.body as { refresh?: unknown } | undefined)?.refresh);
+    const output = await buildCandidateIntakeGraph(db).invoke({ request: { operation: "suggest_targets", jobId, refresh } });
     return res.json(output.result);
   });
   app.post("/api/talent-sourcing/jobs/:jobId/auto/preview", async (req, res) => {
@@ -1718,15 +2083,16 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
     const searchKey = typeof req.query.searchKey === "string" && req.query.searchKey.trim()
       ? req.query.searchKey.trim()
       : null;
-    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,q.diagnostics,q.search_key,
+    const runs = (await db.query(`SELECT q.id,q.job_id,q.scorecard_revision,q.status,q.error,q.created_at,q.updated_at,q.params,
+      ${includeCandidates ? "q.diagnostics" : "q.diagnostics - 'activity' AS diagnostics"},q.search_key,
       q.remote_id,q.email_remote_id,q.phone_remote_id,q.email_lookup_done,q.phone_lookup_done,
       r.data->>'title' AS title,r.data->>'company' AS company
       FROM candidate_sourcing_runs q JOIN records r ON r.id=q.job_id
       WHERE ($1::text IS NULL OR q.job_id=$1) ORDER BY q.created_at DESC LIMIT 100`, [jobId])).rows;
-    const countRows = (await db.query(
+    const countRows = includeCandidates ? (await db.query(
       `SELECT search_key, count(*)::int AS count FROM candidate_sourcing_results WHERE ($1::text IS NULL OR job_id=$1) GROUP BY search_key`,
       [jobId],
-    )).rows;
+    )).rows : [];
     const batchCounts: Record<string, number> = {};
     for (const row of countRows) {
       if (typeof row.search_key === "string") batchCounts[row.search_key] = Number(row.count) || 0;
@@ -1738,16 +2104,6 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
         AND ($1::text IS NULL OR c.job_id=$1)
         AND ($2::text IS NULL OR c.search_key=$2)
       ORDER BY c.updated_at DESC,c.source_id LIMIT 250`, [jobId, searchKey])).rows : [];
-    if (jobId && candidates.length) {
-      const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
-      if (!job) return res.status(404).json({ error: "Confirmed job not found." });
-      const scorecard = await currentScorecard(db, jobId) ?? draftJobScorecard(job.data);
-      for (const candidate of candidates) {
-        candidate.assessment = assessLinkedInCandidate(candidate.profile, scorecard.criteria);
-        candidate.current_revision = scorecard.revision;
-      }
-      candidates.sort(compareLinkedInAssessments);
-    }
     const folder = process.env.TALENTOR_HOSTED_DRIVE_FOLDER_ID;
     const drive = includeCandidates && folder && devSourcing() ? (await db.query(`
       SELECT c.id,c.data->>'name' AS name,c.data->>'title' AS title,

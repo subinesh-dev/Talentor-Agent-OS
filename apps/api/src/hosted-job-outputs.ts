@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { discoveryOfficePhase } from "./discovery-spans.js";
 import { RunnableLambda, type RunnableConfig } from "@langchain/core/runnables";
 import type { Database, Sql } from "./db.js";
@@ -9,7 +10,7 @@ import { buildRecruitmentPost } from "./recruitment.js";
 import { matchJobToResumes } from "./resume-index.js";
 import { activeHostedDriveFolder, activeHostedResumeHashes, talentIndexedResumes } from "./hosted-drive-scope.js";
 import { generateMatchCriteria } from "./match-criteria.js";
-import { restoreEvidencePages, scoreVerifiedCandidate, summarizeVerifiedMatch, verifyCandidate, type VerifiedCriterion } from "./match-evidence-verifier.js";
+import { restoreEvidencePages, scoreVerifiedCandidate, summarizeVerifiedMatch, type VerifiedCriterion } from "./match-evidence-verifier.js";
 import { devMatchReasoningEnabled, matchReasoningJobInputs, reasonMatchEvidence, reasoningInputKey, roleEvidenceCriteria, validateGroundedMatchCheck } from "./match-evidence-reasoning.js";
 import { confirmedMatchJob, draftJobScorecard, currentScorecard, initializeMatchScorecards, persistScorecard } from "./job-match-scorecard.js";
 import { initializeHostedResumeIndex } from "./hosted-resumes.js";
@@ -39,7 +40,7 @@ const useRequiredCoverage = () => true;
 const matchPrefix = (folder: string | null) => {
   const version = folder ? (process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? "evidence-v12:" : "evidence-v11:") + folder + ":" : "evidence-v7:";
   const scope = useRequiredCoverage() ? version + "required-coverage-v1:talent-only-v1:" : version;
-  return devMatchReasoningEnabled() ? scope + "full-role-evidence-v3:" : scope;
+  return scope + "full-role-evidence-v3:";
 };
 const jobSignatureSQL = "md5(jsonb_build_array(r.data->'title',r.data->'requirements',r.data->'description')::text)";
 const revisionJoin = "LEFT JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
@@ -157,7 +158,7 @@ async function matchPhase<T>(name: string, action: () => Promise<T>, config?: Ru
 }
 
 export async function assessMatchCandidates(db: Database, jobId: string, data: Record<string, unknown>,
-  criteria: { mustHaves: string[]; niceToHaves: string[] }, folder: string | null, config?: RunnableConfig, reasoning = false) {
+  criteria: { mustHaves: string[]; niceToHaves: string[] }, folder: string | null, config?: RunnableConfig, _reasoning = true) {
   const started = Date.now();
   const { mustHaves, niceToHaves } = criteria;
   const candidates = await matchPhase("office_match_retrieve", async () => mustHaves.length || niceToHaves.length ? matchJobToResumes(db, {
@@ -181,14 +182,13 @@ export async function assessMatchCandidates(db: Database, jobId: string, data: R
     const sources = candidates.map(candidate => ({
       sources: restoreEvidencePages(passages.get(candidate.resumeHash) ?? []),
     }));
-    if (!reasoning) return candidates.map((candidate, i) => verifyCandidate(candidate, sources[i].sources));
     const assessments = await reasonMatchEvidence(data, evidenceCriteria(criteria), sources);
     return candidates.map((candidate, i) => scoreVerifiedCandidate(candidate, assessments[i]));
   }, config);
   return { verified, retrievalMs, verificationMs: Date.now() - started - retrievalMs };
 }
 
-export async function matchConfirmedJob(db: Database, lease: string, jobId: string | null = null, config?: RunnableConfig, reasoning = devMatchReasoningEnabled()) {
+export async function matchConfirmedJob(db: Database, lease: string, jobId: string | null = null, config?: RunnableConfig, reasoning = true) {
   const started = Date.now();
   const folder = activeHostedDriveFolder();
   const job = await db.transaction((tx) => claimJob(tx, lease, folder, jobId, reasoning));
@@ -209,13 +209,15 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
         "SELECT linked_in_reasoning FROM hosted_job_outputs WHERE job_id=$1 AND lease_token=$2", [job.id, lease],
       );
       const saved = previous?.linked_in_reasoning;
-      const current = saved?.signature === job.signature && saved.revision === scorecard.revision;
+      const criteriaKey = createHash("sha256").update(JSON.stringify(scorecard.criteria)).digest("hex");
+      const current = saved?.signature === job.signature &&
+        ((saved.criteriaKey && saved.criteriaKey === criteriaKey) || (!saved.criteriaKey && saved.revision === scorecard.revision));
       const pending = sourced.map(candidate => {
         const input = linkedInReasoningInput(candidate);
         return { id: candidate.source_id, input, inputKey: reasoningInputKey(input) };
       }).filter(candidate => !current || saved.entries[candidate.id]?.inputKey !== candidate.inputKey);
       if (!current) {
-        const seed: LinkedInReasoning = { signature: job.signature, revision: scorecard.revision, entries: {} };
+        const seed: LinkedInReasoning = { signature: job.signature, revision: scorecard.revision, criteriaKey, entries: {} };
         const update = await db.query("UPDATE hosted_job_outputs SET linked_in_reasoning=$3 WHERE job_id=$1 AND lease_token=$2 RETURNING job_id",
           [job.id, lease, JSON.stringify(seed)]);
         if (!update.rows.length) throw new Error("The Gemini review lost its lease.");
@@ -342,7 +344,10 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
     const sourced = await db.query<SourcedProfile>(talentSourcedProfilesSQL + " ORDER BY source_id");
     linkedInCount = sourced.rows.length;
     const ai: LinkedInReasoning | null = row.linked_in_reasoning;
-    const currentAi = ai?.signature === row.job_signature && ai?.revision === scorecard.revision ? ai : null;
+    const criteriaKey = createHash("sha256").update(JSON.stringify(scorecard.criteria)).digest("hex");
+    const currentAi = ai && ai.signature === row.job_signature &&
+      ((ai.criteriaKey && ai.criteriaKey === criteriaKey) || (!ai.criteriaKey && ai.revision === scorecard.revision))
+      ? ai : null;
     linkedInMatches = sourced.rows.map(candidate => {
       const stored = currentAi?.entries[candidate.source_id];
       const checks = stored?.inputKey === reasoningInputKey(linkedInReasoningInput(candidate)) ? stored?.checks : undefined;
@@ -360,8 +365,8 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
     indexedResumes: Number(row.indexed ?? 0),
     linkedInProfiles: linkedInCount,
     geminiProfiles: linkedInMatches.filter(({ assessment }) => assessment.method === "gemini").length,
-    geminiEnabled: devMatchReasoningEnabled(),
-    resumeMethod: report ? report.method === "gemini" ? "gemini" as const : "rules" as const : null,
+    geminiEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    resumeMethod: report?.method === "gemini" ? "gemini" as const : null,
   };
   return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches, searchDetails,
     matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
@@ -372,24 +377,21 @@ export async function readRankMatch(db: Sql, jobId: string, includeLinkedIn: boo
   if (!result) return;
 
   const eligible = (score: number | null | undefined) => score == null || score > 0;
-  const geminiEnabled = devMatchReasoningEnabled();
   const isIncludedLinkedIn = (assessment: { method?: string; overallScore?: number | null }) =>
-    geminiEnabled
-      ? assessment.method === "gemini" && (assessment.overallScore ?? 0) > 0
-      : eligible(assessment.overallScore);
+    assessment.method === "gemini" && (assessment.overallScore ?? 0) > 0;
   const linkedInMatches = result.linkedInMatches?.filter(({ assessment }) => isIncludedLinkedIn(assessment));
   const excludedLinkedInMatches = result.linkedInMatches
     ?.filter(({ assessment }) => !isIncludedLinkedIn(assessment))
     .map((item) => ({
       ...item,
       exclusionReason:
-        geminiEnabled && item.assessment.method !== "gemini"
+        item.assessment.method !== "gemini"
           ? "Pending Gemini assessment"
           : (item.assessment.overallScore ?? 0) <= 0
             ? "Overall score is 0 / 10"
             : "Excluded by eligibility filter",
     }));
-  const storedReport = !geminiEnabled || result.report?.method === "gemini" ? result.report : null;
+  const storedReport = result.report?.method === "gemini" ? result.report : null;
   let report = null;
   if (storedReport) {
     const matches = storedReport.matches.filter(({ cvScore }: { cvScore?: number | null }) => eligible(cvScore));
@@ -417,6 +419,7 @@ type SourcedProfile = { source_id: string; profile: CandidateProfile };
 type LinkedInReasoning = {
   signature: string;
   revision: number;
+  criteriaKey?: string;
   entries: Record<string, { inputKey: string; checks: VerifiedCriterion[] }>;
 };
 

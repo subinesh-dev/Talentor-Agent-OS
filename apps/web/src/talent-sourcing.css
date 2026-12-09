@@ -420,7 +420,7 @@
 .intake-ai-left-window {
   position: fixed;
   inset: 12px auto 12px 12px;
-  width: min(440px, calc(100vw - 796px));
+  width: min(560px, calc(100vw - 796px));
   min-width: 320px;
   max-height: calc(100dvh - 24px);
   z-index: 60;
@@ -441,7 +441,7 @@
 }
 @media (max-width: 1180px) {
   .intake-ai-left-window {
-    width: min(420px, calc(100vw - 24px));
+    width: min(560px, calc(100vw - 24px));
   }
 }
 .intake-preferences-drawer .intake-targeting-bar {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowUp, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, CircleNotch, Clock, Code, Copy, Globe, Info, ListBullets, MapPin, PencilSimple, PushPin, Sparkle, TerminalWindow, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowUp, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, CircleNotch, Clock, Code, Copy, DotsThreeVertical, Globe, Info, ListBullets, MapPin, PencilSimple, PushPin, Sparkle, TerminalWindow, UsersThree, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import {
   buildSearchSummary,
@@ -83,7 +83,7 @@ type MindcasePhase = (typeof mindcaseSteps)[number][0];
 type MindcaseRequest = { method: string; endpoint: string; body?: object };
 type MindcaseActivity = { request?: MindcaseRequest; resultCheck?: MindcaseRequest; response?: object };
 type Run = {
-  id: string; search_key?: string; job_id: string; title: string; company: string; status: string;
+  id: string; search_key?: string; scorecard_revision?: number; job_id: string; title: string; company: string; status: string;
   error?: string; created_at: string; params: CandidateSearchParams;
   remote_id?: string | null; email_remote_id?: string | null; phone_remote_id?: string | null;
   email_lookup_done?: boolean; phone_lookup_done?: boolean;
@@ -262,6 +262,51 @@ const intakeModes = [
   { id: "chat", label: "Chat", description: "Describe the candidates you want to find.", icon: ChatCircleText },
 ] as const;
 
+const SEGMENT_MAP: Record<string, string[]> = {
+  "0": ["a", "b", "c", "d", "e", "f"],
+  "1": ["b", "c"],
+  "2": ["a", "b", "g", "e", "d"],
+  "3": ["a", "b", "g", "c", "d"],
+  "4": ["f", "g", "b", "c"],
+  "5": ["a", "f", "g", "c", "d"],
+  "6": ["a", "f", "g", "e", "c", "d"],
+  "7": ["a", "b", "c"],
+  "8": ["a", "b", "c", "d", "e", "f", "g"],
+  "9": ["a", "b", "c", "d", "f", "g"],
+};
+
+function SevenSegmentTimer({ value, color = "#eab308" }: { value: string; color?: string }) {
+  return (
+    <span aria-label={value} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+      {value.split("").map((ch, idx) => {
+        if (ch === ":") {
+          return (
+            <svg key={idx} width="6" height="22" viewBox="0 0 6 22" aria-hidden="true">
+              <circle cx="3" cy="7" r="1.6" fill={color} />
+              <circle cx="3" cy="15" r="1.6" fill={color} />
+            </svg>
+          );
+        }
+        const on = new Set(SEGMENT_MAP[ch] ?? []);
+        const seg = (id: string, d: string) => (
+          <path key={id} d={d} fill={color} opacity={on.has(id) ? 1 : 0.12} />
+        );
+        return (
+          <svg key={idx} width="14" height="22" viewBox="0 0 14 22" aria-hidden="true">
+            {seg("a", "M2.5,1 L11.5,1 L10,3 L4,3 Z")}
+            {seg("b", "M12,1.5 L13,10 L11,9 L10.5,3.2 Z")}
+            {seg("c", "M11.5,12 L12.5,20.5 L10,18.8 L10.5,13 Z")}
+            {seg("d", "M2.5,21 L11.5,21 L10,19 L4,19 Z")}
+            {seg("e", "M1.5,20.5 L2.5,12 L4,13 L3.5,18.8 Z")}
+            {seg("f", "M2,10 L3,1.5 L4.5,3.2 L4,9 Z")}
+            {seg("g", "M3,11 L4.2,9.7 L9.8,9.7 L11,11 L9.8,12.3 L4.2,12.3 Z")}
+          </svg>
+        );
+      })}
+    </span>
+  );
+}
+
 export function TalentSourcing({
   records,
   saved,
@@ -306,27 +351,39 @@ export function TalentSourcing({
   const activeRuns = data?.runs.filter(run => run.job_id === activeJobId) ?? [];
   const activeRun = activeRuns.find(run => run.id === selectedBatchId)
     ?? activeRuns.find(run => run.search_key === activeSettings?.search_key) ?? activeRuns[0];
-  const pollActive = activeRun ? ["queued", "submitting", "waiting", "processing", "working"].includes(activeRun.status) : false;
+  const pollActive = (data?.runs ?? []).some(run =>
+    ["queued", "submitting", "waiting", "processing", "working"].includes(run.status),
+  );
   const targetBatchSearchKey = (showRunLogs || pollActive) ? (activeRun?.search_key ?? null) : null;
 
   const load = useCallback(async () => {
     const request = ++latestLoad.current;
     try {
       const params = new URLSearchParams();
-      if (activeJobId) params.set("jobId", activeJobId);
-      if (targetBatchSearchKey) {
-        params.set("searchKey", targetBatchSearchKey);
+      if (mode === "chat" && activeJobId) {
+        params.set("jobId", activeJobId);
+        if (targetBatchSearchKey) {
+          params.set("searchKey", targetBatchSearchKey);
+        }
+      } else {
+        params.set("includeCandidates", "0");
       }
       const query = params.toString();
       const result = await api("/talent-sourcing" + (query ? "?" + query : ""));
       if (latestLoad.current === request) {
         setData(result);
         setError("");
+        try {
+          const activeIds = (result.autoSettings ?? [])
+            .filter((item: AutoSettings) => item.enabled)
+            .map((item: AutoSettings) => item.job_id);
+          localStorage.setItem("talentor.intake.inProgress", JSON.stringify(activeIds));
+        } catch {}
       }
     } catch (cause) {
       if (latestLoad.current === request) setError((cause as Error).message);
     }
-  }, [activeJobId, targetBatchSearchKey]);
+  }, [activeJobId, mode, targetBatchSearchKey]);
 
   useEffect(() => {
     void load();
@@ -453,6 +510,14 @@ export function TalentSourcing({
   const [togglingJobId, setTogglingJobId] = useState<string | null>(null);
   const [draggedJobId, setDraggedJobId] = useState<string | null>(null);
   const [dropZone, setDropZone] = useState<"progress" | "ready" | null>(null);
+  const [openMenuJobId, setOpenMenuJobId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!openMenuJobId) return;
+    const closeMenu = () => setOpenMenuJobId(null);
+    document.addEventListener("click", closeMenu);
+    return () => document.removeEventListener("click", closeMenu);
+  }, [openMenuJobId]);
   const [pinnedJobIds, setPinnedJobIds] = useState<string[]>(() => {
     try {
       const savedPins = localStorage.getItem("talentor.intake.pinned");
@@ -514,9 +579,19 @@ export function TalentSourcing({
     }
   }
 
+  const [cachedInProgressIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem("talentor.intake.inProgress");
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  });
   const isJobRunning = (jobId: string) => {
-    const jobSettings = data?.autoSettings?.find((item) => item.job_id === jobId);
-    const activeJobRun = data?.runs?.find(
+    if (!data) return cachedInProgressIds.includes(jobId);
+    const jobSettings = data.autoSettings?.find((item) => item.job_id === jobId);
+    const activeJobRun = data.runs?.find(
       (run) =>
         run.job_id === jobId &&
         ["queued", "submitting", "waiting", "processing", "working"].includes(run.status),
@@ -525,6 +600,11 @@ export function TalentSourcing({
   };
   const inProgressJobs = orderedJobs.filter((j) => isJobRunning(j.id));
   const inReadyJobs = orderedJobs.filter((j) => !isJobRunning(j.id));
+  useEffect(() => {
+    if (!inProgressJobs.length) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [inProgressJobs.length]);
 
   const renderJobCard = (jobItem: JobRecord) => {
     const jobSettings = data?.autoSettings?.find((item) => item.job_id === jobItem.id);
@@ -558,7 +638,7 @@ export function TalentSourcing({
             setTargetsModalJobId(jobItem.id);
           }}
         >
-          <div className="discovery-row-lead">
+          <div className="discovery-row-lead" style={isJobRunning(jobItem.id) ? { flex: "1 1 0", minWidth: 0 } : undefined}>
             <EmployerAvatar
               company={jobItem.data.company}
               logoUrl={jobItem.data.logoUrl ?? jobItem.data.companyLogo}
@@ -574,13 +654,17 @@ export function TalentSourcing({
                     <PushPin size={13} weight="fill" aria-label="Pinned" />
                   </span>
                 )}
-                {activeJobRun && (
-                  <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
-                    {({ profiles: "Searching profiles", emails: "Finding emails", phones: "Finding phones" }[
-                      activeJobRun.diagnostics?.phase ?? ""
-                    ] ?? "Running")}
-                  </span>
-                )}
+                {isJobRunning(jobItem.id) && (() => {
+                  const latestJobRun = data?.runs?.find((r) => r.job_id === jobItem.id);
+                  if (latestJobRun?.status !== "completed" || activeJobRun) return null;
+                  const ret = latestJobRun.diagnostics?.returned ?? 0;
+                  const emails = latestJobRun.diagnostics?.emailsFound ?? 0;
+                  return (
+                    <span className="muted" style={{ fontSize: 12, marginLeft: 8, whiteSpace: "nowrap" }}>
+                      ({ret} profiles{emails ? ` · ${emails} emails` : ""})
+                    </span>
+                  );
+                })()}
               </div>
               <div className="discovery-row-sub">
                 <strong>{jobItem.data.company || "Company not stated"}</strong>
@@ -593,24 +677,89 @@ export function TalentSourcing({
               </div>
             </div>
           </div>
-          <div className="discovery-row-actions">
+          {isJobRunning(jobItem.id) && (() => {
+            const latestJobRun = data?.runs?.find((r) => r.job_id === jobItem.id);
+            const baseMs = latestJobRun?.created_at ? new Date(latestJobRun.created_at).getTime() : nowMs;
+            const elapsedSec = Math.max(0, Math.floor((nowMs - baseMs) / 1000));
+            const remainingSec = (120 - (elapsedSec % 120)) % 120;
+            const mins = Math.floor(remainingSec / 60);
+            const secs = remainingSec % 60;
+            const countdown = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+            return (
+              <div style={{ flex: "1 1 0", display: "flex", justifyContent: "center", alignItems: "center", minWidth: 0 }}>
+                {latestJobRun?.status === "failed" && !activeJobRun ? (
+                  <span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                    {`Failed${latestJobRun.error ? `: ${latestJobRun.error}` : ""}`}
+                  </span>
+                ) : (
+                  <SevenSegmentTimer value={countdown} />
+                )}
+              </div>
+            );
+          })()}
+          <div className="discovery-row-actions" style={{ position: "relative" }}>
             <button
               type="button"
-              className={"icon-button" + (isPinned ? " is-active" : "")}
-              aria-pressed={isPinned}
-              aria-label={isPinned ? "Unpin job" : "Pin job"}
-              title={isPinned ? "Unpin job" : "Pin job"}
-              onClick={() => togglePinJob(jobItem.id)}
+              className="icon-button"
+              aria-haspopup="menu"
+              aria-expanded={openMenuJobId === jobItem.id}
+              aria-label="Job options"
+              onClick={(event) => {
+                event.stopPropagation();
+                setOpenMenuJobId((prev) => (prev === jobItem.id ? null : jobItem.id));
+              }}
             >
-              <PushPin size={18} weight={isPinned ? "fill" : "regular"} aria-hidden="true" />
+              <DotsThreeVertical size={18} weight="bold" aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              className="secondary job-row-action"
-              onClick={() => (onOpenJobDetails ? onOpenJobDetails(jobItem) : setTargetsModalJobId(jobItem.id))}
-            >
-              View details
-            </button>
+            {openMenuJobId === jobItem.id && (
+              <div
+                role="menu"
+                aria-label="Job actions"
+                onClick={(event) => event.stopPropagation()}
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: "calc(100% + 4px)",
+                  zIndex: 20,
+                  minWidth: 140,
+                  padding: 6,
+                  borderRadius: 10,
+                  background: "var(--glass-strong, #fff)",
+                  border: "1px solid var(--line, #e2e8f0)",
+                  boxShadow: "0 8px 24px rgba(15, 23, 42, 0.14)",
+                  display: "grid",
+                  gap: 2,
+                }}
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="secondary"
+                  style={{ justifyContent: "flex-start", border: 0, background: "transparent", padding: "7px 10px", fontSize: 13 }}
+                  onClick={() => {
+                    togglePinJob(jobItem.id);
+                    setOpenMenuJobId(null);
+                  }}
+                >
+                  <PushPin size={15} weight={isPinned ? "fill" : "regular"} aria-hidden="true" />
+                  <span>{isPinned ? "Unpin" : "Pin"}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="secondary"
+                  style={{ justifyContent: "flex-start", border: 0, background: "transparent", padding: "7px 10px", fontSize: 13 }}
+                  onClick={() => {
+                    setOpenMenuJobId(null);
+                    if (onOpenJobDetails) onOpenJobDetails(jobItem);
+                    else setTargetsModalJobId(jobItem.id);
+                  }}
+                >
+                  <Info size={15} aria-hidden="true" />
+                  <span>Details</span>
+                </button>
+              </div>
+            )}
           </div>
         </article>
       </div>
@@ -926,6 +1075,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const [scorecardError, setScorecardError] = useState("");
   const [revCandidates, setRevCandidates] = useState<Result[]>([]);
+  const [revRuns, setRevRuns] = useState<Run[]>([]);
   const [revCandidatesLoaded, setRevCandidatesLoaded] = useState(false);
   const [revCandidatesOpen, setRevCandidatesOpen] = useState(true);
   const [chatMessages, setChatMessages] = useState<SearchChatMessage[]>([]);
@@ -994,13 +1144,46 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
     setRevCandidatesLoaded(false);
     setRevCandidatesOpen(true);
     api("/talent-sourcing?jobId=" + encodeURIComponent(jobId))
-      .then((res: { candidates?: Result[] }) => {
+      .then((res: { candidates?: Result[]; runs?: Run[] }) => {
         if (!active) return;
         const all = Array.isArray(res?.candidates) ? res.candidates : [];
+        const runsList = Array.isArray(res?.runs) ? res.runs : [];
+        setRevRuns(runsList);
+        const runForRev = runsList.find((r) => Number(r.scorecard_revision) === selectedRevision && r.params);
+        if (runForRev?.params) {
+          const expLabels: Record<string, string> = {
+            "1": "<1 year",
+            "2": "1–2 years",
+            "3": "3–5 years",
+            "4": "6–10 years",
+            "5": "10+ years",
+          };
+          const p = runForRev.params as Record<string, unknown>;
+          const locs = Array.isArray(p.locations) ? p.locations.filter((v): v is string => typeof v === "string").join(", ") : "";
+          const langs = Array.isArray(p.profileLanguages) ? p.profileLanguages.filter((v): v is string => typeof v === "string").join(", ") : "";
+          const expCodes = Array.isArray(p.yearsOfExperience) ? p.yearsOfExperience.filter((v): v is string => typeof v === "string") : [];
+          const expText = expCodes.length ? expCodes.map((c) => expLabels[c] ?? c).join(", ") : "";
+          const sq = typeof p.searchQuery === "string" ? p.searchQuery : "";
+          const titles = Array.isArray(p.currentJobTitles) ? p.currentJobTitles.filter((v): v is string => typeof v === "string").join(", ") : "";
+          const companies = Array.isArray(p.currentCompanies) ? p.currentCompanies.filter((v): v is string => typeof v === "string").join(", ") : "";
+          setFilters((prev) => ({
+            ...prev,
+            location: locs || prev.location,
+            language: langs,
+            french: /\bfrench\b/i.test(langs),
+            experience: expText,
+            searchQuery: sq,
+          }));
+          setRelatedTitlesDraft(titles);
+          setTargetEmployersDraft(companies);
+        } else {
+          setRelatedTitlesDraft(undefined);
+          setTargetEmployersDraft(undefined);
+        }
         const filtered = selectedRevision > 0
-          ? all.filter((c) => c.scorecard_revision === selectedRevision)
+          ? all.filter((c) => Number(c.scorecard_revision) === selectedRevision)
           : all;
-        setRevCandidates(filtered.length > 0 || selectedRevision === 0 ? filtered : all);
+        setRevCandidates(filtered);
         setRevCandidatesLoaded(true);
       })
       .catch(() => {
@@ -1109,6 +1292,18 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
     if (schemaPreview) {
       setSchemaPreview(null);
       return;
+    }
+    if (selectedRevision !== null) {
+      const runForRev = revRuns.find((r) => Number(r.scorecard_revision) === selectedRevision && r.params);
+      if (runForRev?.params) {
+        setSchemaError("");
+        setSchemaPreview({
+          method: "POST",
+          endpoint: "/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15",
+          body: { params: runForRev.params },
+        });
+        return;
+      }
     }
     setSchemaLoading(true);
     setSchemaError("");
@@ -1279,11 +1474,31 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
       }}
     >
       <header className="intake-preferences-header">
-        <div>
-          <h2 id="intake-preferences-title">
-            Targets{scorecard && scorecard.revision > 0 ? ` · Revision ${scorecard.revision}` : ""}
-          </h2>
-          <p>{job.data.title || "Untitled job"}</p>
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+          {selectedRevision !== null && revisions.length > 0 && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={`Back to all revisions (${revisions.length})`}
+              title={`All revisions (${revisions.length})`}
+              style={{ marginTop: 2, flexShrink: 0 }}
+              onClick={() => {
+                setSelectedRevision(null);
+                setSchemaPreview(null);
+                setSchemaError("");
+                setRelatedTitlesDraft(undefined);
+                setTargetEmployersDraft(undefined);
+              }}
+            >
+              <ArrowLeft size={18} aria-hidden="true" />
+            </button>
+          )}
+          <div>
+            <h2 id="intake-preferences-title">
+              Targets{scorecard && scorecard.revision > 0 ? ` · Revision ${scorecard.revision}` : ""}
+            </h2>
+            <p>{job.data.title || "Untitled job"}</p>
+          </div>
         </div>
         <div className="modal-header-actions">
           <button
@@ -1365,25 +1580,12 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
                     </strong>
                     <span className="muted" style={{ fontSize: 12 }}>
                       {rev.origin === "recruiter" ? "Recruiter edited" : "From job description"}
-                      {rev.created_at ? ` · ${new Date(rev.created_at).toLocaleDateString()}` : ""}
+                      {rev.created_at ? ` · ${new Date(rev.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : ""}
                     </span>
                   </div>
                 </div>
               ))}
             </div>
-          </div>
-        )}
-        {targetsOpen && selectedRevision !== null && revisions.length > 0 && (
-          <div style={{ marginBottom: 12 }}>
-            <button
-              type="button"
-              className="secondary"
-              style={{ fontSize: 12.5 }}
-              onClick={() => setSelectedRevision(null)}
-            >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span>All revisions ({revisions.length})</span>
-            </button>
           </div>
         )}
         {targetsOpen && loadingSuggestions && <p role="status">Generating targets…</p>}
@@ -1625,8 +1827,37 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
                   searchFocus={filters.notes ?? ""}
                   showSearchSummary={false}
                   hideMeta
-                  onSaved={updated => {
+                  onSaved={async updated => {
                     setScorecard(updated);
+                    setSelectedRevision(updated.revision);
+                    setRevisions(prev => [updated, ...prev.filter(r => r.revision !== updated.revision)]);
+                    try {
+                      const refreshed = await api(
+                        "/talent-sourcing/jobs/" + encodeURIComponent(jobId) + "/auto/suggestions",
+                        "POST",
+                        { refresh: true },
+                      ) as { filters?: Partial<AutoFilters> };
+                      if (refreshed?.filters) {
+                        setSuggestions(refreshed.filters);
+                        setRelatedTitlesDraft(undefined);
+                        setTargetEmployersDraft(undefined);
+                        const nextFilters: AutoFilters = {
+                          ...filters,
+                          searchQuery: refreshed.filters.searchQuery ?? filters.searchQuery,
+                          location: refreshed.filters.location ?? filters.location,
+                          language: refreshed.filters.language ?? filters.language,
+                          french: refreshed.filters.french ?? filters.french,
+                          experience: refreshed.filters.experience ?? filters.experience,
+                          relatedJobTitles: refreshed.filters.relatedJobTitles,
+                          targetCompanies: refreshed.filters.targetCompanies,
+                          customParams: null,
+                        };
+                        setFilters(nextFilters);
+                        if (enabled) void save(true, nextFilters);
+                        else void onSaved();
+                        return;
+                      }
+                    } catch {}
                     if (enabled) void save(true, filters);
                     else void onSaved();
                   }}
@@ -1644,7 +1875,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
             <div>
               <h2>Candidates ({revCandidates.length})</h2>
               <p>
-                {selectedRevision > 0 ? `Revision ${selectedRevision}` : "Draft"} · Ranked for {job.data.title || "this job"}
+                {selectedRevision > 0 ? `Revision ${selectedRevision}` : "Draft"} · Sourced for {job.data.title || "this job"}
               </p>
             </div>
             <button
@@ -1662,6 +1893,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
               loaded={revCandidatesLoaded}
               hasFilters={false}
               hideContacts
+              hideScores
               onOpen={(cand) => {
                 targetsDrawer.current?.close();
                 onOpenCandidate?.(cand);

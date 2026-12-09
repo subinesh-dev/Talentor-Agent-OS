@@ -28,7 +28,7 @@ import { PersonInitialsAvatar, EmployerAvatar } from "./AgentAvatar";
 import { mergePlacementRecords, setLocalPlacementPassed } from "./agent-placements";
 import { CandidateAiSummary, ResumePreviewCard, jobFitSummary } from "./CandidateAiSummary";
 import { JobRequirementsPanel, buildSearchSummary, type JobScorecard } from "./JobRequirementsPanel";
-import { RankCriteriaLists, useRankCriteriaChat } from "./RankCriteriaChat";
+import { RankCriteriaLists, useRankCriteriaChat, type RankExcludeAction } from "./RankCriteriaChat";
 import { LinkedInEvidence } from "./TalentSourcing";
 import { CandidateResumeProfile, SkillTagsList } from "./CandidateRecords";
 import { CandidateSidebarProfile, candidateProfileLocation } from "./CandidateSidebarProfile";
@@ -184,7 +184,7 @@ function RankSearchOverview({ details, scorecard }: { details: RankParametersSta
         <dl className="rank-search-job-fields rank-search-review-fields">
           <div>
             <dt>Indexed résumés</dt>
-            <dd>{indexedResumes} in scope · {resumeMethod === "gemini" ? "Gemini evidence review" : geminiEnabled ? "Awaiting Gemini review" : resumeMethod === "rules" ? "Rule-based evidence review" : "No completed review"}</dd>
+            <dd>{indexedResumes} in scope · {resumeMethod === "gemini" ? "Gemini evidence review" : geminiEnabled ? "Awaiting Gemini review" : "Gemini unavailable"}</dd>
           </div>
           <div>
             <dt>Saved LinkedIn profiles</dt>
@@ -205,31 +205,49 @@ function RankParametersDrawer({
   scorecard,
   parameters,
   onSaved,
+  onRefresh,
+  onExcludeAction,
   onClose,
 }: {
   job: Job;
   scorecard: JobScorecard | null;
   parameters: RankParametersStatus | null;
   onSaved: (updated: JobScorecard) => void;
+  onRefresh?: () => Promise<void> | void;
+  onExcludeAction: (action: RankExcludeAction) => void;
   onClose: () => void;
 }) {
   const initialExperience =
     typeof (job.data as Record<string, unknown>).experience === "string"
       ? String((job.data as Record<string, unknown>).experience).trim()
       : "";
+  const initialLanguage =
+    typeof (job.data as Record<string, unknown>).language === "string"
+      ? String((job.data as Record<string, unknown>).language).trim()
+      : Array.isArray((job.data as Record<string, unknown>).languages)
+        ? ((job.data as Record<string, unknown>).languages as unknown[]).filter((v): v is string => typeof v === "string").join(", ")
+        : "";
   const [searchFocus, setSearchFocus] = useState("");
   const [scopeLocation, setScopeLocation] = useState(job.data.location ?? "");
   const [scopeExperience, setScopeExperience] = useState(initialExperience);
+  const [scopeLanguage, setScopeLanguage] = useState(initialLanguage);
+  const [chatOpen, setChatOpen] = useState(false);
   const [chatExpanded, setChatExpanded] = useState(false);
   const { messages, prompt, setPrompt, proposal, currentProposal, setProposal, pending, error, send, apply } =
     useRankCriteriaChat(job.id, scorecard, onSaved, {
       focus: searchFocus,
       location: scopeLocation,
       experience: scopeExperience,
+      language: scopeLanguage,
       onApplied: (patch) => {
         setSearchFocus(patch.focus);
         setScopeLocation(patch.location);
         setScopeExperience(patch.experience);
+        setScopeLanguage(patch.language);
+        void onRefresh?.();
+        if (patch.excludeAction && patch.excludeAction.type !== "none") {
+          onExcludeAction(patch.excludeAction);
+        }
       },
     });
 
@@ -243,9 +261,157 @@ function RankParametersDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      <div className="modal-drawer-floating-actions rank-preferences-floating-actions" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header-actions">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close parameters"
+            title="Close parameters"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={"icon-button" + (chatOpen ? " is-active" : "")}
+            aria-label={chatOpen ? "Close AI chat" : "Open AI chat"}
+            aria-expanded={chatOpen}
+            title={chatOpen ? "Close AI chat" : "Open AI chat"}
+            onClick={(e) => {
+              e.stopPropagation();
+              setChatOpen((open) => !open);
+            }}
+          >
+            <Sparkle size={18} weight={chatOpen ? "fill" : "regular"} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+      {chatOpen && (
+        <section
+          className={"rank-floating-ai-chat" + (chatExpanded ? " is-expanded" : "")}
+          aria-label="AI requirements chat"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="rank-floating-ai-chat-head">
+            <span>
+              <Sparkle size={14} weight="fill" aria-hidden="true" /> Refine with Gemini
+            </span>
+            <div className="rank-floating-ai-chat-head-actions">
+              <button
+                type="button"
+                className="icon-button"
+                aria-expanded={chatExpanded}
+                aria-label={chatExpanded ? "Collapse AI chat" : "Expand AI chat"}
+                title={chatExpanded ? "Collapse AI chat" : "Expand AI chat"}
+                onClick={() => setChatExpanded((open) => !open)}
+              >
+                {chatExpanded ? <CaretDown size={16} aria-hidden="true" /> : <CaretUp size={16} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close AI chat"
+                title="Close AI chat"
+                onClick={() => setChatOpen(false)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+          {(chatExpanded || messages.length > 0 || currentProposal || proposal || error) && (
+            <div className="rank-floating-ai-chat-body" role="log" aria-label="Gemini conversation log">
+              {messages.length === 0 ? (
+                <p className="muted">Ask what Rank checks or propose changes to the job’s Required and Preferred criteria.</p>
+              ) : (
+                (chatExpanded ? messages : messages.slice(-4)).map(({ id, role, text }) => (
+                  <div key={id} className={`intake-preferences-chat-msg is-${role}`}>
+                    <strong>{role === "user" ? "You" : "AI"}</strong>
+                    <span>{text}</span>
+                  </div>
+                ))
+              )}
+              {currentProposal && (
+                <div className="rank-chat-proposal">
+                  <h4>Proposed changes</h4>
+                  {(currentProposal.location !== scopeLocation ||
+                    currentProposal.experience !== scopeExperience ||
+                    currentProposal.language !== scopeLanguage ||
+                    currentProposal.focus !== searchFocus ||
+                    currentProposal.excludeAction) && (
+                    <ul className="muted" style={{ margin: "0 0 8px", paddingLeft: "18px", fontSize: "12px" }}>
+                      {currentProposal.location !== scopeLocation && (
+                        <li><strong>Location:</strong> {currentProposal.location || "Any"}</li>
+                      )}
+                      {currentProposal.experience !== scopeExperience && (
+                        <li><strong>Experience:</strong> {currentProposal.experience || "Not specified"}</li>
+                      )}
+                      {currentProposal.language !== scopeLanguage && (
+                        <li><strong>Language:</strong> {currentProposal.language || "Any"}</li>
+                      )}
+                      {currentProposal.focus !== searchFocus && (
+                        <li><strong>Summary focus:</strong> {currentProposal.focus}</li>
+                      )}
+                      {currentProposal.excludeAction && (
+                        <li>
+                          <strong>Candidate list:</strong>{" "}
+                          {currentProposal.excludeAction.type === "keep_only_locations"
+                            ? `Move candidates outside ${currentProposal.excludeAction.values.join(", ")} to Excluded`
+                            : currentProposal.excludeAction.type === "exclude_locations"
+                              ? `Move candidates in ${currentProposal.excludeAction.values.join(", ")} to Excluded`
+                              : currentProposal.excludeAction.type === "exclude_names"
+                                ? `Exclude ${currentProposal.excludeAction.values.join(", ")}`
+                                : "Restore all manually excluded candidates"}
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                  <RankCriteriaLists criteria={currentProposal.criteria} />
+                  <div className="rank-chat-actions">
+                    <button type="button" className="primary" disabled={!!pending} onClick={() => void apply()}>
+                      {pending === "apply" ? "Applying…" : "Apply changes"}
+                    </button>
+                    <button type="button" className="secondary" disabled={!!pending} onClick={() => setProposal(null)}>Dismiss</button>
+                  </div>
+                </div>
+              )}
+              {proposal && !currentProposal && <p className="muted" role="status">The scorecard changed. Ask Gemini to revise the latest version.</p>}
+              {error && <p className="error" role="alert">{error}</p>}
+            </div>
+          )}
+          <form
+            className="intake-preferences-chat-form rank-floating-ai-chat-form"
+            onSubmit={event => {
+              event.preventDefault();
+              void send();
+            }}
+          >
+            <input
+              type="text"
+              aria-label="Message Gemini"
+              placeholder="Ask AI to update requirements (e.g. only Singapore candidates)…"
+              maxLength={16000}
+              value={prompt}
+              disabled={!scorecard || !!pending}
+              onChange={event => setPrompt(event.target.value)}
+            />
+            <button
+              type="submit"
+              className="primary intake-preferences-chat-send"
+              disabled={!scorecard || !!pending || !prompt.trim()}
+            >
+              <Sparkle size={15} weight="fill" aria-hidden="true" />
+              <span>{pending === "send" ? "Updating…" : "Ask AI"}</span>
+            </button>
+          </form>
+        </section>
+      )}
       <section
         id="agent-match-search-details"
-        className={"intake-preferences-drawer rank-preferences-drawer" + (chatExpanded ? " has-expanded-chat" : "")}
+        className="intake-preferences-drawer rank-preferences-drawer"
         role="dialog"
         aria-modal="true"
         aria-labelledby="rank-search-details-drawer-title"
@@ -255,19 +421,6 @@ function RankParametersDrawer({
           <div>
             <h2 id="rank-search-details-drawer-title">Parameters</h2>
             <p>{job.data.title || "Untitled job"}</p>
-          </div>
-          <div className="modal-header-actions">
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Close parameters"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose();
-              }}
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
           </div>
         </header>
         <div className="intake-preferences-body">
@@ -294,13 +447,9 @@ function RankParametersDrawer({
                   <span>Experience</span>
                   <strong className="rank-scope-value">{scopeExperience || "Not specified"}</strong>
                 </div>
-                <div className="intake-filter-input">
-                  <span>Gemini</span>
-                  <strong className="rank-scope-value">
-                    {parameters.linkedInProfiles > 0
-                      ? `${parameters.geminiProfiles}/${parameters.linkedInProfiles} reviewed`
-                      : parameters.geminiEnabled ? "Enabled" : "Off"}
-                  </strong>
+                <div className="intake-filter-input" title={scopeLanguage || "Any"}>
+                  <span>Language</span>
+                  <strong className="rank-scope-value">{scopeLanguage || "Any"}</strong>
                 </div>
               </div>
             </section>
@@ -313,124 +462,11 @@ function RankParametersDrawer({
               scorecard={scorecard}
               searchFocus={searchFocus}
               showSearchSummary={false}
+              hideMeta
               onSaved={onSaved}
             />
           </section>
-          {!chatExpanded && currentProposal && (
-            <div className="rank-chat-proposal">
-              <h4>Proposed scorecard</h4>
-              <RankCriteriaLists criteria={currentProposal.criteria} />
-              <div className="rank-chat-actions">
-                <button type="button" className="primary" disabled={!!pending} onClick={() => void apply()}>
-                  {pending === "apply" ? "Applying…" : "Apply changes"}
-                </button>
-                <button type="button" className="secondary" disabled={!!pending} onClick={() => setProposal(null)}>Dismiss</button>
-              </div>
-            </div>
-          )}
-          {!chatExpanded && proposal && !currentProposal && <p className="muted" role="status">The scorecard changed. Ask Gemini to revise the latest version.</p>}
-          {!chatExpanded && error && <p className="error" role="alert">{error}</p>}
-          {!chatExpanded && messages.length > 0 && (
-            <section className="intake-preferences-chat-log" aria-label="Gemini conversation">
-              {messages.slice(-4).map(({ id, role, text }) => (
-                <div key={id} className={`intake-preferences-chat-msg is-${role}`}>
-                  <strong>{role === "user" ? "You" : "AI"}</strong>
-                  <span>{text}</span>
-                </div>
-              ))}
-            </section>
-          )}
         </div>
-        {chatExpanded && (
-          <section className="intake-preferences-chat-expanded" aria-label="Gemini conversation">
-            <div className="intake-preferences-chat-expanded-head">
-              <span>
-                <Sparkle size={14} weight="fill" aria-hidden="true" /> Refine with Gemini
-              </span>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Collapse AI chat"
-                onClick={() => setChatExpanded(false)}
-              >
-                <CaretDown size={16} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="intake-preferences-chat-expanded-body" role="log" aria-label="Gemini conversation log">
-              {messages.length === 0 ? (
-                <p className="muted">Ask what Rank checks or propose changes to the job’s Required and Preferred criteria.</p>
-              ) : (
-                messages.map(({ id, role, text }) => (
-                  <div key={id} className={`intake-preferences-chat-msg is-${role}`}>
-                    <strong>{role === "user" ? "You" : "AI"}</strong>
-                    <span>{text}</span>
-                  </div>
-                ))
-              )}
-              {currentProposal && (
-                <div className="rank-chat-proposal">
-                  <h4>Proposed scorecard</h4>
-                  <RankCriteriaLists criteria={currentProposal.criteria} />
-                  <div className="rank-chat-actions">
-                    <button type="button" className="primary" disabled={!!pending} onClick={() => void apply()}>
-                      {pending === "apply" ? "Applying…" : "Apply changes"}
-                    </button>
-                    <button type="button" className="secondary" disabled={!!pending} onClick={() => setProposal(null)}>Dismiss</button>
-                  </div>
-                </div>
-              )}
-              {proposal && !currentProposal && <p className="muted" role="status">The scorecard changed. Ask Gemini to revise the latest version.</p>}
-              {error && <p className="error" role="alert">{error}</p>}
-            </div>
-          </section>
-        )}
-        <footer className="intake-preferences-footer">
-          <button
-            type="button"
-            className="icon-button intake-preferences-chat-toggle"
-            aria-expanded={chatExpanded}
-            aria-label={chatExpanded ? "Collapse AI chat" : "Expand AI chat"}
-            title={chatExpanded ? "Collapse AI chat" : "Expand AI chat"}
-            onClick={() => setChatExpanded((open) => !open)}
-          >
-            {chatExpanded ? <CaretDown size={16} aria-hidden="true" /> : <CaretUp size={16} aria-hidden="true" />}
-          </button>
-          <form
-            className="intake-preferences-chat-form"
-            onSubmit={event => {
-              event.preventDefault();
-              void send();
-            }}
-          >
-            <input
-              type="text"
-              aria-label="Message Gemini"
-              placeholder="Ask AI to update requirements (e.g. only Singapore candidates)…"
-              maxLength={16000}
-              value={prompt}
-              disabled={!scorecard || !!pending}
-              onChange={event => setPrompt(event.target.value)}
-            />
-            <button
-              type="submit"
-              className="primary intake-preferences-chat-send"
-              disabled={!scorecard || !!pending || !prompt.trim()}
-            >
-              <Sparkle size={15} weight="fill" aria-hidden="true" />
-              <span>{pending === "send" ? "Updating…" : "Ask AI"}</span>
-            </button>
-          </form>
-          <button
-            type="button"
-            className="secondary"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
-          >
-            Done
-          </button>
-        </footer>
       </section>
     </div>
   );
@@ -533,28 +569,53 @@ function AgentMatchJobs({
   const [showFilters, setShowFilters] = useState(false);
   const [statusFilter, setStatusFilter] = useState("all");
   const [companyFilter, setCompanyFilter] = useState("");
+  const [pinnedJobIds, setPinnedJobIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem("talentor.rank.pinned");
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const togglePinJob = (jobId: string) => {
+    setPinnedJobIds((prev) => {
+      const next = prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [jobId, ...prev];
+      try {
+        localStorage.setItem("talentor.rank.pinned", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   const companies = [
     ...new Set(jobs.map((j) => j.data.company).filter(Boolean) as string[]),
   ].sort();
 
-  const visibleJobs = jobs.filter((job) => {
-    const status = available ? statuses[job.id] : "unavailable";
-    const state = typeof status === "object" ? status.state : undefined;
-    const count = typeof status === "object" ? status.count : null;
-    if (companyFilter && job.data.company !== companyFilter) return false;
-    if (statusFilter === "with_recommendations" && !(count && count > 0)) return false;
-    if (statusFilter !== "all" && statusFilter !== "with_recommendations" && state !== statusFilter) return false;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      const hay = [job.data.title, job.data.company, job.data.location, job.data.category]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
+  const visibleJobs = jobs
+    .filter((job) => {
+      const status = available ? statuses[job.id] : "unavailable";
+      const state = typeof status === "object" ? status.state : undefined;
+      const count = typeof status === "object" ? status.count : null;
+      if (companyFilter && job.data.company !== companyFilter) return false;
+      if (statusFilter === "with_recommendations" && !(count && count > 0)) return false;
+      if (statusFilter !== "all" && statusFilter !== "with_recommendations" && state !== statusFilter) return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = [job.data.title, job.data.company, job.data.location, job.data.category]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aPin = pinnedJobIds.includes(a.id);
+      const bPin = pinnedJobIds.includes(b.id);
+      if (aPin !== bPin) return aPin ? -1 : 1;
+      return 0;
+    });
 
   return (
     <section className="panel agent-match-jobs-panel" aria-labelledby="agent-match-jobs">
@@ -697,6 +758,10 @@ function AgentMatchJobs({
                     files={folderFiles}
                     menu={[
                       ...(available ? [{ label: "Open Rank", onSelect: () => onOpen(job.id) }] : []),
+                      {
+                        label: pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job",
+                        onSelect: () => togglePinJob(job.id),
+                      },
                     ]}
                     open={false}
                     onOpenChange={() => {
@@ -752,6 +817,11 @@ function AgentMatchJobs({
                     <div className="discovery-row-main">
                       <div className="discovery-row-title-line">
                         <strong className="discovery-row-title">{title}</strong>
+                        {pinnedJobIds.includes(job.id) && (
+                          <span className="rank-pinned-badge" title="Pinned job">
+                            <PushPin size={13} weight="fill" aria-label="Pinned" />
+                          </span>
+                        )}
                       </div>
                       <div className="discovery-row-sub">
                         <strong>{job.data.company || "Company not stated"}</strong>
@@ -783,6 +853,19 @@ function AgentMatchJobs({
                       <small>Selected</small>
                       <span className="agent-metric-value"><strong>{selectedCount}</strong></span>
                     </span>
+                    <button
+                      type="button"
+                      className={"icon-button" + (pinnedJobIds.includes(job.id) ? " is-active" : "")}
+                      aria-pressed={pinnedJobIds.includes(job.id)}
+                      aria-label={pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job"}
+                      title={pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        togglePinJob(job.id);
+                      }}
+                    >
+                      <PushPin size={18} weight={pinnedJobIds.includes(job.id) ? "fill" : "regular"} aria-hidden="true" />
+                    </button>
                   </div>
                 </article>
                 <div className="job-quality">
@@ -894,6 +977,7 @@ export function AgentMatch({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [showRequirements]);
 
+  const [pendingExcludeAction, setPendingExcludeAction] = useState<{ nonce: number; action: RankExcludeAction } | null>(null);
   const allPlacements = mergePlacementRecords(records);
   const selectedCounts = new Map<string, number>();
   for (const placement of allPlacements) {
@@ -1028,6 +1112,8 @@ export function AgentMatch({
               scorecard={scorecard}
               parameters={parameters}
               onSaved={saveRankCriteria}
+              onRefresh={onRefresh}
+              onExcludeAction={(action) => setPendingExcludeAction({ nonce: Date.now(), action })}
               onClose={() => setShowRequirements(false)}
             />
           )}
@@ -1039,6 +1125,7 @@ export function AgentMatch({
                 jobId={job.id}
                 jobLabel={[job.data.title, job.data.company].filter(Boolean).join(" at ")}
                 reloadNonce={reloadNonce}
+                pendingExcludeAction={pendingExcludeAction}
                 records={records}
                 passedResumes={passedResumes}
                 onRefresh={onRefresh}
@@ -1062,6 +1149,7 @@ function JobAgentReview({
   jobId,
   jobLabel,
   reloadNonce,
+  pendingExcludeAction,
   records,
   passedResumes,
   onRefresh,
@@ -1072,6 +1160,7 @@ function JobAgentReview({
   jobId: string;
   jobLabel: string;
   reloadNonce: number;
+  pendingExcludeAction?: { nonce: number; action: RankExcludeAction } | null;
   records: Array<{ id: string; kind: string; data: Record<string, any> }>;
   passedResumes: Set<string>;
   onRefresh?: () => Promise<void>;
@@ -1081,6 +1170,7 @@ function JobAgentReview({
   const [view, setView] = useState<AgentResponse>();
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  const lastHandledExcludeNonce = useRef(0);
   const [candidateId, setCandidateId] = useState("");
   const candidateDrawer = useRef<HTMLElement>(null);
   const [drawerMode, setDrawerMode] = useState<"match" | "profile">("match");
@@ -1326,6 +1416,66 @@ function JobAgentReview({
       window.clearInterval(timer);
     };
   }, [endpoint, reload, reloadNonce]);
+
+  useEffect(() => {
+    if (!pendingExcludeAction || pendingExcludeAction.nonce === lastHandledExcludeNonce.current || !view) return;
+    lastHandledExcludeNonce.current = pendingExcludeAction.nonce;
+    const rawLinkedIn = view.linkedInMatches ?? [];
+    const rawExcluded = view.excludedLinkedInMatches ?? [];
+    const excludedSet = new Set(manuallyExcludedIds);
+    const restoredSet = new Set(manuallyRestoredIds);
+    const currentMatches = [
+      ...rawLinkedIn.filter(({ source_id }) => !excludedSet.has(source_id)),
+      ...rawExcluded.filter(({ source_id }) => restoredSet.has(source_id) && !excludedSet.has(source_id)),
+    ];
+    const currentManualExcluded = rawLinkedIn.filter(({ source_id }) => excludedSet.has(source_id));
+    const applyExclude = (sourceIds: string[]) => {
+      if (!sourceIds.length) return;
+      const idSet = new Set(sourceIds);
+      updateManuallyRestored((prev) => prev.filter((id) => !idSet.has(id)));
+      updateManuallyExcluded((prev) => {
+        const next = new Set(prev);
+        for (const id of sourceIds) next.add(id);
+        return [...next];
+      });
+    };
+    const { type, values } = pendingExcludeAction.action;
+    const needles = values.map((v) => v.trim().toLowerCase()).filter(Boolean);
+    if (type === "keep_only_locations" && needles.length) {
+      applyExclude(
+        currentMatches
+          .filter(({ profile }) => {
+            const loc = (profile.location ?? "").toLowerCase();
+            return !needles.some((needle) => loc.includes(needle));
+          })
+          .map(({ source_id }) => source_id),
+      );
+    } else if (type === "exclude_locations" && needles.length) {
+      applyExclude(
+        currentMatches
+          .filter(({ profile }) => {
+            const loc = (profile.location ?? "").toLowerCase();
+            return needles.some((needle) => loc.includes(needle));
+          })
+          .map(({ source_id }) => source_id),
+      );
+    } else if (type === "exclude_names" && needles.length) {
+      applyExclude(
+        currentMatches
+          .filter(({ profile }) => {
+            const name = (profile.name ?? "").toLowerCase();
+            return needles.some((needle) => name.includes(needle));
+          })
+          .map(({ source_id }) => source_id),
+      );
+    } else if (type === "restore_all") {
+      const ids = currentManualExcluded.map(({ source_id }) => source_id);
+      if (ids.length) {
+        const idSet = new Set(ids);
+        updateManuallyExcluded((prev) => prev.filter((id) => !idSet.has(id)));
+      }
+    }
+  }, [pendingExcludeAction, view]);
 
   if (!view)
     return (
@@ -1807,7 +1957,7 @@ function JobAgentReview({
       {(linkedInMatches.length > 0 || candidates.length > 0) && (
         <div className="rank-results-header">
           {Boolean(sortedLinkedInMatches.length) && (
-            <div className="agent-sourced-evidence-title">
+            <div className="agent-sourced-evidence-title" style={{ flexDirection: "column", alignItems: "flex-start", gap: "4px" }}>
               <h2>Preferred Candidates</h2>
               <span className="muted rank-progress-status">
                 {isAgentReviewing ? (
@@ -1815,7 +1965,9 @@ function JobAgentReview({
                 ) : (
                   <CheckCircle size={14} weight="fill" className="rank-status-done" aria-label="Review complete" />
                 )}
-                {sortedLinkedInMatches.length}/{totalLinkedInProfiles} ranked
+                {view.searchDetails && view.searchDetails.linkedInProfiles > 0
+                  ? `Gemini ${view.searchDetails.geminiProfiles ?? 0}/${view.searchDetails.linkedInProfiles} reviewed · ${sortedLinkedInMatches.length}/${totalLinkedInProfiles} ranked`
+                  : `${sortedLinkedInMatches.length}/${totalLinkedInProfiles} ranked`}
               </span>
             </div>
           )}
@@ -2497,9 +2649,13 @@ function JobAgentReview({
           <p>
             {hasCandidateFilters && (candidates.length > 0 || linkedInMatches.length > 0)
               ? "No candidates match your current search or filters."
+              : state === "retrying" || view.searchDetails?.geminiEnabled === false
+                ? "Ranking isn't available right now because Gemini evaluation is unavailable."
+              : state === "running" || state === "queued"
+                ? "Ranking with Gemini is in progress. Candidates will appear as Gemini finishes evaluating them."
               : view.indexed === 0 ? "No résumés are indexed in this workspace."
               : report ? "No résumés met the evidence threshold for this job."
-              : "Résumé matches will appear after the agent completes a review."}
+              : "Ranking isn't available until Gemini completes an evaluation."}
           </p>
         </div>
       )}
