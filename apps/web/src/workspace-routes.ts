@@ -1,9 +1,9 @@
-export type Workflow = "jobs" | "match" | "candidates";
+export type Workflow = "jobs" | "match" | "candidates" | "pitch";
 export type SearchMode = "auto" | "chat" | "preloaded";
 export type TalentStage = "leads" | "pitch" | "talent";
 
 const workflowPaths: Record<Workflow, string> = {
-  jobs: "/vacancies", match: "/rank", candidates: "/candidate",
+  jobs: "/vacancies", match: "/rank", candidates: "/candidate", pitch: "/pitch",
 };
 
 const pages: Record<Workflow, Record<string, string>> = {
@@ -27,6 +27,10 @@ const pages: Record<Workflow, Record<string, string>> = {
     Candidates: "/candidate/profiles",
     Resumes: "/candidate/resumes",
     "Job posts": "/candidate/posts",
+  },
+  pitch: {
+    "Vacancy Pitch": "/pitch",
+    "Candidate Pitch": "/pitch/candidate",
   },
 };
 
@@ -52,6 +56,10 @@ const legacyPages: Record<Workflow, Record<string, string>> = {
     Resumes: "/talent/resumes",
     "Job posts": "/talent/posts",
   },
+  pitch: {
+    "Vacancy Pitch": "/pitch",
+    "Candidate Pitch": "/pitch/candidate",
+  },
 };
 
 const sharedPages: Record<string, string> = {
@@ -65,6 +73,7 @@ const sharedPages: Record<string, string> = {
 const workRecords = new Set([
   "Discovered jobs", "In verification", "Pending jobs", "Confirmed jobs",
   "Clients", "Candidates", "Resumes", "Placements", "Suggested matches", "Agent’s Match",
+  "Vacancy Pitch", "Candidate Pitch",
 ]);
 
 export function workspacePath(workflow: Workflow, page: string) {
@@ -90,8 +99,10 @@ export function talentStagePath(stage: TalentStage) {
 export function readWorkspaceRoute(pathname: string) {
   const path = pathname.replace(/\/+$/, "") || "/";
   const prefix = path.split("/")[1];
-  const workflow: Workflow =
-    prefix === "rank" || prefix === "match"
+  let workflow: Workflow =
+    prefix === "pitch"
+      ? "pitch"
+      : prefix === "rank" || prefix === "match"
       ? "match"
       : prefix === "candidate" || prefix === "talent"
         ? "candidates"
@@ -101,6 +112,7 @@ export function readWorkspaceRoute(pathname: string) {
   let talentStage: TalentStage = "talent";
   let matchJobId: string | undefined;
   let office = false;
+  let masterControl = false;
 
   const matched = /^\/(?:rank|match)\/[^/]+?--([^/]+)$/.exec(path);
   const search = /^(\/vacancies\/fetch|\/jobs\/fetch|\/candidate\/intake|\/talent\/intake)\/(auto|chat|preloaded)$/.exec(path);
@@ -108,6 +120,8 @@ export function readWorkspaceRoute(pathname: string) {
   const matchSuggestion = /^\/(?:rank|match)\/suggestions\/([^/]+)$/.exec(path);
   if (path === "/agents-office") {
     office = true;
+  } else if (path === "/master-control") {
+    masterControl = true;
   } else if (matched || matchSuggestion) {
     name = matched ? "Agent’s Match" : "Suggested matches";
     try { matchJobId = decodeURIComponent((matched ?? matchSuggestion)![1]) || undefined; }
@@ -115,19 +129,27 @@ export function readWorkspaceRoute(pathname: string) {
   } else if (search) {
     name = search[1] === "/vacancies/fetch" || search[1] === "/jobs/fetch" ? "Job Discovery" : "Talent Intake";
     mode = search[2] as SearchMode;
+  } else if (path === "/vacancies/jobs/pitch" || path === "/jobs/jobs/pitch") {
+    workflow = "pitch";
+    name = "Vacancy Pitch";
   } else if (talent) {
-    name = "Candidates";
-    talentStage = talent[1] as TalentStage;
+    if (talent[1] === "pitch") {
+      workflow = "pitch";
+      name = "Candidate Pitch";
+    } else {
+      name = "Candidates";
+      talentStage = talent[1] as TalentStage;
+    }
   } else {
-    const legacyPrefix = workflow === "jobs" ? "/jobs" : workflow === "match" ? "/match" : "/talent";
+    const legacyPrefix = workflow === "jobs" ? "/jobs" : workflow === "match" ? "/match" : workflow === "pitch" ? "/pitch" : "/talent";
     name = Object.keys(pages[workflow]).find(page => workspacePath(workflow, page) === path)
       ?? Object.keys(legacyPages[workflow]).find(page => legacyPages[workflow][page] === path)
       ?? Object.keys(sharedPages).find(page => workspacePath(workflow, page) === path || (legacyPrefix + sharedPages[page]) === path)
-      ?? "Dashboard";
+      ?? (workflow === "pitch" ? "Vacancy Pitch" : "Dashboard");
   }
   const queueView = name === "Tasks" ? "tasks" : name === "Approvals" ? "reviews" : "records";
   return {
-    workflow, mode, talentStage, matchJobId, office, queueView,
+    workflow, mode, talentStage, matchJobId, office, masterControl, queueView,
     page: workRecords.has(name) || queueView !== "records" ? "Recruitment" : name,
     tab: workRecords.has(name) ? name : "Discovered jobs",
   };

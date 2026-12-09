@@ -3,6 +3,7 @@ import { CheckCircle, Clock, Robot, UsersThree } from "@phosphor-icons/react";
 import { api } from "./api";
 import { mergePlacementRecords } from "./agent-placements";
 import { ActivityChart, DashboardMetrics } from "./DiscoveryDashboard";
+import { hasJobContact } from "./job-page-labels";
 
 type DashboardRecord = {
   id?: string;
@@ -42,7 +43,7 @@ export function WorkspaceDashboard({
   const confirmedJobs = records.filter(
     (record) =>
       record.kind === "job" &&
-      record.data.vacancyConfirmed === true &&
+      hasJobContact(record.data) &&
       !record.data.removedByRecruiter &&
       !record.data.retiredDiscoveryProvider,
   );

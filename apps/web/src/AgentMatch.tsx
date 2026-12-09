@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { hasJobContact } from "./job-page-labels";
 import { createPortal } from "react-dom";
 import {
   ArrowClockwise,
@@ -659,7 +660,7 @@ function AgentMatchJobs({
               const isDarkTheme =
                 typeof document !== "undefined" &&
                 (document.documentElement.dataset.theme === "dark" ||
-                  ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum"].includes(
+                  ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum", "formal-dark"].includes(
                     document.documentElement.dataset.talentTheme ?? "",
                   ));
               const linkedInCount = typeof status === "object" ? status.linkedInCount ?? 0 : 0;
@@ -842,7 +843,7 @@ export function AgentMatch({
   const jobs = records.filter(
     (record): record is Job =>
       record.kind === "job" &&
-      Boolean(record.data.vacancyConfirmed) &&
+      hasJobContact(record.data) &&
       !record.data.removedByRecruiter &&
       !record.data.retiredDiscoveryProvider,
   );

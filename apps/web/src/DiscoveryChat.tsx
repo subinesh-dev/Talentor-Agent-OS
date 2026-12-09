@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowUp,
   ArrowLeft,
@@ -7,18 +8,25 @@ import {
   CaretDown,
   Check,
   Clock,
-  ClockCounterClockwise,
+  Code,
+  EnvelopeSimple,
   ListBullets,
   PencilSimple,
+  Phone,
+  Plus,
+  PushPin,
   Stop,
   ChatCircleText,
   CircleNotch,
+  User,
+  X,
 } from "@phosphor-icons/react";
 import {
   EmployerAvatar,
   LinkedInIcon,
   formatSourceLabel,
 } from "./AgentAvatar";
+import { JobSourceButton, RecruiterContactButtons } from "./DiscoveryMonitor";
 import { RecentFetchedJobs, type JobHistoryRecord } from "./RecentFetchedJobs";
 import "./discovery-chat.css";
 
@@ -72,7 +80,15 @@ type SavedRunJob = {
     salary?: string;
     employmentType?: string;
     companyLogoUrl?: string;
+    logoUrl?: string;
+    companyLogo?: string;
     sourceUrl?: string;
+    contactEmail?: string;
+    email?: string;
+    contactPhone?: string;
+    phone?: string;
+    contactProfileUrl?: string;
+    contactName?: string;
   };
 };
 type Capability = { provider: string; name: string; ready: boolean };
@@ -111,7 +127,6 @@ const statusLabel: Record<string, string> = {
 const discoveryModes = [
   { id: "auto", label: "Auto", description: "Schedule recurring job searches.", icon: Clock },
   { id: "chat", label: "Chat", description: "Describe the jobs you want to find.", icon: ChatCircleText },
-  { id: "preloaded", label: "Pre-loaded", description: "Choose or edit a saved search prompt.", icon: ListBullets },
 ] as const;
 
 type StepState = "pending" | "active" | "waiting" | "done" | "failed" | "stopped";
@@ -170,13 +185,18 @@ type CompactJob = {
   salary?: string;
   employmentType?: string;
   logoUrl?: string;
+  sourceUrl?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  contactProfileUrl?: string;
+  contactName?: string;
   runId?: string;
   requestId?: string;
   savedAt?: string;
 };
 
 function compactJobsForRun(run: Run, savedJobs: SavedRunJob[]): CompactJob[] {
-  return savedJobs.slice(0, 6).map((job) => {
+  return savedJobs.map((job) => {
     const provider = job.provider || run.plan?.searches?.[0]?.provider || "mindcase";
     const source = job.source || run.plan?.searches?.[0]?.source || provider;
     return {
@@ -191,7 +211,24 @@ function compactJobsForRun(run: Run, savedJobs: SavedRunJob[]): CompactJob[] {
         job.data?.employmentType && job.data.employmentType !== "Not published"
           ? job.data.employmentType
           : undefined,
-      logoUrl: job.data?.companyLogoUrl,
+      logoUrl: job.data?.logoUrl ?? job.data?.companyLogo ?? job.data?.companyLogoUrl,
+      sourceUrl:
+        (typeof job.data?.sourceUrl === "string" && job.data.sourceUrl.trim()) ||
+        undefined,
+      contactEmail:
+        (typeof job.data?.contactEmail === "string" && job.data.contactEmail.trim()) ||
+        (typeof job.data?.email === "string" && job.data.email.trim()) ||
+        undefined,
+      contactPhone:
+        (typeof job.data?.contactPhone === "string" && job.data.contactPhone.trim()) ||
+        (typeof job.data?.phone === "string" && job.data.phone.trim()) ||
+        undefined,
+      contactProfileUrl:
+        (typeof job.data?.contactProfileUrl === "string" && job.data.contactProfileUrl.trim()) ||
+        undefined,
+      contactName:
+        (typeof job.data?.contactName === "string" && job.data.contactName.trim()) ||
+        undefined,
       runId: job.run_id,
       requestId: job.request_id,
       savedAt: job.retrieved_at,
@@ -327,8 +364,12 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
   const promptStorageKey = scope === "intake" ? "talentor.intake.prompts" : "talentor.discovery.prompts";
   const [runs, setRuns] = useState<Run[]>([]),
     [capabilities, setCapabilities] = useState<Capability[]>([]);
-  const [localMode, setLocalMode] = useState<(typeof discoveryModes)[number]["id"] | null>(initialMode);
-  const mode = routedMode === undefined ? localMode : routedMode;
+  const [localMode, setLocalMode] = useState<(typeof discoveryModes)[number]["id"] | null>(
+    initialMode === "preloaded" ? "chat" : initialMode,
+  );
+  const normalizedRouted = routedMode === "preloaded" ? "chat" : routedMode;
+  const mode = normalizedRouted === undefined ? localMode : normalizedRouted;
+  const effectiveMode: "auto" | "chat" = mode ?? "auto";
   const setMode = onModeChange ?? setLocalMode;
   const [savingAuto, setSavingAuto] = useState(false);
   const heading = useRef<HTMLElement>(null);
@@ -377,10 +418,36 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
   });
   const [editingPrompts, setEditingPrompts] = useState(false);
   const [promptDrafts, setPromptDrafts] = useState<string[]>([]);
-  const [expanded, setExpanded] = useState(false);
   const [openResultsRunId, setOpenResultsRunId] = useState<string | null>(null);
   const [auto, setAuto] = useState(false);
+  const [autoRoles, setAutoRoles] = useState<string[]>([]);
   const [autoError, setAutoError] = useState("");
+  const [batchesModalRole, setBatchesModalRole] = useState<string | null>(null);
+  const [roleDrawerTab, setRoleDrawerTab] = useState<"batch" | "schema">("batch");
+  const [modalBatchRunId, setModalBatchRunId] = useState<string>("");
+  const [modalBatchJobs, setModalBatchJobs] = useState<SavedRunJob[]>([]);
+  const [modalBatchLoading, setModalBatchLoading] = useState(false);
+  const [draggedRole, setDraggedRole] = useState<string | null>(null);
+  const [dropZone, setDropZone] = useState<"progress" | "ready" | null>(null);
+  const [newRoleInput, setNewRoleInput] = useState("");
+  const [customRoles, setCustomRoles] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("talentor.discovery.customRoles") || "[]");
+      return Array.isArray(saved) ? saved.filter((r): r is string => typeof r === "string" && r.trim().length > 0) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [pinnedRoles, setPinnedRoles] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("talentor.discovery.pinned") || "[]");
+      return Array.isArray(saved) ? saved.filter((r): r is string => typeof r === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [nextRunAt, setNextRunAt] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [message, setMessage] = useState(""),
     [error, setError] = useState(""),
     [connectionError, setConnectionError] = useState(""),
@@ -407,7 +474,12 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
       : allRuns.filter((r) => !intakeIds.has(r.id));
     setRuns(scopedRuns);
     setAuto(!!result.auto?.enabled);
+    const serverRoles = Array.isArray(result.auto?.roles)
+      ? result.auto.roles.filter((r: unknown): r is string => typeof r === "string" && r.trim().length > 0)
+      : [];
+    setAutoRoles(result.auto?.enabled && serverRoles.length === 0 ? ["Finance Manager"] : serverRoles);
     setAutoError(typeof result.auto?.last_error === "string" ? result.auto.last_error : "");
+    setNextRunAt(typeof result.auto?.next_run_at === "string" ? result.auto.next_run_at : null);
     setCapabilities(result.capabilities || []);
     setWorkerRequired(
       !!result.workerRequired || result.workerEnabled === false,
@@ -540,17 +612,212 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
       setSending(false);
     }
   };
-  const toggleAuto = async () => {
+  useEffect(() => {
+    if (!auto || !nextRunAt) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [auto, nextRunAt]);
+  const autoCountdownLabel = (() => {
+    if (active) return "Running now";
+    if (!auto) return "Queues search if idle";
+    if (!nextRunAt) return "Queues search if idle";
+    const targetMs = new Date(nextRunAt).getTime();
+    if (!Number.isFinite(targetMs)) return "Queues search if idle";
+    const remainingSec = Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
+    if (remainingSec === 0) return "Starting soon…";
+    const mins = Math.floor(remainingSec / 60);
+    const secs = remainingSec % 60;
+    return `Next run in ${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  })();
+  const updateAutoRoles = async (nextRoles: string[]) => {
+    const deduped = [...new Set(nextRoles.map((r) => r.trim()).filter(Boolean))];
     setSavingAuto(true);
+    setAutoError("");
     setError("");
     try {
-      const result = await api("/discovery/auto", "PUT", { enabled: !auto });
-      setAuto(result.enabled);
+      const result = await api("/discovery/auto", "PUT", {
+        enabled: deduped.length > 0,
+        roles: deduped,
+      });
+      setAuto(!!result.enabled);
+      setAutoRoles(Array.isArray(result.roles) ? result.roles : deduped);
+      setNextRunAt(typeof result.next_run_at === "string" ? result.next_run_at : null);
+      void load();
     } catch (e) {
-      setError((e as Error).message);
+      setAutoError((e as Error).message);
     } finally {
       setSavingAuto(false);
     }
+  };
+  const togglePinRole = (role: string) => {
+    setPinnedRoles((prev) => {
+      const next = prev.includes(role) ? prev.filter((r) => r !== role) : [role, ...prev];
+      try {
+        localStorage.setItem("talentor.discovery.pinned", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+  const addCustomRole = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    setCustomRoles((prev) => {
+      if (prev.some((r) => r.toLowerCase() === trimmed.toLowerCase())) return prev;
+      const next = [trimmed, ...prev];
+      try {
+        localStorage.setItem("talentor.discovery.customRoles", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setNewRoleInput("");
+  };
+  const defaultRoleCatalog = [
+    "Finance Manager",
+    "Operations Manager",
+    "Head of Cybersecurity",
+    "Software Engineer",
+    "Product Manager",
+    "HR Manager",
+    "Sales Manager",
+    "Marketing Manager",
+    "Data Analyst",
+    "Accountant",
+    "Project Manager",
+    "Business Development Manager",
+  ];
+  const runRoleKeywords = runs.flatMap((run) =>
+    (run.plan?.searches ?? []).map((s) => s.keyword).filter((k): k is string => typeof k === "string" && k.trim().length > 0),
+  );
+  const allRolesMap = new Map<string, string>();
+  for (const role of [...customRoles, ...autoRoles, ...runRoleKeywords, ...defaultRoleCatalog]) {
+    const key = role.trim().toLowerCase();
+    if (key && !allRolesMap.has(key)) allRolesMap.set(key, role.trim());
+  }
+  const orderedRoles = [...allRolesMap.values()].sort((a, b) => {
+    const aPin = pinnedRoles.includes(a);
+    const bPin = pinnedRoles.includes(b);
+    if (aPin !== bPin) return aPin ? -1 : 1;
+    return 0;
+  });
+  const activeRoleSet = new Set(auto ? autoRoles.map((r) => r.toLowerCase()) : []);
+  const inProgressRoles = orderedRoles.filter((role) => activeRoleSet.has(role.toLowerCase()));
+  const inReadyRoles = orderedRoles.filter((role) => !activeRoleSet.has(role.toLowerCase()));
+  const runsForRole = useCallback(
+    (role: string) => {
+      const target = role.trim().toLowerCase();
+      return runs.filter((run) => {
+        if (run.plan?.searches?.length) {
+          return run.plan.searches.some((s) => (s.keyword || "").trim().toLowerCase() === target);
+        }
+        return run.message.toLowerCase().includes(target);
+      });
+    },
+    [runs],
+  );
+  const modalRoleRuns = batchesModalRole ? [...runsForRole(batchesModalRole)].reverse() : [];
+  const modalTargetRunId = (modalRoleRuns.find((r) => r.id === modalBatchRunId) ?? modalRoleRuns[0])?.id ?? "";
+  useEffect(() => {
+    if (!batchesModalRole || !modalTargetRunId) {
+      setModalBatchJobs([]);
+      setModalBatchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setModalBatchLoading(true);
+    api(`/discovery/chat/${modalTargetRunId}/events`)
+      .then((detail) => {
+        if (!cancelled) setModalBatchJobs(Array.isArray(detail.jobs) ? detail.jobs : []);
+      })
+      .catch(() => {
+        if (!cancelled) setModalBatchJobs([]);
+      })
+      .finally(() => {
+        if (!cancelled) setModalBatchLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, batchesModalRole, modalTargetRunId]);
+
+  const renderRoleCard = (role: string) => {
+    const isRunning = activeRoleSet.has(role.toLowerCase());
+    const isPinned = pinnedRoles.includes(role);
+    const isDragging = draggedRole === role;
+    return (
+      <div
+        key={role}
+        role="button"
+        tabIndex={0}
+        className={"discovery-job-card intake-job-draggable" + (isDragging ? " is-dragging" : "")}
+        style={{ cursor: "pointer" }}
+        draggable={!savingAuto}
+        onDragStart={(event) => {
+          setDraggedRole(role);
+          event.dataTransfer.setData("text/plain", role);
+          event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragEnd={() => {
+          setDraggedRole(null);
+          setDropZone(null);
+        }}
+        onClick={() => {
+          setModalBatchRunId("");
+          setRoleDrawerTab("batch");
+          setBatchesModalRole(role);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            setModalBatchRunId("");
+            setRoleDrawerTab("batch");
+            setBatchesModalRole(role);
+          }
+        }}
+      >
+        <article className="discovery-horizontal-row">
+          <div className="discovery-row-lead">
+            <div className="discovery-row-main">
+              <div className="discovery-row-title-line">
+                <strong className="discovery-row-title">{role}</strong>
+                {isPinned && (
+                  <span className="rank-pinned-badge" title="Pinned role">
+                    <PushPin size={13} weight="fill" aria-label="Pinned" />
+                  </span>
+                )}
+                {isRunning && (
+                  <span className="muted" style={{ fontSize: 12, marginLeft: 8 }}>
+                    {active ? "Fetching…" : autoCountdownLabel}
+                  </span>
+                )}
+              </div>
+              <div className="discovery-row-sub">
+                <span>Singapore</span>
+                <span>·</span>
+                <span>Mindcase LinkedIn</span>
+                <span>·</span>
+                <span>24h · Max 10</span>
+              </div>
+            </div>
+          </div>
+          <div className="discovery-row-actions">
+            <button
+              type="button"
+              className={"icon-button" + (isPinned ? " is-active" : "")}
+              aria-pressed={isPinned}
+              aria-label={isPinned ? "Unpin role" : "Pin role"}
+              title={isPinned ? "Unpin role" : "Pin role"}
+              onClick={(event) => {
+                event.stopPropagation();
+                togglePinRole(role);
+              }}
+            >
+              <PushPin size={18} weight={isPinned ? "fill" : "regular"} aria-hidden="true" />
+            </button>
+          </div>
+        </article>
+      </div>
+    );
   };
 
 
@@ -565,160 +832,129 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
   const activitySummary = deriveProviderActivity(current, events, runRequests);
   return (
     <div className="discovery-chat-page">
-      {!mode ? (
-        <>
-        <div className="discovery-mode-grid" role="group" aria-label="Job discovery options">
-          {discoveryModes.map(({ id, label, description, icon: Icon }) => (
+      <div style={{ display: "flex", justifyContent: "flex-start" }}>
+        <div className="candidate-source-tabs" role="tablist" aria-label="Search mode">
+          {(["auto", "chat"] as const).map((id) => (
             <button
               key={id}
-              ref={(button) => { if (button) modeButtons.current[id] = button; }}
               type="button"
-              className="discovery-mode-card"
+              role="tab"
+              aria-selected={effectiveMode === id}
+              className={effectiveMode === id ? "is-active" : ""}
               onClick={() => setMode(id)}
             >
-              <span className="discovery-mode-card-top">
-                <Icon size={28} aria-hidden="true" />
-                <ArrowRight size={20} aria-hidden="true" />
-              </span>
-              <strong>{label}</strong>
-              <span>{description}</span>
+              {id === "auto" ? "Auto" : "Chat"}
             </button>
           ))}
         </div>
-        <RecentFetchedJobs api={api} records={records} onResults={onResults} />
-        </>
-      ) : (
-      <>
-      <section ref={heading} tabIndex={-1} className="discovery-conversation" aria-label="Discovery workspace">
-        {mode !== "auto" && (
-          <div className="discovery-conversation-header">
-            <div className="discovery-conversation-actions">
-              {mode === "chat" && runs.length > 1 && (
-                <button
-                  type="button"
-                  className={"discovery-header-icon-btn" + (expanded ? " is-active" : "")}
-                  aria-label={expanded ? "Show latest exchange" : "Show conversation history"}
-                  title={expanded ? "Show latest exchange" : "Show conversation history"}
-                  aria-expanded={expanded}
-                  aria-controls="discovery-transcript"
-                  onClick={() => setExpanded((value) => !value)}
-                >
-                  <ClockCounterClockwise size={18} aria-hidden="true" />
-                </button>
-              )}
-              {mode === "preloaded" && (
-                <button
-                  type="button"
-                  className={"discovery-header-icon-btn" + (editingPrompts ? " is-active" : "")}
-                  aria-label={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
-                  title={editingPrompts ? "Close suggestion editor" : "Edit saved suggestions"}
-                  aria-expanded={editingPrompts}
-                  onClick={() => {
-                    if (editingPrompts) {
-                      setEditingPrompts(false);
-                    } else {
-                      setPromptDrafts([...prompts]);
-                      setEditingPrompts(true);
-                    }
-                  }}
-                >
-                  <PencilSimple size={18} aria-hidden="true" />
-                </button>
-              )}
-              <button
-                type="button"
-                className="discovery-header-icon-btn"
-                aria-label="Back to options"
-                title="Back to options"
-                onClick={() => { setError(""); setEditingPrompts(false); if (onBack) onBack(); else setMode(null); }}
+      </div>
+      {effectiveMode === "auto" && (
+        <>
+          {autoError && <p className="discovery-auto-error" role="status">{autoError}</p>}
+          <section
+            className={"intake-stage-section" + (dropZone === "progress" ? " is-drop-target" : "")}
+            aria-label="In progress"
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              if (dropZone !== "progress") setDropZone("progress");
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+                setDropZone(null);
+              }
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const droppedRole = event.dataTransfer.getData("text/plain") || draggedRole;
+              setDropZone(null);
+              setDraggedRole(null);
+              if (droppedRole && !activeRoleSet.has(droppedRole.toLowerCase())) {
+                void updateAutoRoles([...autoRoles, droppedRole]);
+              }
+            }}
+          >
+            <div className="intake-stage-header">
+              <h2>In Progress</h2>
+              <span className="muted">{inProgressRoles.length}</span>
+            </div>
+            {inProgressRoles.length === 0 ? (
+              <div className="intake-drop-placeholder">
+                <p className="muted">Drag a job role here from In Ready to start running vacancy fetch API requests.</p>
+              </div>
+            ) : (
+              <div className="discovery-horizontal-list">
+                {inProgressRoles.map(renderRoleCard)}
+              </div>
+            )}
+          </section>
+
+          <hr className="intake-section-divider" />
+
+          <section
+            className={"intake-stage-section" + (dropZone === "ready" ? " is-drop-target" : "")}
+            aria-label="In ready"
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              if (dropZone !== "ready") setDropZone("ready");
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+                setDropZone(null);
+              }
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const droppedRole = event.dataTransfer.getData("text/plain") || draggedRole;
+              setDropZone(null);
+              setDraggedRole(null);
+              if (droppedRole && activeRoleSet.has(droppedRole.toLowerCase())) {
+                void updateAutoRoles(autoRoles.filter((r) => r.toLowerCase() !== droppedRole.toLowerCase()));
+              }
+            }}
+          >
+            <div className="intake-stage-header" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <h2>In Ready</h2>
+                <span className="muted">{inReadyRoles.length}</span>
+              </div>
+              <form
+                style={{ display: "flex", alignItems: "center", gap: 6 }}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  addCustomRole(newRoleInput);
+                }}
               >
-                <ArrowLeft size={18} aria-hidden="true" />
-              </button>
+                <input
+                  type="text"
+                  value={newRoleInput}
+                  onChange={(event) => setNewRoleInput(event.target.value)}
+                  placeholder="Add job role…"
+                  aria-label="Add job role"
+                  style={{ height: 32, minWidth: 180, fontSize: 13 }}
+                />
+                <button type="submit" className="secondary job-row-action" disabled={!newRoleInput.trim()}>
+                  <Plus size={14} aria-hidden="true" />
+                  <span>Add</span>
+                </button>
+              </form>
             </div>
-          </div>
-        )}
-        {mode === "auto" && (
-          <div className="discovery-auto-panel">
-            <button
-              type="button"
-              className="discovery-auto-back-btn discovery-header-icon-btn"
-              aria-label="Back to options"
-              title="Back to options"
-              onClick={() => { setError(""); setEditingPrompts(false); if (onBack) onBack(); else setMode(null); }}
-            >
-              <ArrowLeft size={18} aria-hidden="true" />
-            </button>
-            <div className="discovery-auto-flow-wrap">
-              <ol className={"discovery-auto-steps" + (auto ? " is-enabled" : "")} aria-label="Automatic job search workflow">
-                {[
-                  {
-                    title: "Every 10 min",
-                    detail: "Queues search if idle",
-                    state: active ? "done" : auto ? "active" : "idle",
-                  },
-                  {
-                    title: "Plan search",
-                    detail: "Up to 10 SG jobs",
-                    state: active
-                      ? deriveSearchSteps(active, current?.id === active.id ? events : [])[0].state
-                      : auto
-                        ? "ready"
-                        : "idle",
-                  },
-                  {
-                    title: "Search Mindcase",
-                    detail: "Queries & checks results",
-                    state: active
-                      ? deriveSearchSteps(active, current?.id === active.id ? events : [])[1].state
-                      : auto
-                        ? "ready"
-                        : "idle",
-                  },
-                  {
-                    title: "Save for review",
-                    detail: "Adds to Leads",
-                    state: active
-                      ? deriveSearchSteps(active, current?.id === active.id ? events : [])[2].state
-                      : auto
-                        ? "ready"
-                        : "idle",
-                  },
-                ].map((step, index) => (
-                  <li key={step.title} className={`discovery-auto-step is-${step.state}`}>
-                    <span className="discovery-auto-step-num" aria-hidden="true">
-                      {step.state === "done" ? (
-                        <Check size={12} weight="bold" />
-                      ) : step.state === "active" || step.state === "waiting" ? (
-                        <CircleNotch size={12} className="chat-spinner" />
-                      ) : (
-                        index + 1
-                      )}
-                    </span>
-                    <div className="discovery-auto-step-copy">
-                      <strong>{step.title}</strong>
-                      <span>{step.detail}</span>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-              {autoError && <p className="discovery-auto-error" role="status">{autoError}</p>}
+            <div className="discovery-horizontal-list">
+              {inReadyRoles.map(renderRoleCard)}
             </div>
-            <button
-              type="button"
-              className={"discovery-auto-toggle" + (auto ? " enabled" : "")}
-              role="switch"
-              aria-checked={auto}
-              aria-label="Automatic job search"
-              disabled={!loaded || savingAuto}
-              onClick={() => void toggleAuto()}
-            >
-              <span className="discovery-auto-track" aria-hidden="true"><span /></span>
-              <span>{loaded ? (auto ? "Auto On" : "Auto Off") : "Loading…"}</span>
-            </button>
-          </div>
-        )}
-        {mode === "chat" && <div id="discovery-transcript" className={"discovery-transcript" + (expanded ? " expanded" : "")} aria-label="Search conversation">
-          {(expanded ? runs : runs.slice(-1)).map((run) => {
+          </section>
+        </>
+      )}
+      {effectiveMode === "chat" && (
+      <section
+        ref={heading}
+        tabIndex={-1}
+        className="discovery-conversation is-chat-mode"
+        aria-label="Discovery workspace"
+      >
+        {mode === "chat" && <div id="discovery-transcript" className="discovery-transcript expanded" aria-label="Search conversation">
+          {runs.map((run) => {
             const isCurrentRun = current?.id === run.id;
             const runEvents = isCurrentRun ? events : [];
             const activeJobs = isCurrentRun ? runJobs : [];
@@ -901,15 +1137,11 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
             search.
           </p>
         )}
-        {mode === "preloaded" && <section className="saved-search-prompts" aria-label="Saved search suggestions">
-          {editingPrompts ? <div className="suggestion-editor">
-            {promptDrafts.map((prompt, index) => <div key={index}><label>Suggestion {index + 1}<textarea rows={2} maxLength={1200} value={prompt} onChange={e => setPromptDrafts(rows => rows.map((row, i) => i === index ? e.target.value : row))} /></label><button type="button" className="secondary" onClick={() => setPromptDrafts(rows => rows.filter((_, i) => i !== index))}>Remove suggestion {index + 1}</button></div>)}
-            <div className="discovery-header-controls"><button type="button" className="secondary" disabled={promptDrafts.length >= 30} onClick={() => setPromptDrafts(rows => [...rows, ""])}>Add suggestion</button><button type="button" className="secondary" onClick={() => { const next = promptDrafts.map(p => p.trim()).filter(Boolean); try { localStorage.setItem(promptStorageKey, JSON.stringify(next)); setPrompts(next); setEditingPrompts(false); } catch { setError("Suggestions could not be saved in this browser."); } }}>Save suggestions</button><button type="button" className="secondary" onClick={() => setEditingPrompts(false)}>Cancel</button></div>
-            <p className="muted">Saved in this browser.</p>
-          </div> : <div className="discovery-chat-examples">{prompts.map((prompt, index) => <button type="button" className="secondary" key={index} onClick={() => { setMessage(prompt); setMode("chat"); }}>{prompt}</button>)}{!prompts.length && <p>No suggestions yet. Choose Edit suggestions to add one.</p>}</div>}
-        </section>}
+      </section>
+      )}
 
-        {mode === "chat" && <form
+      {effectiveMode === "chat" && (
+        <form
           className="discovery-composer"
           onSubmit={(e) => {
             e.preventDefault();
@@ -971,169 +1203,192 @@ export function DiscoveryChat({ api, saved, records, onResults, initialMode = nu
               </button>
             )}
           </div>
-        </form>}
-      </section>
-
-      {runs.length > 0 && (() => {
-        const batchRows = activeBatchRun
-          ? compactJobsForRun(activeBatchRun, activeBatchRun.id === current?.id ? runJobs : batchJobs)
-          : [];
-        const newestFirstRuns = [...runs].reverse();
-        return (
-          <details className="discovery-api-section" aria-labelledby="fetch-batch-title">
-            <summary className="discovery-api-heading">
-              <span className="discovery-api-title-btn">
-                <h2 id="fetch-batch-title">Batch</h2>
-                <CaretDown size={18} className="discovery-api-arrow" aria-hidden="true" />
-              </span>
-              <span className="intake-batch-controls" onClick={(e) => e.stopPropagation()}>
-                <select
-                  className="intake-batch-select"
-                  aria-label="Select batch"
-                  value={activeBatchRun?.id ?? ""}
-                  onChange={(e) => setSelectedBatchId(e.target.value)}
-                >
-                  {newestFirstRuns.map((run, index) => {
-                    const batchNumber = newestFirstRuns.length - index;
-                    const dateLabel = run.created_at
-                      ? new Date(run.created_at).toLocaleDateString()
-                      : "";
-                    return (
-                      <option key={run.id} value={run.id}>
-                        Batch {batchNumber}{dateLabel ? ` · ${dateLabel}` : ""}
-                      </option>
-                    );
-                  })}
-                </select>
-                <span>{batchRows.length} {batchRows.length === 1 ? "job" : "jobs"}</span>
-              </span>
-            </summary>
-            {batchRows.length > 0 ? (
-              <ul className="discovery-compact-list" aria-label="Fetched jobs in batch">
-                {batchRows.map((job) => (
-                  <li key={job.id} className="discovery-compact-row">
-                    <div className="discovery-compact-lead">
-                      <EmployerAvatar
-                        company={job.company}
-                        logoUrl={job.logoUrl}
-                        size={68}
-                      />
-                      <div className="discovery-compact-copy">
-                        <strong>{job.title}</strong>
-                        <small>
-                          {[job.company, job.location, job.salary]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </small>
-                      </div>
-                    </div>
-                    <div className="discovery-compact-tags">
-                      {job.employmentType && (
-                        <span className="discovery-compact-pill">
-                          {job.employmentType}
-                        </span>
-                      )}
-                      <span className="discovery-compact-source">
-                        {job.source.toLowerCase() === "linkedin" && (
-                          <LinkedInIcon size={13} />
-                        )}
-                        {formatSourceLabel(job.source, job.provider)}
-                      </span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">No jobs saved in this batch.</p>
-            )}
-          </details>
-        );
-      })()}
-
-      <details
-        className="discovery-api-section"
-        aria-labelledby="api-console-title"
-        open
-      >
-        <summary className="discovery-api-heading">
-          <span className="discovery-api-title-btn">
-            <h2 id="api-console-title">API activity</h2>
-            <CaretDown size={18} className="discovery-api-arrow" aria-hidden="true" />
-          </span>
-          <span>
-            {capabilities.filter((c) => c.ready).length} job source
-            {capabilities.filter((c) => c.ready).length === 1 ? "" : "s"} ready
-          </span>
-        </summary>
-        <div className="discovery-console-grid">
-          {providers.map((provider) => {
-            const entries = events.filter((e) => e.provider === provider);
-            const last = entries.at(-1);
-            let reqSeen = 0;
-            return (
-              <section
-                key={provider}
-                className={"discovery-terminal" + (provider === "system" ? " discovery-worker-terminal" : "")}
-                aria-label={`${names[provider] || provider} API console`}
-              >
-                <header>
-                  <div>
-                    <span className="discovery-terminal-dots" aria-hidden="true">
-                      <span className="discovery-terminal-dot is-red" />
-                      <span className="discovery-terminal-dot is-yellow" />
-                      <span className="discovery-terminal-dot is-green" />
-                    </span>
-                    <h3>{names[provider] || provider}</h3>
-                  </div>
-                  <span>
-                    {last?.kind === "error"
-                      ? "Error"
-                      : entries.length
-                        ? "Request activity"
-                        : "Waiting"}
-                  </span>
-                </header>
-                <div className="discovery-terminal-body">
-                  {!entries.length ? (
-                    <p className="terminal-empty">
-                      {current
-                        ? "No API request recorded yet."
-                        : "Requests will appear when you start a search."}
-                    </p>
-                  ) : (
-                    entries.map((entry) => {
-                      const isReq = entry.kind === "request" && provider !== "gemini" && provider !== "system";
-                      const reqKind = isReq
-                        ? isResultCheckEvent(entry, reqSeen++)
-                          ? "Result check"
-                          : "New search"
-                        : null;
-                      return (
-                        <div
-                          key={entry.id}
-                          className={`terminal-entry ${entry.kind}`}
-                        >
-                          <div className="terminal-entry-line">
-                            <time dateTime={entry.created_at}>
-                              {new Date(entry.created_at).toLocaleTimeString()}
-                            </time>
-                            <strong>{entry.kind.toUpperCase()}</strong>
-                            {reqKind && <span className="terminal-op-tag">{reqKind}</span>}
-                            {entry.kind === "response" && <span>Preview</span>}
-                          </div>
-                          <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </section>
-            );
-          })}
-        </div>
-      </details>
-      </>
+        </form>
       )}
+
+      {batchesModalRole && typeof document !== "undefined" && createPortal((() => {
+        const roleRuns = [...runsForRole(batchesModalRole)].reverse();
+        const activeRoleRun = roleRuns.find((r) => r.id === modalBatchRunId) ?? roleRuns[0];
+        const batchRows = activeRoleRun ? compactJobsForRun(activeRoleRun, modalBatchJobs) : [];
+        const lastPostedMindcaseReq = [...events]
+          .reverse()
+          .find(
+            (ev) =>
+              ev.provider === "mindcase" &&
+              ev.kind === "request" &&
+              String(ev.payload?.method || "").toUpperCase() === "POST" &&
+              ev.payload?.url,
+          );
+        const lastMindcaseResult = [...events]
+          .reverse()
+          .find((ev) => ev.provider === "mindcase" && ev.kind === "result");
+        const configuredAutoSchema = {
+          url: "https://api.mindcase.co/v1/data/linkedin/jobs/run",
+          method: "POST",
+          body: {
+            params: {
+              jobTitles: batchesModalRole,
+              locations: "Singapore",
+              maxResults: 10,
+              postedLimit: "24h",
+            },
+          },
+        };
+        return (
+          <div className="modal-backdrop" role="presentation" onClick={() => setBatchesModalRole(null)}>
+            <section
+              className="modal job-details-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${batchesModalRole} details`}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="modal-header">
+                <div>
+                  <h2>{batchesModalRole}</h2>
+                  <div className="candidate-source-tabs" role="tablist" aria-label="Role drawer view" style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={roleDrawerTab === "batch"}
+                      className={roleDrawerTab === "batch" ? "is-active" : ""}
+                      onClick={() => setRoleDrawerTab("batch")}
+                    >
+                      Batch{activeRoleRun ? ` (${batchRows.length})` : ""}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={roleDrawerTab === "schema"}
+                      className={roleDrawerTab === "schema" ? "is-active" : ""}
+                      onClick={() => setRoleDrawerTab("schema")}
+                    >
+                      Schema
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {roleDrawerTab === "batch" && roleRuns.length > 0 && (
+                    <select
+                      className="intake-batch-select"
+                      aria-label="Select batch"
+                      value={activeRoleRun?.id ?? ""}
+                      onChange={(e) => setModalBatchRunId(e.target.value)}
+                    >
+                      {roleRuns.map((run, index) => {
+                        const batchNumber = roleRuns.length - index;
+                        const dateLabel = run.created_at
+                          ? new Date(run.created_at).toLocaleDateString()
+                          : "";
+                        return (
+                          <option key={run.id} value={run.id}>
+                            Batch {batchNumber}{dateLabel ? ` · ${dateLabel}` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Close role sidebar"
+                    onClick={() => setBatchesModalRole(null)}
+                  >
+                    <X size={18} aria-hidden="true" />
+                  </button>
+                </div>
+              </header>
+              <div className="modal-body">
+                {roleDrawerTab === "schema" ? (
+                  <div style={{ display: "grid", gap: 18, alignContent: "start" }}>
+                    <div>
+                      <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Auto Fetch Schema (Configured)</h3>
+                      <pre style={{ margin: 0, padding: 14, borderRadius: 10, background: "#0f172a", color: "#e2e8f0", overflow: "auto", fontSize: 12.5 }}>
+                        {JSON.stringify(configuredAutoSchema, null, 2)}
+                      </pre>
+                    </div>
+                    {lastPostedMindcaseReq?.payload && (
+                      <div>
+                        <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Last Posted Request</h3>
+                        <pre style={{ margin: 0, padding: 14, borderRadius: 10, background: "#0f172a", color: "#e2e8f0", overflow: "auto", fontSize: 12.5 }}>
+                          {JSON.stringify(lastPostedMindcaseReq.payload, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                    {lastMindcaseResult?.payload && (
+                      <div>
+                        <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Last Run Summary &amp; Timing</h3>
+                        <pre style={{ margin: 0, padding: 14, borderRadius: 10, background: "#0f172a", color: "#e2e8f0", overflow: "auto", fontSize: 12.5 }}>
+                          {JSON.stringify(lastMindcaseResult.payload, null, 2)}
+                        </pre>
+                      </div>
+                    )}
+                  </div>
+                ) : modalBatchLoading ? (
+                  <p className="muted">Loading fetched jobs…</p>
+                ) : batchRows.length > 0 ? (
+                  <div className="discovery-horizontal-list" aria-label="Fetched jobs in batch">
+                    {batchRows.map((job) => (
+                      <div key={job.id} className="discovery-job-card">
+                        <article className="discovery-horizontal-row">
+                          <div className="discovery-row-lead">
+                            <EmployerAvatar
+                              company={job.company}
+                              logoUrl={job.logoUrl}
+                              size={68}
+                            />
+                            <div className="discovery-row-main">
+                              <div className="discovery-row-title-line">
+                                <strong className="discovery-row-title">{job.title}</strong>
+                              </div>
+                              <div className="discovery-row-sub">
+                                <strong>{job.company}</strong>
+                                {job.location && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{job.location}</span>
+                                  </>
+                                )}
+                                {job.salary && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{job.salary}</span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="discovery-row-actions">
+                            <JobSourceButton source={job.sourceUrl} />
+                            <RecruiterContactButtons
+                              email={job.contactEmail}
+                              profile={job.contactProfileUrl}
+                              openDraft={false}
+                              onOpen={(medium) => {
+                                if (medium === "email" && job.contactEmail) {
+                                  window.open(`mailto:${job.contactEmail}`, "_blank", "noopener,noreferrer");
+                                } else if (job.contactProfileUrl) {
+                                  window.open(job.contactProfileUrl, "_blank", "noopener,noreferrer");
+                                }
+                              }}
+                            />
+                          </div>
+                        </article>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted">
+                    {roleRuns.length === 0
+                      ? `No fetch batches yet for ${batchesModalRole}. Drag this role to In Progress to start fetching.`
+                      : "No jobs saved in this batch."}
+                  </p>
+                )}
+              </div>
+            </section>
+          </div>
+        );
+      })(), document.body)}
     </div>
   );
 }

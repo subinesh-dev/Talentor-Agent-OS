@@ -127,15 +127,65 @@ export async function addSource(
 }
 
 // One claimed board per tick, fixed endpoint allowlist, no model calls or executable source instructions.
+async function runMindcaseProfileLookup(
+  key: string,
+  endpoint: string,
+  params: Record<string, unknown>,
+  logEvent: (kind: "request" | "response", payload: Record<string, unknown>) => Promise<void>,
+) {
+  const body = { params };
+  await logEvent("request", { url: endpoint, method: "POST", body });
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${key}`,
+      "Idempotency-Key": randomUUID(),
+    },
+    signal: AbortSignal.timeout(20000),
+    redirect: "error",
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const errText = await response.text().catch(() => "");
+    await logEvent("response", { url: endpoint, httpStatus: response.status, error: errText.slice(0, 300) });
+    return [];
+  }
+  let payload = (await response.json()) as {
+    job_id?: string;
+    status?: string;
+    data?: unknown[];
+  };
+  for (let attempt = 0; attempt < 8 && (payload.status === "running" || payload.status === "queued") && payload.job_id; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const pollUrl = `https://api.mindcase.co/v1/jobs/${encodeURIComponent(payload.job_id)}/results`;
+    const pollResp = await fetch(pollUrl, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(15000),
+      redirect: "error",
+    });
+    if (!pollResp.ok) break;
+    payload = (await pollResp.json()) as typeof payload;
+  }
+  const rows = Array.isArray(payload.data) ? payload.data : [];
+  await logEvent("response", {
+    job_id: payload.job_id ?? null,
+    status: payload.status ?? null,
+    row_count: rows.length,
+  });
+  return rows;
+}
+
 async function enrichMindcaseRecruiterPhones(
   db: Database,
   staged: Array<{ proposalId: string; profileUrl: string }>,
   chatRunId?: string,
 ) {
   const key = process.env.MINDCASE_API_KEY?.trim();
-  if (!key || !staged.length) return;
+  if (!key || !staged.length) return { checked: 0, emailsFound: 0, phonesFound: 0 };
   const linkedinUrls = Array.from(new Set(staged.map((item) => item.profileUrl))).slice(0, 25);
-  if (!linkedinUrls.length) return;
+  if (!linkedinUrls.length) return { checked: 0, emailsFound: 0, phonesFound: 0 };
   const logEvent = async (kind: "request" | "response", payload: Record<string, unknown>) => {
     if (!chatRunId) return;
     await db
@@ -146,46 +196,31 @@ async function enrichMindcaseRecruiterPhones(
       .catch(() => {});
   };
   try {
-    const endpoint = "https://api.mindcase.co/v1/data/people/phone-lookup/run?wait=true&wait_timeout=15";
-    const body = { params: { linkedinUrls } };
-    await logEvent("request", { url: endpoint, method: "POST", body });
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": key,
-        "Idempotency-Key": randomUUID(),
-      },
-      signal: AbortSignal.timeout(20000),
-      redirect: "error",
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) return;
-    let payload = (await response.json()) as {
-      job_id?: string;
-      status?: string;
-      data?: unknown[];
-    };
-    for (let attempt = 0; attempt < 3 && (payload.status === "running" || payload.status === "queued") && payload.job_id; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      const pollUrl = `https://api.mindcase.co/v1/jobs/${encodeURIComponent(payload.job_id)}/results`;
-      const pollResp = await fetch(pollUrl, {
-        method: "GET",
-        headers: { "x-api-key": key },
-        signal: AbortSignal.timeout(15000),
-        redirect: "error",
-      });
-      if (!pollResp.ok) break;
-      payload = (await pollResp.json()) as typeof payload;
+    const emailRows = await runMindcaseProfileLookup(
+      key,
+      "https://api.mindcase.co/v1/data/linkedin/emails/run?wait=true&wait_timeout=15",
+      { urls: linkedinUrls },
+      logEvent,
+    ).catch(() => []);
+    const emailByUrl = new Map<string, string>();
+    for (const raw of emailRows) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as Record<string, unknown>;
+      const url = normalizeLinkedInProfileUrl(item.profileUrl ?? item.url);
+      const email = typeof item.email === "string" ? item.email.trim() : "";
+      if (url && email && !emailByUrl.has(url)) emailByUrl.set(url, email);
     }
-    const rows = Array.isArray(payload.data) ? payload.data : [];
-    await logEvent("response", {
-      job_id: payload.job_id ?? null,
-      status: payload.status ?? null,
-      row_count: rows.length,
-    });
+    const remainingUrlsForPhone = linkedinUrls.filter((url) => !emailByUrl.has(url));
+    const phoneRows = remainingUrlsForPhone.length
+      ? await runMindcaseProfileLookup(
+          key,
+          "https://api.mindcase.co/v1/data/people/phone-lookup/run?wait=true&wait_timeout=15",
+          { linkedinUrls: remainingUrlsForPhone },
+          logEvent,
+        ).catch(() => [])
+      : [];
     const phoneByUrl = new Map<string, { phone: string; phoneType?: string }>();
-    for (const raw of rows) {
+    for (const raw of phoneRows) {
       if (!raw || typeof raw !== "object") continue;
       const item = raw as Record<string, unknown>;
       const url = normalizeLinkedInProfileUrl(item.profileUrl);
@@ -199,13 +234,17 @@ async function enrichMindcaseRecruiterPhones(
         });
       }
     }
-    if (!phoneByUrl.size) return;
+    if (!emailByUrl.size && !phoneByUrl.size) {
+      return { checked: linkedinUrls.length, emailsFound: 0, phonesFound: 0 };
+    }
     for (const { proposalId, profileUrl } of staged) {
-      const found = phoneByUrl.get(profileUrl);
-      if (!found) continue;
+      const foundEmail = emailByUrl.get(profileUrl);
+      const foundPhone = phoneByUrl.get(profileUrl);
+      if (!foundEmail && !foundPhone) continue;
       const patch = JSON.stringify({
-        contactPhone: found.phone,
-        ...(found.phoneType ? { contactPhoneType: found.phoneType } : {}),
+        ...(foundEmail ? { contactEmail: foundEmail } : {}),
+        ...(foundPhone ? { contactPhone: foundPhone.phone } : {}),
+        ...(foundPhone?.phoneType ? { contactPhoneType: foundPhone.phoneType } : {}),
       });
       await db.query(
         "UPDATE discovery_proposals SET data = data || $2::jsonb WHERE id=$1",
@@ -216,8 +255,14 @@ async function enrichMindcaseRecruiterPhones(
         [proposalId, patch],
       );
     }
+    return {
+      checked: linkedinUrls.length,
+      emailsFound: emailByUrl.size,
+      phonesFound: phoneByUrl.size,
+    };
   } catch {
-    // Keep staged job leads intact if recruiter phone lookup fails.
+    // Keep staged job leads intact if recruiter contact lookup fails.
+    return { checked: linkedinUrls.length, emailsFound: 0, phonesFound: 0 };
   }
 }
 
@@ -392,7 +437,7 @@ export async function discoveryTick(
 
     let mindcaseRun: MindcaseRun | undefined;
     if (source.provider === "mindcase") {
-      const params = { jobTitles: source.search_keyword || source.board.replaceAll("-", " "), locations: source.provider_config?.location || "Singapore", maxResults: maxJobs, postedLimit: source.publication_window_days <= 7 ? "week" : "month" };
+      const params = { jobTitles: source.search_keyword || source.board.replaceAll("-", " "), locations: source.provider_config?.location || "Singapore", maxResults: maxJobs, postedLimit: source.publication_window_days <= 2 ? "24h" : source.publication_window_days <= 7 ? "week" : "month" };
       const saved = (await db.query(`INSERT INTO mindcase_runs(source_id,idempotency_key,params) VALUES($1,$2,$3)
         ON CONFLICT(source_id) DO UPDATE SET idempotency_key=EXCLUDED.idempotency_key,remote_job_id=NULL,params=EXCLUDED.params,state='pending',created_at=now(),updated_at=now()
         WHERE mindcase_runs.state<>'pending' RETURNING *`, [source.id, randomUUID(), JSON.stringify(params)])).rows[0]
@@ -501,7 +546,7 @@ export async function discoveryTick(
             await materializeJobLeads(tx, r.rows[0].id);
             staged++;
             const profileUrl = normalizeLinkedInProfileUrl(job.contactProfileUrl);
-            if (profileUrl && !job.contactPhone) {
+            if (profileUrl && !job.contactEmail?.trim() && !job.contactPhone?.trim()) {
               stagedWithProfile.push({ proposalId: r.rows[0].id, profileUrl });
             }
           } else duplicates++;
@@ -886,6 +931,39 @@ export function discoveryRoutes(app: Express, db: Database) {
       )
     ).rows;
     res.json({ actions: rows });
+  });
+
+  app.post("/api/discovery/leads/lookup-emails", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const body = z
+      .object({ proposalId: z.string().trim().min(1).optional() })
+      .strict()
+      .parse(req.body ?? {});
+    const rows = (
+      await db.query<{ id: string; profile_url: string | null }>(
+        `SELECT id, data->>'contactProfileUrl' AS profile_url
+         FROM discovery_proposals
+         WHERE status = 'pending'
+           AND COALESCE(NULLIF(TRIM(data->>'contactEmail'), ''), '') = ''
+           AND COALESCE(NULLIF(TRIM(data->>'contactProfileUrl'), ''), '') <> ''
+           ${body.proposalId ? "AND id = $1" : ""}
+         ORDER BY retrieved_at DESC
+         LIMIT 25`,
+        body.proposalId ? [body.proposalId] : [],
+      )
+    ).rows;
+    const targets = rows
+      .map((row) => ({
+        proposalId: row.id,
+        profileUrl: normalizeLinkedInProfileUrl(row.profile_url),
+      }))
+      .filter((row): row is { proposalId: string; profileUrl: string } => Boolean(row.profileUrl));
+    if (!targets.length) {
+      return res.json({ checked: 0, emailsFound: 0, phonesFound: 0 });
+    }
+    const summary = await enrichMindcaseRecruiterPhones(db, targets);
+    await audit(db, res.locals.user.id, "discovery.leads.lookup_emails", "discovery", body.proposalId ?? "bulk");
+    res.json(summary);
   });
 
   app.post("/api/discovery/proposals/:id/mantiks-contact", async (req, res) => {

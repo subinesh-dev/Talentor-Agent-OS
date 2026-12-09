@@ -9,6 +9,7 @@ export type JobScorecard = {
   revision: number;
   criteria: { mustHaves: string[]; niceToHaves: string[] };
   origin: "job" | "recruiter";
+  created_at?: string;
 };
 
 function formatCriteriaPhrase(items: string[], limit = 3) {
@@ -67,6 +68,7 @@ export function JobRequirementsPanel({
   targetingBar,
   searchFocus = "",
   showSearchSummary = true,
+  hideMeta = false,
 }: {
   job: Job;
   jobId: string;
@@ -76,6 +78,7 @@ export function JobRequirementsPanel({
   targetingBar?: ReactNode;
   searchFocus?: string;
   showSearchSummary?: boolean;
+  hideMeta?: boolean;
 }) {
   const [editing, setEditing] = useState<{
     bucket: "mustHaves" | "niceToHaves";
@@ -223,9 +226,11 @@ export function JobRequirementsPanel({
       <div className="agent-req-toolbar">
         <div className="agent-req-toolbar-info">
           {title && <h3 className="rank-search-criteria-title">{title}</h3>}
-          <p className="muted">
-            {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
-          </p>
+          {!hideMeta && (
+            <p className="muted">
+              {scorecard.revision > 0 ? `Revision ${scorecard.revision} · ${scorecard.origin === "recruiter" ? "Recruiter edited" : "From job description"}` : "Draft scorecard"}
+            </p>
+          )}
         </div>
         <button
           type="button"

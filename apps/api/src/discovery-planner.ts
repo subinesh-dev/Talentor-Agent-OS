@@ -22,7 +22,7 @@ export const searchSchema = z
     maxJobs: z.number().int().min(1).max(50),
     companyDomain: z.string().max(180),
     searchId: z.string().max(32),
-    windowDays: z.union([z.literal(7), z.literal(30)]),
+    windowDays: z.union([z.literal(1), z.literal(2), z.literal(7), z.literal(30)]),
   })
   .strict();
 export const planSchema = z
@@ -165,7 +165,7 @@ export async function planDiscoveryWithGemini(
     systemInstruction: {
       parts: [
         {
-          text: `Interpret public job searches as bounded structured JSON. Only provider mindcase is available. The current message overrides previous search instructions, including titles, sources, and counts. Choose source from linkedin, indeed, glassdoor, naukri, greenhouse, wellfound, internshala, upwork. Preserve explicitly requested sources; defaults to linkedin if unspecified.${retryUnavailable ? " When the user gives a separate count for each of several job titles, make one distinct search per title with its own count in the requested order." : ""} For all sources allocate the requested TOTAL count across feasible sources, never exceed it. Naukri minimum50, Upwork minimum5; exclude them when count insufficient and explain. Greenhouse requires employer board supplied by user; never invent it. Other sources board empty. maxJobs total <=50. location must include Singapore. companyDomain and searchId empty. windowDays 7 or30. Recruiter/contact fields are optional provider facts, never guaranteed. If impossible or missing required board, clarification true and no searches. No contacts or confidential data accepted. Capabilities: ${JSON.stringify(capabilities)}`,
+          text: `Interpret public job searches as bounded structured JSON. Only provider mindcase is available. The current message overrides previous search instructions, including titles, sources, and counts. Choose source from linkedin, indeed, glassdoor, naukri, greenhouse, wellfound, internshala, upwork. Preserve explicitly requested sources; defaults to linkedin if unspecified.${retryUnavailable ? " When the user gives a separate count for each of several job titles, make one distinct search per title with its own count in the requested order." : ""} For all sources allocate the requested TOTAL count across feasible sources, never exceed it. Naukri minimum50, Upwork minimum5; exclude them when count insufficient and explain. Greenhouse requires employer board supplied by user; never invent it. Other sources board empty. maxJobs total <=50. location must include Singapore. companyDomain and searchId empty. windowDays 1, 2, 7 or 30 (use 2 when today or yesterday or last 2 days is requested). Recruiter/contact fields are optional provider facts, never guaranteed. If impossible or missing required board, clarification true and no searches. No contacts or confidential data accepted. Capabilities: ${JSON.stringify(capabilities)}`,
         },
       ],
     },

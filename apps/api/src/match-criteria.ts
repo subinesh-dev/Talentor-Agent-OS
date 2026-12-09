@@ -81,7 +81,7 @@ async function requestGemini(instruction: string, payload: Record<string, unknow
   const key = process.env.GEMINI_API_KEY?.trim();
   if (!key) throw revisionError("Gemini is not configured for dev.", 503);
   const primaryModel = process.env.GEMINI_MODEL || config.model;
-  const fallbackModel = "gemini-2.5-flash";
+  const fallbackModel = "gemini-3.5-flash-lite";
   const requestBody = JSON.stringify({
     systemInstruction: { parts: [{ text: instruction }] },
     contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],

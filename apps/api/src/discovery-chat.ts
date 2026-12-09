@@ -7,6 +7,7 @@ import { audit, type Database } from "./db.js";
 import { requireRole } from "./auth.js";
 import { agentServerEnabled, config } from "./config.js";
 import { discoveryTick } from "./discovery.js";
+import { tickDiscoveryAuto } from "./discovery-auto.js";
 import { fetchPublicBoard, type Input } from "./sources.js";
 import { redactDiscovery, type DiscoveryTrace } from "./discovery-transport.js";
 import { hostedDiscoveryConfigured, hostedDiscoveryEnabled } from "./hosted-discovery.js";
@@ -38,10 +39,46 @@ async function event(
     ],
   );
 }
+async function insertPlannedRequests(
+  tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  runId: string,
+  plan: ReturnType<typeof validateSearchPlan>,
+) {
+  if (plan.clarification) return;
+  for (const [position, search] of plan.searches.entries()) {
+    const id = randomUUID(),
+      sourceId = randomUUID();
+    await tx.query(
+      "INSERT INTO discovery_sources(id,provider,board,company_name,enabled,search_mode,search_keyword,company_domain,publication_window_days,provider_config) VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9)",
+      [
+        sourceId,
+        search.provider,
+        `chat-${id}`,
+        `${search.provider} · ${search.keyword}`,
+        search.companyDomain ? "company_jobs" : "broad_jobs",
+        search.keyword,
+        search.companyDomain || null,
+        search.windowDays,
+        JSON.stringify({
+          source: search.source,
+          location: search.location,
+          board: search.board || null,
+          chatRunId: runId,
+        }),
+      ],
+    );
+    await tx.query(
+      "INSERT INTO discovery_chat_requests(id,run_id,position,provider,source_id) VALUES($1,$2,$3,$4,$5)",
+      [id, runId, position, search.provider, sourceId],
+    );
+  }
+}
+
 export async function enqueueDiscoveryChat(
   db: Database,
   input: unknown,
   user: { id: string; role: string },
+  directPlan?: unknown,
 ) {
   requireRole(user.role, ["admin", "recruiter"]);
   const v = z
@@ -53,6 +90,7 @@ export async function enqueueDiscoveryChat(
     .strict()
     .parse(input);
   const message = validateSearchMessage(v.message);
+  const validatedDirectPlan = directPlan ? validateSearchPlan(directPlan, message) : null;
   return db.transaction(async (tx) => {
     const prior = (
       await tx.query(
@@ -88,9 +126,22 @@ export async function enqueueDiscoveryChat(
       throw fail("Previous search was not found", 404);
     const id = randomUUID();
     await tx.query(
-      "INSERT INTO discovery_chat_runs(id,actor,client_key,parent_id,message,execution_backend) VALUES($1,$2,$3,$4,$5,$6)",
-      [id, user.id, v.clientKey, v.parentId || null, message,cloudQueueEnabled()?"vercel_queue":"local_worker"],
+      "INSERT INTO discovery_chat_runs(id,actor,client_key,parent_id,message,plan,reply,status,execution_backend) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [
+        id,
+        user.id,
+        v.clientKey,
+        v.parentId || null,
+        message,
+        validatedDirectPlan ? JSON.stringify(validatedDirectPlan) : null,
+        validatedDirectPlan ? validatedDirectPlan.reply : null,
+        validatedDirectPlan ? "running" : "queued",
+        cloudQueueEnabled() ? "vercel_queue" : "local_worker",
+      ],
     );
+    if (validatedDirectPlan) {
+      await insertPlannedRequests(tx, id, validatedDirectPlan);
+    }
     await audit(
       tx,
       user.id,
@@ -191,34 +242,7 @@ export async function discoveryChatTick(
             plan.clarification ? "clarification" : "running",
           ],
         );
-        if (!plan.clarification)
-          for (const [position, search] of plan.searches.entries()) {
-            const id = randomUUID(),
-              sourceId = randomUUID();
-            await tx.query(
-              "INSERT INTO discovery_sources(id,provider,board,company_name,enabled,search_mode,search_keyword,company_domain,publication_window_days,provider_config) VALUES($1,$2,$3,$4,true,$5,$6,$7,$8,$9)",
-              [
-                sourceId,
-                search.provider,
-                `chat-${id}`,
-                `${search.provider} · ${search.keyword}`,
-                search.companyDomain ? "company_jobs" : "broad_jobs",
-                search.keyword,
-                search.companyDomain || null,
-                search.windowDays,
-                JSON.stringify({
-                  source: search.source,
-                  location: search.location,
-                  board: search.board || null,
-                  chatRunId: run.id,
-                }),
-              ],
-            );
-            await tx.query(
-              "INSERT INTO discovery_chat_requests(id,run_id,position,provider,source_id) VALUES($1,$2,$3,$4,$5)",
-              [id, run.id, position, search.provider, sourceId],
-            );
-          }
+        await insertPlannedRequests(tx, run.id, plan);
       });
       await event(db, run.id, null, "gemini", "plan", plan);
       run.plan = plan;
@@ -436,6 +460,7 @@ export function startDiscoveryChatWorker(db: Database) {
     if (running) return;
     running = true;
     try {
+      await tickDiscoveryAuto(db).catch(() => {});
       await discoveryChatTick(db);
     } catch {
       console.error(
@@ -453,10 +478,35 @@ export function discoveryChatRoutes(app: Express, db: Database) {
   const access = (role: string) => requireRole(role, ["admin", "recruiter"]);
   app.put("/api/discovery/auto", async (req,res) => {
     access(res.locals.user.role);
-    const {enabled}=z.object({enabled:z.boolean()}).strict().parse(req.body);
-    if (enabled && !cloudQueueEnabled() && !agentServerEnabled()) throw fail("Automatic search requires a hosted worker", 503);
-    await db.query("INSERT INTO discovery_auto(actor,enabled,next_run_at) VALUES($1,$2,now()) ON CONFLICT(actor) DO UPDATE SET enabled=$2,next_run_at=now(),last_error=NULL",[res.locals.user.id,enabled]);
-    res.json({enabled});
+    const parsed=z.object({
+      enabled:z.boolean().optional(),
+      roles:z.array(z.string().trim().min(1).max(120)).max(25).optional(),
+    }).strict().parse(req.body);
+    const localWorkerEnabled = process.env.VERCEL !== "1" && process.env.WORKER_ENABLED !== "false";
+    const existing = (await db.query("SELECT enabled,roles FROM discovery_auto WHERE actor=$1",[res.locals.user.id])).rows[0];
+    const nextRoles = parsed.roles !== undefined
+      ? [...new Set(parsed.roles)]
+      : Array.isArray(existing?.roles) && existing.roles.length > 0
+        ? existing.roles
+        : parsed.enabled ? ["Finance Manager"] : [];
+    const enabled = parsed.enabled !== undefined ? parsed.enabled : nextRoles.length > 0;
+    if (enabled && !cloudQueueEnabled() && !agentServerEnabled() && !localWorkerEnabled) throw fail("Automatic search requires a hosted worker", 503);
+    let saved = (
+      await db.query(
+        "INSERT INTO discovery_auto(actor,enabled,roles,next_run_at) VALUES($1,$2,$3::jsonb,now()) ON CONFLICT(actor) DO UPDATE SET enabled=$2,roles=$3::jsonb,next_run_at=now(),last_error=NULL RETURNING enabled,last_error,next_run_at,roles",
+        [res.locals.user.id, enabled, JSON.stringify(nextRoles)],
+      )
+    ).rows[0];
+    if (enabled && localWorkerEnabled) {
+      await tickDiscoveryAuto(db).catch(() => {});
+      saved = (
+        await db.query(
+          "SELECT enabled,last_error,next_run_at,roles FROM discovery_auto WHERE actor=$1",
+          [res.locals.user.id],
+        )
+      ).rows[0] || saved;
+    }
+    res.json(saved);
   });
   app.get("/api/discovery/chat", async (_req, res) => {
     access(res.locals.user.role);
@@ -468,7 +518,7 @@ export function discoveryChatRoutes(app: Express, db: Database) {
     ).rows.reverse();
     res.json({
       runs,
-      auto: (await db.query("SELECT enabled,last_error FROM discovery_auto WHERE actor=$1",[res.locals.user.id])).rows[0] || {enabled:false},
+      auto: (await db.query("SELECT enabled,last_error,next_run_at,roles FROM discovery_auto WHERE actor=$1",[res.locals.user.id])).rows[0] || {enabled:false,next_run_at:null,roles:[]},
       capabilities: discoveryCapabilities(),
       gemini: {
         configured: hostedDiscoveryEnabled() ? hostedDiscoveryConfigured() : !!process.env.GEMINI_API_KEY,

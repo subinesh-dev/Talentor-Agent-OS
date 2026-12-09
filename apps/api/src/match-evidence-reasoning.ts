@@ -231,7 +231,7 @@ export async function reasonMatchEvidence(
       generationConfig: { temperature: 0, responseMimeType: "application/json", responseJsonSchema: z.toJSONSchema(roleContextSchema), maxOutputTokens: 4096 },
     };
     let response = await callGemini(model, request);
-    if ([400, 404, 503].includes(response.status) && model !== "gemini-2.5-flash") response = await callGemini("gemini-2.5-flash", request);
+    if ([400, 404, 503].includes(response.status) && model !== "gemini-3.5-flash-lite") response = await callGemini("gemini-3.5-flash-lite", request);
     if (!response.ok) throw new Error(`Gemini could not identify the core work (HTTP ${response.status}).`);
     roleContext = roleContextSchema.parse(JSON.parse(await responseText(response)));
   }
@@ -253,8 +253,8 @@ export async function reasonMatchEvidence(
       const call = (name: string) => callGemini(name, request);
       let activeModel = model;
       let response = await call(activeModel);
-      if ([400, 404, 503].includes(response.status) && model !== "gemini-2.5-flash") {
-        activeModel = "gemini-2.5-flash";
+      if ([400, 404, 503].includes(response.status) && model !== "gemini-3.5-flash-lite") {
+        activeModel = "gemini-3.5-flash-lite";
         response = await call(activeModel);
       }
       for (const delay of [700, 1800]) {

@@ -27,8 +27,8 @@ export const reviewDraftRequest = z.discriminatedUnion("operation", [
 
 export async function reviewOutreachJob(db: Database, id: string) {
   const job = (await db.query("SELECT data FROM records WHERE id=$1 AND kind='job'", [id])).rows[0]?.data;
-  if (!job || job.workflowStage !== "verification" || job.removedByRecruiter || job.retiredDiscoveryProvider)
-    throw Object.assign(Error("Job must be in verification"), { status: 409 });
+  if (!job || job.removedByRecruiter || job.retiredDiscoveryProvider)
+    throw Object.assign(Error("Job not found"), { status: 404 });
   if (job.agencyRestrictionStatus === "agency_restricted")
     throw Object.assign(Error("This vacancy restricts agency outreach. Review its evidence first."), { status: 409 });
   return job;

@@ -37,9 +37,12 @@ import {
   GearSix,
   QrCode,
   Palette,
+  PushPin,
+  SlidersHorizontal,
   Sparkle,
   User,
 } from "@phosphor-icons/react";
+import { MasterControlPage } from "./MasterControlPage";
 import "./style.css";
 import "./theme.css";
 import { ThemeControl } from "./theme";
@@ -78,6 +81,7 @@ const workflowInfo = {
   jobs: { label: "Vacancies", summary: "Track discovered jobs, client confirmations, and sourcing activity." },
   match: { label: "Rank", summary: "Review confirmed vacancies, candidates, saved matches, and placements." },
   candidates: { label: "Candidate", summary: "Monitor candidate intake, résumés, and recruitment posts." },
+  pitch: { label: "Pitch", summary: "Manage vacancy and candidate pitches in one place." },
 } as const;
 type Workspace = {
   records: (Row & { id: string; kind: string; data: Row })[];
@@ -330,7 +334,7 @@ function App() {
   const [recordSummaryError, setRecordSummaryError] = useState("");
   const [recordSummaryId, setRecordSummaryId] = useState("");
   const { waStatus, setWaStatus } = useWhatsAppStatus(Boolean(user));
-  const { workflow, page, tab, queueView, office: officeOpen, mode, talentStage, matchJobId: matchEntryJobId } = readWorkspaceRoute(pathname);
+  const { workflow, page, tab, queueView, office: officeOpen, masterControl: masterControlOpen, mode, talentStage, matchJobId: matchEntryJobId } = readWorkspaceRoute(pathname);
   useEffect(() => {
     const restoreRoute = () => setPathname(window.location.pathname);
     window.addEventListener("popstate", restoreRoute);
@@ -351,100 +355,14 @@ function App() {
   }, [workflow, page, tab]);
   const uiThemeGroups = [
     {
-      id: "glass",
-      label: "Glassmorphism",
-      colors: [
-        { id: "aurora", label: "Sky glass", swatch: "#4095bf" },
-        { id: "arctic", label: "Arctic blue", swatch: "#82c4e6" },
-        { id: "azure", label: "Electric azure", swatch: "#2b82e8" },
-        { id: "cobalt", label: "Cobalt navy", swatch: "#2753ab" },
-        { id: "midnight", label: "Midnight steel", swatch: "#2e4569" },
-        { id: "ocean", label: "Ocean teal", swatch: "#2995a3" },
-        { id: "forest", label: "Emerald forest", swatch: "#2a876c" },
-        { id: "indigo", label: "Indigo violet", swatch: "#555bc4" },
-        { id: "plum", label: "Dusk plum", swatch: "#7d4387" },
-        { id: "slate", label: "Classic slate", swatch: "#475569" },
-      ],
-    },
-    {
-      id: "minimal",
-      label: "Crisp Minimal",
-      colors: [
-        { id: "carbon", label: "Carbon Slate", swatch: "#181a1f" },
-        { id: "ivory", label: "Ivory Daylight", swatch: "#f4f4f5" },
-        { id: "graphite", label: "Graphite Indigo", swatch: "#6366f1" },
-        { id: "minimal-emerald", label: "Obsidian Emerald", swatch: "#10b981" },
-        { id: "minimal-amber", label: "Charcoal Amber", swatch: "#f59e0b" },
-        { id: "minimal-rose", label: "Matte Rose", swatch: "#f43f5e" },
-        { id: "minimal-cobalt", label: "Deep Cobalt", swatch: "#3b82f6" },
-        { id: "minimal-teal", label: "Slate Teal", swatch: "#14b8a6" },
-        { id: "minimal-paper", label: "Warm Paper", swatch: "#e7e5e4" },
-        { id: "minimal-ice", label: "Arctic Minimal", swatch: "#e0f2fe" },
-      ],
-    },
-    {
-      id: "clay",
-      label: "Soft Clay",
-      colors: [
-        { id: "clay-charcoal", label: "Matte Charcoal", swatch: "#252a34" },
-        { id: "clay-nordic", label: "Nordic Mist", swatch: "#dfe6f0" },
-        { id: "clay-sand", label: "Warm Sand", swatch: "#e8e0d5" },
-        { id: "clay-sage", label: "Soft Sage", swatch: "#d8e6dc" },
-        { id: "clay-lavender", label: "Cloud Lavender", swatch: "#e4e1f2" },
-        { id: "clay-blush", label: "Porcelain Blush", swatch: "#f3e4e4" },
-        { id: "clay-navy", label: "Deep Navy Clay", swatch: "#1e293b" },
-        { id: "clay-espresso", label: "Espresso Clay", swatch: "#29221e" },
-        { id: "clay-mint", label: "Glacier Mint", swatch: "#d7ebe8" },
-        { id: "clay-slate", label: "Pebble Slate", swatch: "#333945" },
-      ],
-    },
-    {
-      id: "swiss",
-      label: "Swiss Editorial",
-      colors: [
-        { id: "swiss-ink", label: "Monochrome Ink", swatch: "#09090b" },
-        { id: "swiss-paper", label: "Swiss Paper", swatch: "#dc2626" },
-        { id: "swiss-blueprint", label: "Blueprint Cobalt", swatch: "#1d4ed8" },
-        { id: "swiss-vermilion", label: "Vermilion Dark", swatch: "#ef4444" },
-        { id: "swiss-ochre", label: "Bauhaus Ochre", swatch: "#eab308" },
-        { id: "swiss-forest", label: "Grid Forest", swatch: "#14532d" },
-        { id: "swiss-concrete", label: "Concrete Grey", swatch: "#d4d4d8" },
-        { id: "swiss-cobalt-light", label: "Studio Blue", swatch: "#2563eb" },
-        { id: "swiss-plum", label: "Editorial Plum", swatch: "#7e22ce" },
-        { id: "swiss-newsprint", label: "Newsprint Cream", swatch: "#f5f0e6" },
-      ],
-    },
-    {
-      id: "sequoia",
-      label: "macOS Sequoia",
-      colors: [
-        { id: "sequoia-light", label: "Sequoia Light", swatch: "#007aff" },
-        { id: "sequoia-dark", label: "Dark Graphite", swatch: "#1e1e1e" },
-        { id: "sequoia-midnight", label: "Midnight Indigo", swatch: "#5e5ce6" },
-        { id: "sequoia-tahoe", label: "Tahoe Teal", swatch: "#0d9488" },
-        { id: "sequoia-redwood", label: "Redwood Dark", swatch: "#b91c1c" },
-        { id: "sequoia-sonoma", label: "Sonoma Sage", swatch: "#34c759" },
-        { id: "sequoia-sierra", label: "Sierra Sunset", swatch: "#ff9f0a" },
-        { id: "sequoia-starlight", label: "Starlight Cream", swatch: "#f5efe6" },
-        { id: "sequoia-cobalt", label: "Studio Cobalt", swatch: "#2563eb" },
-        { id: "sequoia-plum", label: "Berry Vibrancy", swatch: "#bf5af2" },
-      ],
-    },
-    {
       id: "sketch",
       label: "Mindcase Sketch",
       colors: [
         { id: "sketch-black", label: "Pure Black", swatch: "#000000" },
         { id: "sketch-ink", label: "Sketch Ink", swatch: "#111111" },
-        { id: "sketch-crimson", label: "Sketch Crimson", swatch: "#dc2626" },
         { id: "sketch-cobalt", label: "Sketch Cobalt", swatch: "#2563eb" },
         { id: "sketch-emerald", label: "Sketch Emerald", swatch: "#059669" },
-        { id: "sketch-amber", label: "Sketch Amber", swatch: "#d97706" },
-        { id: "sketch-violet", label: "Sketch Violet", swatch: "#7c3aed" },
         { id: "sketch-teal", label: "Sketch Teal", swatch: "#0d9488" },
-        { id: "sketch-rose", label: "Sketch Rose", swatch: "#e11d48" },
-        { id: "sketch-indigo", label: "Sketch Indigo", swatch: "#4f46e5" },
-        { id: "sketch-slate", label: "Sketch Slate", swatch: "#475569" },
       ],
     },
     {
@@ -455,12 +373,28 @@ function App() {
         { id: "tahoe-alpine", label: "Alpine Mist", swatch: "#14b8a6" },
         { id: "tahoe-obsidian", label: "Obsidian Glass", swatch: "#18181b" },
         { id: "tahoe-cobalt", label: "Tahoe Cobalt", swatch: "#2563eb" },
-        { id: "tahoe-iris", label: "Iris Frost", swatch: "#6366f1" },
-        { id: "tahoe-coral", label: "Sierra Coral", swatch: "#f97316" },
-        { id: "tahoe-rose", label: "Rose Quartz", swatch: "#ec4899" },
         { id: "tahoe-pine", label: "Pine Canopy", swatch: "#10b981" },
-        { id: "tahoe-amber", label: "Golden Hour", swatch: "#eab308" },
-        { id: "tahoe-slate", label: "Glacier Slate", swatch: "#64748b" },
+      ],
+    },
+    {
+      id: "hirepath",
+      label: "HirePath ATS",
+      colors: [
+        { id: "hirepath-olive", label: "Olive Sage", swatch: "#798c51" },
+        { id: "hirepath-pine", label: "Deep Pine", swatch: "#15803d" },
+        { id: "hirepath-slate", label: "Slate Blue", swatch: "#2563eb" },
+        { id: "hirepath-charcoal", label: "Charcoal Ink", swatch: "#18181b" },
+        { id: "hirepath-obsidian", label: "Obsidian Olive", swatch: "#272926" },
+      ],
+    },
+    {
+      id: "formal",
+      label: "Corporate Suite",
+      colors: [
+        { id: "formal-navy", label: "Corporate Navy", swatch: "#1b3a8f" },
+        { id: "formal-royal", label: "Corporate Royal", swatch: "#1d4ed8" },
+        { id: "formal-teal", label: "Corporate Teal", swatch: "#0f766e" },
+        { id: "formal-dark", label: "Corporate Dark", swatch: "#0f172a" },
       ],
     },
   ] as const;
@@ -468,12 +402,12 @@ function App() {
   const [talentTheme, setTalentTheme] = useState(() => {
     try {
       const saved = localStorage.getItem("talentor.talent.theme");
-      return talentThemeIds.includes(saved ?? "") ? saved! : "sequoia-light";
+      return talentThemeIds.includes(saved ?? "") ? saved! : "tahoe-glass";
     } catch {
-      return "sequoia-light";
+      return "tahoe-glass";
     }
   });
-  const activeUiStyle = uiThemeGroups.find((g) => g.colors.some((c) => c.id === talentTheme))?.id ?? "sequoia";
+  const activeUiStyle = uiThemeGroups.find((g) => g.colors.some((c) => c.id === talentTheme))?.id ?? "tahoe";
   const [expandedThemeGroup, setExpandedThemeGroup] = useState<string>(activeUiStyle);
   const [talentThemeOpen, setTalentThemeOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
@@ -610,11 +544,16 @@ function App() {
     const path = workspacePath(workflow, name);
     navigate(name === "Suggested matches" && jobId ? path + "/" + encodeURIComponent(jobId) : path);
   };
-  const chooseWorkflow = (next: Workflow) => navigate(workspacePath(next, "Dashboard"));
+  const chooseWorkflow = (next: Workflow) =>
+    navigate(workspacePath(next, next === "pitch" ? "Vacancy Pitch" : "Dashboard"));
   const isJobStageTab = (name: string) =>
     name === "Discovered jobs" || name === "In verification" || name === "Pending jobs" || name === "Confirmed jobs";
   const navLabel = (name: string) => name.startsWith("Talent ") ? name.slice(7) :
-    workflow === "jobs" && isJobStageTab(name)
+    workflow === "pitch"
+      ? name === "Vacancy Pitch"
+        ? "Pitch"
+        : pageLabel(name)
+      : workflow === "jobs" && isJobStageTab(name)
       ? "Vacancies"
       : workflow === "match"
       ? name === "Confirmed jobs"
@@ -628,8 +567,10 @@ function App() {
     ? [["Dashboard",SquaresFour],["Job Discovery",MagnifyingGlass],["Discovered jobs",Briefcase],["Clients",UsersThree]]
     : workflow === "match"
     ? [["Dashboard",SquaresFour],["Agent’s Match",Robot],["Placements",Briefcase]]
+    : workflow === "pitch"
+    ? [["Dashboard",SquaresFour],["Vacancy Pitch",ArrowUpRight]]
     : [["Dashboard",SquaresFour],["Talent Intake",MagnifyingGlass],["Candidates",UsersThree],["Job posts",FileText]];
-  const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && (tab === name || (workflow === "jobs" && name === "Discovered jobs" && isJobStageTab(tab)))) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
+  const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && (tab === name || (workflow === "jobs" && name === "Discovered jobs" && isJobStageTab(tab)) || (workflow === "pitch" && name === "Vacancy Pitch" && (tab === "Vacancy Pitch" || tab === "Candidate Pitch")))) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
   if (!loading && signInRequired) return <WorkspaceSignIn onSignedIn={connectWorkspace} />;
   if (!loading && error && (!user || (user.role !== "client" && !data))) return <LoadingLanding error message={error} onRetry={connectWorkspace} />;
   if (loading) return <LoadingLanding />;
@@ -658,6 +599,18 @@ function App() {
         if (window.history.state?.fromWorkspace) window.history.back();
         else go("Dashboard");
       }} />
+    </main>;
+  if (masterControlOpen)
+    return <main className="agent-office-page">
+      <MasterControlPage
+        api={api}
+        records={data.records}
+        onNavigate={(path) => navigate(path)}
+        onBack={() => {
+          if (window.history.state?.fromWorkspace) window.history.back();
+          else go("Dashboard");
+        }}
+      />
     </main>;
   const jobs = data.records.filter((r) => r.kind === "job"),
     pending = data.approvals.filter((a) => a.status === "pending");
@@ -766,72 +719,75 @@ function App() {
           </span>
         </a>
         </div>
-        <div className="nav-label">{workflow === "jobs" ? "JOBS" : workflow === "match" ? "MATCH" : "TALENT"}</div>
-        <nav>
-          {workflowNav.map(([name, Icon]) => (
-            <React.Fragment key={name}>
-              {workflow === "match" && name === "Placements" && (
-                <div className="nav-dropdown-group">
-                  <button
-                    type="button"
-                    title="Data"
-                    aria-label="Data"
-                    aria-expanded={matchDataOpen}
-                    className={
-                      "nav-dropdown-toggle" +
-                      (navActive("Confirmed jobs") || navActive("Candidates")
-                        ? " has-active-child"
-                        : "")
-                    }
-                    onClick={() => setMatchDataOpen((open) => !open)}
-                  >
-                    <Database size={21} />
-                    <span>Data</span>
-                    <CaretDown
-                      size={16}
-                      className={"nav-caret" + (matchDataOpen ? " rotated" : "")}
-                    />
-                  </button>
-                  {matchDataOpen && (
-                    <div className="nav-dropdown-items">
-                      {(
-                        [
-                          ["Confirmed jobs", CheckCircle],
-                          ["Candidates", UsersThree],
-                        ] as const
-                      ).map(([subName, SubIcon]) => (
-                        <button
-                          key={subName}
-                          title={navLabel(subName)}
-                          aria-label={navLabel(subName)}
-                          aria-current={navActive(subName) ? "page" : undefined}
-                          className={
-                            "nav-sub-btn" + (navActive(subName) ? " active" : "")
-                          }
-                          onClick={() => go(subName)}
-                        >
-                          <SubIcon size={18} />
-                          <span>{navLabel(subName)}</span>
-                        </button>
-                      ))}
+        {workflowNav.length > 0 && (
+          <>
+            <div className="nav-label">{workflow === "jobs" ? "JOBS" : workflow === "match" ? "MATCH" : workflow === "pitch" ? "PITCH" : "TALENT"}</div>
+            <nav>
+              {workflowNav.map(([name, Icon]) => (
+                <React.Fragment key={name}>
+                  {workflow === "match" && name === "Placements" && (
+                    <div className="nav-dropdown-group">
+                      <button
+                        type="button"
+                        title="Data"
+                        aria-label="Data"
+                        aria-expanded={matchDataOpen}
+                        className={
+                          "nav-dropdown-toggle" +
+                          (navActive("Confirmed jobs") || navActive("Candidates")
+                            ? " has-active-child"
+                            : "")
+                        }
+                        onClick={() => setMatchDataOpen((open) => !open)}
+                      >
+                        <Database size={21} />
+                        <span>Data</span>
+                        <CaretDown
+                          size={16}
+                          className={"nav-caret" + (matchDataOpen ? " rotated" : "")}
+                        />
+                      </button>
+                      {matchDataOpen && (
+                        <div className="nav-dropdown-items">
+                          {(
+                            [
+                              ["Confirmed jobs", CheckCircle],
+                              ["Candidates", UsersThree],
+                            ] as const
+                          ).map(([subName, SubIcon]) => (
+                            <button
+                              key={subName}
+                              title={navLabel(subName)}
+                              aria-label={navLabel(subName)}
+                              aria-current={navActive(subName) ? "page" : undefined}
+                              className={
+                                "nav-sub-btn" + (navActive(subName) ? " active" : "")
+                              }
+                              onClick={() => go(subName)}
+                            >
+                              <SubIcon size={18} />
+                              <span>{navLabel(subName)}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
-              )}
-              <button
-                title={navLabel(name)}
-                aria-label={navLabel(name)}
-                aria-current={navActive(name) ? "page" : undefined}
-                className={navActive(name) ? "active" : ""}
-                onClick={() => go(name)}
-              >
-                <Icon size={21} />
-                <span>{navLabel(name)}</span>
-              </button>
-            </React.Fragment>
-          ))}
-
-        </nav>
+                  <button
+                    title={navLabel(name)}
+                    aria-label={navLabel(name)}
+                    aria-current={navActive(name) ? "page" : undefined}
+                    className={navActive(name) ? "active" : ""}
+                    onClick={() => go(name)}
+                  >
+                    <Icon size={21} />
+                    <span>{navLabel(name)}</span>
+                  </button>
+                </React.Fragment>
+              ))}
+            </nav>
+          </>
+        )}
         <div className="sidebar-bottom">
           <button
             type="button"
@@ -861,11 +817,19 @@ function App() {
                   {page === "Dashboard" ? currentWorkflow.label + " dashboard" : page === "Recruitment" ? (queueView === "records" ? navLabel(tab) : queueView === "tasks" ? "Tasks" : "Reviews") : navLabel(page)}
                 </h1>
                 {page === "Recruitment" && queueView === "records" && workflow === "jobs" && isJobStageTab(tab) && (() => {
+                  const hasEmailOrPhone = (d: Row) =>
+                    Boolean(
+                      d?.vacancyConfirmed === true ||
+                      (typeof d?.contactEmail === "string" && d.contactEmail.trim()) ||
+                      (typeof d?.email === "string" && d.email.trim()) ||
+                      (typeof d?.contactPhone === "string" && d.contactPhone.trim()) ||
+                      (typeof d?.phone === "string" && d.phone.trim()),
+                    );
                   const count = tab === "Confirmed jobs"
                     ? data.records.filter(
                         (r) =>
                           r.kind === "job" &&
-                          r.data.vacancyConfirmed === true &&
+                          hasEmailOrPhone(r.data) &&
                           !r.data.removedByRecruiter &&
                           !r.data.retiredDiscoveryProvider &&
                           JSON.stringify(r.data).toLowerCase().includes(filter.toLowerCase()),
@@ -948,8 +912,20 @@ function App() {
               >
                 <Robot size={20} aria-hidden="true" />
               </button>
+              <button
+                type="button"
+                className="icon-button topbar-settings-btn"
+                title="Master Control"
+                aria-label="Master Control"
+                onClick={() => {
+                  setDrawer(false);
+                  navigate("/master-control", { fromWorkspace: true });
+                }}
+              >
+                <SlidersHorizontal size={20} aria-hidden="true" />
+              </button>
               <nav className="workflow-switcher" aria-label="Recruitment workflows">
-                {([["jobs","Vacancies"],["match","Rank"],["candidates","Candidate"]] as const).map(([id,title]) => (
+                {([["jobs","Vacancies"],["candidates","Candidate"],["match","Rank"],["pitch","Pitch"]] as const).map(([id,title]) => (
                   <button key={id} type="button" aria-current={workflow===id ? "page" : undefined} className={workflow===id ? "selected" : ""} onClick={() => chooseWorkflow(id)}>{title}</button>
                 ))}
               </nav>
@@ -1113,9 +1089,30 @@ function App() {
               <DiscoveryDashboard
                 initialMetrics={initialMetrics}
                 onNavigate={(stage) =>
-                  go(stage === "Leads" ? "Discovered jobs" : stage === "Pitch" ? "In verification" : "Confirmed jobs")
+                  stage === "Pitch"
+                    ? chooseWorkflow("pitch")
+                    : go(stage === "Leads" ? "Discovered jobs" : "Confirmed jobs")
                 }
               />
+            ) : workflow === "pitch" ? (
+              <div className="metric-grid">
+                <section className="panel">
+                  <div className="eyebrow">Vacancies</div>
+                  <h2>{data.records.filter((r) => r.kind === "job" && (r.data?.workflowStage === "pitch" || r.data?.inPitch === true || r.data?.stage === "pitch")).length}</h2>
+                  <p className="muted">Vacancy leads ready for pitch and verification.</p>
+                  <button type="button" className="primary" onClick={() => go("Vacancy Pitch")}>
+                    Open Vacancy Pitch
+                  </button>
+                </section>
+                <section className="panel">
+                  <div className="eyebrow">Candidate</div>
+                  <h2>{data.records.filter((r) => r.kind === "candidate" && (r.data?.workflowStage === "pitch" || r.data?.inPitch === true)).length}</h2>
+                  <p className="muted">Candidates staged for employer pitch.</p>
+                  <button type="button" className="primary" onClick={() => go("Candidate Pitch")}>
+                    Open Candidate Pitch
+                  </button>
+                </section>
+              </div>
             ) : (
               <WorkspaceDashboard
                 workflow={workflow}
@@ -1242,14 +1239,10 @@ function App() {
                 {(
                   [
                     ["Discovered jobs", "Leads"],
-                    ["In verification", "Pitch"],
                     ["Confirmed jobs", "Jobs"],
                   ] as const
                 ).map(([stageTab, stageTitle]) => {
-                  const isSelected =
-                    stageTab === "In verification"
-                      ? tab === "In verification" || tab === "Pending jobs"
-                      : tab === stageTab;
+                  const isSelected = tab === stageTab;
                   return (
                     <button
                       key={stageTab}
@@ -1265,9 +1258,30 @@ function App() {
                 })}
               </div>
             ) : null;
+            const pitchStageTabs = workflow === "pitch" ? (
+              <div className="candidate-source-tabs" role="tablist" aria-label="Pitch view">
+                {(
+                  [
+                    ["Vacancy Pitch", "Vacancies"],
+                    ["Candidate Pitch", "Candidate"],
+                  ] as const
+                ).map(([pitchTab, pitchTitle]) => (
+                  <button
+                    key={pitchTab}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === pitchTab}
+                    className={tab === pitchTab ? "is-active" : ""}
+                    onClick={() => go(pitchTab)}
+                  >
+                    {pitchTitle}
+                  </button>
+                ))}
+              </div>
+            ) : null;
             return (
             <>
-              {(workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} onOpenJobDetails={(job) => { setSelected(job); setModal("record"); }} /> : workflow === "match" && tab === "Placements" ? (
+              {(workflow === "pitch" && tab === "Candidate Pitch") ? <CandidateRecords key={tab} view="Candidates" records={data.records} library={data.connections.resumeLibraryAvailable} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={false} sourceTab="pitch" pitchOnly pitchHeaderLeft={pitchStageTabs} pitchOnBack={() => go("Dashboard")} /> : (workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} onOpenJobDetails={(job) => { setSelected(job); setModal("record"); }} /> : workflow === "match" && tab === "Placements" ? (
                 <section className="panel separate-app-notice">
                   <p>We are going to build this as a separate application, so please wait.</p>
                   <button type="button" className="primary" onClick={() => go("Dashboard")}>
@@ -1277,15 +1291,12 @@ function App() {
               ) : workflow === "match" && tab === "Suggested matches" ? <MatchRecords key={tab} view={tab} initialJobId={matchEntryJobId} records={data.records} accountId={user.id} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} onMatchSaved={refresh} api={api} vectorSearchAvailable={!!data.connections.resumeVectorMatchAvailable} /> : <section className="panel list-records-panel">
                 {workflow === "jobs" && tab === "Discovered jobs" ? (
                   <DiscoveryMonitor key={tab} api={api} saved={refresh} refreshTrigger={data.records.filter(r => r.kind === "job").map(r => `${r.id}:${r.data?.contactEmail ?? ""}:${r.data?.contactProfileUrl ?? ""}:${r.data?.title ?? ""}:${r.data?.workflowStage ?? ""}:${r.data?.vacancyConfirmed ?? ""}`).join("|")} onRecord={r => {setSelected({...r,kind:"job"}); setModal("record");}} view="review" headerLeft={jobStageTabs} onJobCount={setJobsPageCount} />
-                ) : workflow === "jobs" && (tab === "In verification" || tab === "Pending jobs") ? (
+                ) : (workflow === "pitch" && tab === "Vacancy Pitch") || (workflow === "jobs" && (tab === "In verification" || tab === "Pending jobs")) ? (
                   <PitchContacts
                     records={data.records}
-                    headerLeft={jobStageTabs}
+                    headerLeft={workflow === "pitch" ? pitchStageTabs : jobStageTabs}
+                    onBack={() => go("Dashboard")}
                     onDetails={(record) => {setSelected(record);setModal("record");}}
-                    onMove={async (record) => {
-                      await api("/discovery/jobs/" + encodeURIComponent(record.id) + "/confirm", "POST", {});
-                      await refresh(true);
-                    }}
                   />
                 ) : workflow === "jobs" && tab === "Clients" ? (
                   <div className="separate-app-notice">
@@ -1387,7 +1398,17 @@ function App() {
                             "Suggested matches": "match",
                           } as Row
                         )[tab] &&
-                      (tab !== "Confirmed jobs" || (r.data.vacancyConfirmed === true && !r.data.removedByRecruiter && !r.data.retiredDiscoveryProvider)) &&
+                      (tab !== "Confirmed jobs" || (
+                        (
+                          r.data.vacancyConfirmed === true ||
+                          (typeof r.data.contactEmail === "string" && Boolean(r.data.contactEmail.trim())) ||
+                          (typeof r.data.email === "string" && Boolean(r.data.email.trim())) ||
+                          (typeof r.data.contactPhone === "string" && Boolean(r.data.contactPhone.trim())) ||
+                          (typeof r.data.phone === "string" && Boolean(r.data.phone.trim()))
+                        ) &&
+                        !r.data.removedByRecruiter &&
+                        !r.data.retiredDiscoveryProvider
+                      )) &&
                       JSON.stringify(r.data)
                         .toLowerCase()
                         .includes(filter.toLowerCase()),
@@ -1396,6 +1417,7 @@ function App() {
                     setSelected(r);
                     setModal("record");
                   }}
+                  findMatches={(job) => go("Agent’s Match", job.id)}
                 />
                 </>
               )}
@@ -1970,16 +1992,33 @@ function RecruitmentTable({
   open: (r: Row) => void;
   findMatches?: (job: Row) => void;
 }) {
-  const [openDetailsJobId, setOpenDetailsJobId] = useState<string | null>(null);
-  if (confirmed) return rows.length ? (
+  const [pinnedJobIds, setPinnedJobIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("talentor.jobs.pinned");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const togglePinJob = (id: string) => {
+    setPinnedJobIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [id, ...prev];
+      try { localStorage.setItem("talentor.jobs.pinned", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const orderedConfirmedRows = confirmed
+    ? [...rows].sort((a, b) => Number(pinnedJobIds.includes(b.id)) - Number(pinnedJobIds.includes(a.id)))
+    : rows;
+  if (confirmed) return orderedConfirmedRows.length ? (
     viewMode === "grid" ? (
       <div className="rank-jobs-folder-grid" aria-label="Confirmed jobs grid">
-        {rows.map((job, index) => {
+        {orderedConfirmedRows.map((job, index) => {
           const artPresets: ArtPreset[] = ["aurora", "glacier", "dusk", "verdant", "ember"];
           const isDarkTheme =
             typeof document !== "undefined" &&
             (document.documentElement.dataset.theme === "dark" ||
-              ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum"].includes(
+              ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum", "formal-dark"].includes(
                 document.documentElement.dataset.talentTheme ?? "",
               ));
           const folderFiles: FolderFile[] = [
@@ -2052,15 +2091,16 @@ function RecruitmentTable({
       </div>
     ) : (
     <div className="discovery-horizontal-list" aria-label="Confirmed jobs">
-      {rows.map((job) => {
+      {orderedConfirmedRows.map((job) => {
         const timestamp = job.updated_at || job.created_at || job.data?.confirmedAt || job.data?.retrievedAt;
+        const isPinned = pinnedJobIds.includes(job.id);
         return (
           <div key={job.id} className="discovery-job-card">
             <article
               className="discovery-horizontal-row is-clickable"
               onClick={(e) => {
                 if ((e.target as HTMLElement).closest(".discovery-row-actions")) return;
-                setOpenDetailsJobId((prev) => (prev === job.id ? null : job.id));
+                open(job);
               }}
             >
               <div className="discovery-row-lead">
@@ -2070,6 +2110,11 @@ function RecruitmentTable({
                     <strong className="discovery-row-title">
                       {job.data.title || "Untitled job"}
                     </strong>
+                    {isPinned && (
+                      <span className="rank-pinned-badge" title="Pinned job">
+                        <PushPin size={13} weight="fill" aria-label="Pinned" />
+                      </span>
+                    )}
                   </div>
                   <div className="discovery-row-sub">
                     <strong>{job.data.company || "Company not stated"}</strong>
@@ -2087,63 +2132,38 @@ function RecruitmentTable({
                         </span>
                       </>
                     )}
-                    {job.data.employmentType && job.data.employmentType !== "Not published" && (
-                      <>
-                        <span>·</span>
-                        <span>{job.data.employmentType}</span>
-                      </>
-                    )}
                   </div>
                 </div>
               </div>
-              {timestamp && (
-                <div className="discovery-row-meta">
-                  <span>Confirmed</span>
-                  <strong>{new Date(timestamp).toLocaleString()}</strong>
-                </div>
-              )}
               <div className="discovery-row-actions">
-                <JobSourceButton source={job.data.sourceUrl} />
+                <button
+                  type="button"
+                  className={"icon-button" + (isPinned ? " is-active" : "")}
+                  aria-pressed={isPinned}
+                  aria-label={isPinned ? "Unpin job" : "Pin job"}
+                  title={isPinned ? "Unpin job" : "Pin job"}
+                  onClick={() => togglePinJob(job.id)}
+                >
+                  <PushPin size={18} weight={isPinned ? "fill" : "regular"} aria-hidden="true" />
+                </button>
                 <RecruiterContactButtons
                   email={job.data.contactEmail}
+                  phone={job.data.contactPhone}
                   profile={job.data.contactProfileUrl}
                   openDraft={false}
+                  singleAvailableOnly
+                  hideProfile
                   onOpen={() => open(job)}
                 />
                 <button
                   type="button"
                   className="secondary job-row-action"
-                  onClick={() => open(job)}
+                  onClick={() => (findMatches ? findMatches(job) : open(job))}
                 >
-                  View details
+                  Rank
                 </button>
-                {findMatches && (
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => findMatches(job)}
-                  >
-                    Find matches
-                  </button>
-                )}
               </div>
             </article>
-            {openDetailsJobId === job.id && (
-              <div className="job-quality">
-                <ul className="job-quality-checks">
-                  {jobBasicDetails(job.data).map(([labelText, value]) => (
-                    <li key={labelText}>
-                      <span>{labelText}</span>
-                      <strong data-present={value !== "Not published"}>{value}</strong>
-                    </li>
-                  ))}
-                </ul>
-                <div className="job-candidate-summary">
-                  <span>Candidates needed</span>
-                  <p>{candidateNeedSummary(job.data)}</p>
-                </div>
-              </div>
-            )}
           </div>
         );
       })}

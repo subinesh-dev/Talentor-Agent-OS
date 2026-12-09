@@ -103,7 +103,10 @@ body::-webkit-scrollbar,
 .sidebar-brand-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .sidebar-brand-row .brand { min-width: 0; margin: 0; }
 .sidebar-collapse { flex: none; color: var(--muted); }
-.collapsed .sidebar { padding: 32px 12px 20px; }
+.shell.collapsed { grid-template-columns: 58px minmax(0, 1fr); }
+.collapsed .sidebar { padding: 24px 6px 16px; }
+.shell.collapsed .topbar { padding-left: 14px; }
+.shell.collapsed .main > :not(.topbar) { padding-left: 14px; }
 .collapsed .sidebar-brand-row { flex-direction: column; align-items: center; gap: 8px; }
 .collapsed .brand { padding: 0; justify-content: center; }
 .collapsed .sidebar nav { margin-top: 32px; }
@@ -111,7 +114,7 @@ body::-webkit-scrollbar,
 .shell.collapsed .sidebar nav button.nav-sub-btn,
 .shell.collapsed .sidebar nav button.nav-dropdown-toggle {
   justify-content: center;
-  padding: 13px;
+  padding: 10px;
   width: 100%;
 }
 .sidebar > .nav-label { margin-top: 24px; }

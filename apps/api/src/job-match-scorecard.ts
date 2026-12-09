@@ -2,7 +2,9 @@ import { z } from "zod";
 import type { Database, Sql } from "./db.js";
 import { matchCriteria } from "./match-criteria.js";
 
-export const confirmedMatchJob = "r.kind='job' AND r.data->>'vacancyConfirmed'='true' AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'";
+export const jobHasContactSQL =
+  "(r.data->>'vacancyConfirmed'='true' OR COALESCE(NULLIF(TRIM(r.data->>'contactEmail'),''),'')<>'' OR COALESCE(NULLIF(TRIM(r.data->>'email'),''),'')<>'' OR COALESCE(NULLIF(TRIM(r.data->>'contactPhone'),''),'')<>'' OR COALESCE(NULLIF(TRIM(r.data->>'phone'),''),'')<>'')";
+export const confirmedMatchJob = `r.kind='job' AND ${jobHasContactSQL} AND COALESCE(r.data->>'removedByRecruiter','false')<>'true' AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'`;
 export const scorecardEdit = z.object({ revision: z.number().int().nonnegative(), criteria: matchCriteria }).strict();
 type Criteria = z.infer<typeof matchCriteria>;
 export type JobScorecard = { revision: number; criteria: Criteria; created_at?: Date | string; origin: "job" | "recruiter" };
@@ -38,6 +40,10 @@ export function draftJobScorecard(job: Record<string, unknown>): JobScorecard {
 
 export async function currentScorecard(db: Sql, jobId: string) {
   return (await db.query<JobScorecard>("SELECT revision,criteria,origin,created_at FROM job_match_scorecards WHERE job_id=$1 ORDER BY revision DESC LIMIT 1", [jobId])).rows[0];
+}
+
+export async function listScorecards(db: Sql, jobId: string) {
+  return (await db.query<JobScorecard>("SELECT revision,criteria,origin,created_at FROM job_match_scorecards WHERE job_id=$1 ORDER BY revision DESC", [jobId])).rows;
 }
 
 export async function persistScorecard(tx: Sql, jobId: string, scorecard: JobScorecard, actor?: string) {

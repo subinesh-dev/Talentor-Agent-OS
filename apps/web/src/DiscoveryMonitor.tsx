@@ -22,9 +22,13 @@ import {
   Play,
   Pause,
   ArrowsClockwise,
+  ArrowsDownUp,
   ArrowSquareOut,
   Check,
+  SlidersHorizontal,
+  Sparkle,
   SquaresFour,
+  Stack,
   X,
   ClockCounterClockwise,
   CircleNotch,
@@ -209,32 +213,55 @@ export function JobFolderContactActions({
   );
 }
 
-export function RecruiterContactButtons({ email, profile, openDraft, expandedMedium, onOpen }: {
+export function RecruiterContactButtons({ email, phone, profile, openDraft, expandedMedium, onOpen, singleAvailableOnly = false, hideProfile = false }: {
   email: unknown;
+  phone?: unknown;
   profile: unknown;
   openDraft: boolean;
   expandedMedium?: RecruiterContactMedium;
   onOpen: (medium: RecruiterContactMedium) => void;
+  singleAvailableOnly?: boolean;
+  hideProfile?: boolean;
 }) {
   const emailAvailable = typeof email === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const phoneAvailable = typeof phone === "string" && phone.trim().length >= 6;
   const profileUrl = typeof profile === "string" ? URL.parse(profile) : null;
   const profileAvailable = profileUrl?.protocol === "https:" && !profileUrl.username && !profileUrl.password;
-  const actions = [
-    { medium: "email", Icon: Envelope, available: emailAvailable,
+  const actions: Array<{
+    key: string;
+    medium: RecruiterContactMedium;
+    Icon: typeof Envelope;
+    available: boolean;
+    label: string;
+    missing: string;
+  }> = [
+    { key: "email", medium: "email", Icon: Envelope, available: emailAvailable,
       label: openDraft ? "Open recruiter email draft" : "View recruiter email", missing: "Recruiter email unavailable" },
-    { medium: "chat", Icon: User, available: profileAvailable,
-      label: openDraft ? "Open recruiter message draft" : "View recruiter profile", missing: "Recruiter profile unavailable" },
-  ] as const;
+    { key: "phone", medium: "email", Icon: Phone, available: phoneAvailable,
+      label: "View recruiter phone", missing: "Recruiter phone unavailable" },
+    ...(hideProfile
+      ? []
+      : [{ key: "chat", medium: "chat" as const, Icon: User, available: profileAvailable,
+          label: openDraft ? "Open recruiter message draft" : "View recruiter profile", missing: "Recruiter profile unavailable" }]),
+  ];
 
-  return actions.map(({ medium, Icon, available, label, missing }) => (
+  const availableActions = actions.filter((a) => a.available);
+  const visibleActions = singleAvailableOnly
+    ? availableActions.slice(0, 1)
+    : availableActions;
+
+  if (!visibleActions.length) {
+    return <span className="job-contact-spacer" aria-hidden="true" />;
+  }
+
+  return visibleActions.map(({ key, medium, Icon, label }) => (
     <button
-      key={medium}
+      key={key}
       type="button"
       className="secondary job-row-action job-contact-icon"
-      disabled={!available}
-      aria-label={available ? label : missing}
-      title={available ? label : missing}
-      aria-expanded={openDraft && available ? expandedMedium === medium : undefined}
+      aria-label={label}
+      title={label}
+      aria-expanded={openDraft ? expandedMedium === medium : undefined}
       onClick={() => onOpen(medium)}
     >
       <Icon size={20} aria-hidden="true" />
@@ -255,7 +282,90 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
     [descExpanded, setDescExpanded] = useState(false),
     [scanLimit, setScanLimit] = useState(10),
     [scanResult, setScanResult] = useState(""),
-    [viewMode, setViewMode] = useState<"list" | "grid">("list");
+    [viewMode, setViewMode] = useState<"list" | "grid">("list"),
+    [sortBy, setSortBy] = useState<"recent" | "title_asc" | "title_desc" | "company_asc">("recent"),
+    [sortMenuOpen, setSortMenuOpen] = useState(false),
+    [showAiDrawer, setShowAiDrawer] = useState(false),
+    [aiInput, setAiInput] = useState(""),
+    [aiQuery, setAiQuery] = useState(""),
+    [batchRuns, setBatchRuns] = useState<Array<{ id: string; created_at: string; sourceIds: string[] }>>([]),
+    [selectedBatchId, setSelectedBatchId] = useState("");
+  useEffect(() => {
+    if (view !== "review") return;
+    let cancelled = false;
+    api("/discovery/chat")
+      .then((res: any) => {
+        if (cancelled) return;
+        const runs = Array.isArray(res?.runs) ? res.runs : [];
+        const mapped = runs
+          .map((run: any) => ({
+            id: String(run.id),
+            created_at: String(run.created_at ?? ""),
+            sourceIds: Array.isArray(run.requests)
+              ? run.requests
+                  .map((req: any) => req?.source_id)
+                  .filter((id: unknown): id is string => typeof id === "string" && Boolean(id))
+              : [],
+          }))
+          .filter((run: { sourceIds: string[] }) => run.sourceIds.length > 0);
+        setBatchRuns(mapped);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [api, view, refreshTrigger]);
+
+  const activeFilterCount =
+    (filters.contact !== "all" ? 1 : 0) +
+    (filters.company ? 1 : 0) +
+    (filters.provider ? 1 : 0);
+
+  const selectedBatchSourceIds = selectedBatchId
+    ? new Set(batchRuns.find((run) => run.id === selectedBatchId)?.sourceIds ?? [])
+    : null;
+
+  const aiTokens = aiQuery
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const shownJobs = [...(Array.isArray(jobList.jobs) ? jobList.jobs : [])]
+    .filter((p: any) => {
+      if (selectedBatchSourceIds && !selectedBatchSourceIds.has(p.source_id)) return false;
+      if (aiTokens.length) {
+        const haystack = [
+          p.data?.title,
+          p.data?.company,
+          p.data?.location,
+          p.data?.category,
+          p.data?.description,
+          p.data?.contactName,
+          p.data?.contactEmail,
+          p.data?.contactPhone,
+          p.data?.provider,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!aiTokens.every((token) => haystack.includes(token))) return false;
+      }
+      return true;
+    })
+    .sort((a: any, b: any) => {
+      if (sortBy === "title_asc") {
+        return String(a.data?.title ?? "").localeCompare(String(b.data?.title ?? ""));
+      }
+      if (sortBy === "title_desc") {
+        return String(b.data?.title ?? "").localeCompare(String(a.data?.title ?? ""));
+      }
+      if (sortBy === "company_asc") {
+        return String(a.data?.company ?? "").localeCompare(String(b.data?.company ?? ""));
+      }
+      return 0;
+    });
+
   const [outreachMedium,setOutreachMedium]=useState<"email"|"chat">("email");
   const jobsUrl = "/discovery/jobs?" + new URLSearchParams({ ...filters, page: String(filters.page), stage: view === "verification" ? "verification" : "all" }).toString();
   const [jobListStatus, setJobListStatus] = useState<{ url: string; error?: string }>();
@@ -838,7 +948,93 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                     <SquaresFour size={18} aria-hidden="true" />
                   </button>
                 </div>
-                <button type="button" className="secondary" aria-expanded={showFilters} aria-controls="job-filters" onClick={() => setShowFilters(x => !x)}>Filters</button>
+                <div className="candidate-sort-wrap">
+                  <button
+                    type="button"
+                    className={"icon-button candidate-toolbar-icon-btn" + (sortBy !== "recent" ? " is-active" : "")}
+                    aria-label="Sort jobs"
+                    title="Sort jobs"
+                    aria-expanded={sortMenuOpen}
+                    aria-haspopup="menu"
+                    onClick={() => setSortMenuOpen((open) => !open)}
+                  >
+                    <ArrowsDownUp size={18} aria-hidden="true" />
+                  </button>
+                  {sortMenuOpen && (
+                    <div className="candidate-sort-menu" role="menu" aria-label="Sort jobs">
+                      {([
+                        ["recent", "Most recent"],
+                        ["title_asc", "Role (A–Z)"],
+                        ["title_desc", "Role (Z–A)"],
+                        ["company_asc", "Company (A–Z)"],
+                      ] as const).map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={sortBy === value}
+                          className={sortBy === value ? "is-selected" : ""}
+                          onClick={() => {
+                            setSortBy(value);
+                            setSortMenuOpen(false);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className={"icon-button candidate-toolbar-icon-btn" + (showFilters || activeFilterCount > 0 ? " is-active" : "")}
+                  aria-label="Filter jobs"
+                  title="Filter jobs"
+                  aria-expanded={showFilters}
+                  aria-controls="job-filters"
+                  onClick={() => setShowFilters((x) => !x)}
+                >
+                  <SlidersHorizontal size={18} aria-hidden="true" />
+                  {activeFilterCount > 0 && (
+                    <span className="candidate-icon-badge">{activeFilterCount}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={"icon-button candidate-toolbar-icon-btn" + (aiQuery.trim() ? " is-active" : "")}
+                  aria-label="AI job search"
+                  title="AI job search"
+                  aria-expanded={showAiDrawer}
+                  aria-controls="job-ai-drawer"
+                  onClick={() => setShowAiDrawer(true)}
+                >
+                  <Sparkle size={18} weight="fill" aria-hidden="true" />
+                  {aiQuery.trim() && (
+                    <span className="candidate-icon-badge">{shownJobs.length}</span>
+                  )}
+                </button>
+                <span
+                  className={"icon-button candidate-toolbar-icon-btn candidate-batch-icon-wrap" + (selectedBatchId ? " is-active" : "")}
+                  title={selectedBatchId ? "Filtered by batch" : "Filter by batch"}
+                >
+                  <Stack size={18} aria-hidden="true" />
+                  <select
+                    className="candidate-batch-icon-select"
+                    aria-label="Filter by batch"
+                    value={selectedBatchId}
+                    onChange={(event) => setSelectedBatchId(event.target.value)}
+                  >
+                    <option value="">All batches</option>
+                    {batchRuns.map((run, index) => {
+                      const batchNumber = batchRuns.length - index;
+                      return (
+                        <option key={run.id} value={run.id}>
+                          Batch {batchNumber} · {new Date(run.created_at).toLocaleDateString()}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </span>
               </div>
             </div>
           )}
@@ -857,20 +1053,20 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
               </div>
             )}
             {jobListError && <p className="error" role="alert">{jobListError}</p>}
-            {!jobListLoading && !jobListError && !jobList.jobs.length && (
+            {!jobListLoading && !jobListError && !shownJobs.length && (
               <div className="empty">
                 <p>No jobs in this view. {view === "review" ? "Run a search in Fetch or adjust your filters." : "Review a lead to move it into Pitch."}</p>
               </div>
             )}
-            {!jobListLoading && !jobListError && jobList.jobs.length > 0 && (
+            {!jobListLoading && !jobListError && shownJobs.length > 0 && (
               view === "review" && viewMode === "grid" ? (
                 <div className="rank-jobs-folder-grid" aria-label="Jobs grid">
-                  {jobList.jobs.map((p: any, index: number) => {
+                  {shownJobs.map((p: any, index: number) => {
                     const artPresets: ArtPreset[] = ["aurora", "glacier", "dusk", "verdant", "ember"];
                     const isDarkTheme =
                       typeof document !== "undefined" &&
                       (document.documentElement.dataset.theme === "dark" ||
-                        ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum"].includes(
+                        ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum", "formal-dark"].includes(
                           document.documentElement.dataset.talentTheme ?? "",
                         ));
                     const stageLabel =
@@ -926,19 +1122,20 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                           files={folderFiles}
                           menu={[
                             { label: "Open job", onSelect: () => openJob(p) },
-                            ...(canPitch
+                            ...(canPitch || p.stage === "verification"
                               ? [
                                   {
-                                    label: "Move to Pitch",
+                                    label: "Move to Jobs",
                                     onSelect: () =>
                                       void act(async () => {
-                                        if (p.kind === "proposal") {
-                                          await api("/discovery/proposals/" + p.id + "/review", "POST", {
-                                            decision: "approved",
-                                            job: p.data,
-                                          });
-                                        } else {
-                                          await api("/discovery/jobs/" + p.id + "/verification", "POST");
+                                        const targetId = p.kind === "proposal"
+                                          ? (await api("/discovery/proposals/" + p.id + "/review", "POST", {
+                                              decision: "approved",
+                                              job: p.data,
+                                            }))?.recordId
+                                          : p.id;
+                                        if (targetId) {
+                                          await api("/discovery/jobs/" + encodeURIComponent(targetId) + "/confirm", "POST", {});
                                         }
                                         await saved();
                                         await loadJobs(true);
@@ -971,7 +1168,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                 </div>
               ) : (
               <div className="discovery-horizontal-list">
-                {jobList.jobs.map((p: any) => (
+                {shownJobs.map((p: any) => (
                   <div
                     key={p.id}
                     className={`discovery-job-card ${expandedJobId === p.id ? "expanded" : ""}`}
@@ -1023,22 +1220,8 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                               </span>
                             </>
                           )}
-                          {p.data.employmentType &&
-                            p.data.employmentType !== "Not published" && (
-                              <>
-                                <span>·</span>
-                                <span>{p.data.employmentType}</span>
-                              </>
-                            )}
                         </div>
                       </div>
-                      </div>
-
-                      <div className="discovery-row-meta">
-                        <span>Retrieved</span>
-                        <strong>
-                          {new Date(p.retrieved_at).toLocaleString()}
-                        </strong>
                       </div>
 
                       <div className="discovery-row-actions">
@@ -1056,8 +1239,10 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                             </button>
                             <RecruiterContactButtons
                               email={p.data.contactEmail}
+                              phone={p.data.contactPhone}
                               profile={p.data.contactProfileUrl}
                               openDraft={true}
+                              hideProfile
                               expandedMedium={expandedJobId === p.id ? outreachMedium : undefined}
                               onOpen={(medium) => {
                                 setExpandedJobId(expandedJobId === p.id && outreachMedium === medium ? null : p.id);
@@ -1072,8 +1257,11 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                             <JobSourceButton source={p.data.sourceUrl} />
                             <RecruiterContactButtons
                               email={p.data.contactEmail}
+                              phone={p.data.contactPhone}
                               profile={p.data.contactProfileUrl}
                               openDraft={false}
+                              singleAvailableOnly
+                              hideProfile
                               expandedMedium={expandedJobId === p.id ? outreachMedium : undefined}
                               onOpen={() => openJob(p)}
                             />
@@ -1081,16 +1269,17 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                               <button
                                 type="button"
                                 className="discovery-btn job-row-action"
-                                disabled={busy || p.stage === "confirmed" || p.stage === "verification" || Boolean(p.data?.vacancyConfirmed)}
+                                disabled={busy || p.stage === "confirmed" || Boolean(p.data?.vacancyConfirmed)}
                                 onClick={() =>
                                   void act(async () => {
-                                    if (p.kind === "proposal") {
-                                      await api("/discovery/proposals/" + p.id + "/review", "POST", {
-                                        decision: "approved",
-                                        job: p.data,
-                                      });
-                                    } else {
-                                      await api("/discovery/jobs/" + p.id + "/verification", "POST");
+                                    const targetId = p.kind === "proposal"
+                                      ? (await api("/discovery/proposals/" + p.id + "/review", "POST", {
+                                          decision: "approved",
+                                          job: p.data,
+                                        }))?.recordId
+                                      : p.id;
+                                    if (targetId) {
+                                      await api("/discovery/jobs/" + encodeURIComponent(targetId) + "/confirm", "POST", {});
                                     }
                                     await saved();
                                     await loadJobs(true);
@@ -1098,7 +1287,7 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
                                 }
                               >
                                 <CheckSquare size={16} weight="bold" />
-                                <span>{p.stage === "confirmed" || p.data?.vacancyConfirmed ? "Confirmed" : p.stage === "verification" ? "In Pitch" : "Pitch"}</span>
+                                <span>{p.stage === "confirmed" || p.data?.vacancyConfirmed ? "Confirmed" : "Move to Jobs"}</span>
                               </button>
                             )}
                           </>
@@ -1336,6 +1525,83 @@ export function DiscoveryMonitor({ api, saved, onRecord, refreshTrigger, view = 
           onClose={() => setShowLogs(false)}
         />
       )}
+      {showAiDrawer &&
+        createPortal(
+          <div
+            className="intake-preferences-drawer-backdrop"
+            role="presentation"
+            onClick={() => setShowAiDrawer(false)}
+          >
+            <section
+              id="job-ai-drawer"
+              className="intake-preferences-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="AI job search"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="intake-preferences-drawer-head">
+                <div>
+                  <h2>AI job search</h2>
+                  <p className="muted">Filter leads by role, company, location, or keyword.</p>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close AI job search"
+                  onClick={() => setShowAiDrawer(false)}
+                >
+                  <X size={18} aria-hidden="true" />
+                </button>
+              </header>
+              <div className="intake-preferences-drawer-body">
+                {aiQuery.trim() ? (
+                  <p className="muted">
+                    Showing <strong>{shownJobs.length}</strong> lead(s) matching <strong>{aiQuery}</strong>.
+                  </p>
+                ) : (
+                  <p className="muted">
+                    Enter keywords like <code>operations manager</code>, <code>director</code>, or a company name.
+                  </p>
+                )}
+              </div>
+              <footer className="intake-preferences-footer">
+                <form
+                  className="intake-preferences-chat-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setAiQuery(aiInput.trim());
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label="Filter leads by keyword"
+                    placeholder="e.g. operations manager singapore…"
+                    value={aiInput}
+                    onChange={(e) => setAiInput(e.target.value)}
+                  />
+                  {aiQuery.trim() && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setAiInput("");
+                        setAiQuery("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button type="submit" className="primary intake-preferences-chat-send">
+                    <Sparkle size={15} weight="fill" aria-hidden="true" />
+                    <span>Filter</span>
+                  </button>
+                </form>
+              </footer>
+            </section>
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

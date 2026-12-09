@@ -638,3 +638,235 @@
 :root[data-talent-theme="tahoe-slate"] textarea::placeholder {
   color: #64748b;
 }
+
+/* =========================================================
+   8. HIREPATH ATS — Clean Institutional Olive & Minimal SaaS
+   ========================================================= */
+:root[data-ui-style="hirepath"] {
+  --ui-corner-radius: 12px;
+  --talent-background-tail: #f4f5f0;
+  --talent-background: #f6f7f4;
+  --ink: #18181b;
+  --muted: #6b7280;
+  --line: #e4e6df;
+  --glass: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-soft: #f9faf7;
+  --wash: #eff2ea;
+  --input: #ffffff;
+  --shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+}
+:root[data-ui-style="hirepath"] :is(.panel, .metric, .discovery-job-card, .workspace-record-row, .vacancy-overview, .chart-panel, .discovery-mode-card) {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-talent-theme="hirepath-olive"] {
+  --teal: #798c51; --accent-bg: #798c51; --accent-ink: #ffffff; --accent-hover: #647541; --accent-wash: rgba(121, 140, 81, 0.12);
+}
+:root[data-talent-theme="hirepath-pine"] {
+  --teal: #15803d; --accent-bg: #15803d; --accent-ink: #ffffff; --accent-hover: #166534; --accent-wash: rgba(21, 128, 61, 0.12);
+}
+:root[data-talent-theme="hirepath-slate"] {
+  --teal: #2563eb; --accent-bg: #2563eb; --accent-ink: #ffffff; --accent-hover: #1d4ed8; --accent-wash: rgba(37, 99, 235, 0.12);
+}
+:root[data-talent-theme="hirepath-charcoal"] {
+  --teal: #18181b; --accent-bg: #18181b; --accent-ink: #ffffff; --accent-hover: #27272a; --accent-wash: rgba(24, 24, 27, 0.08);
+}
+:root[data-talent-theme="hirepath-obsidian"] {
+  --talent-background-tail: #0f1110; --talent-background: #0f1110;
+  --ink: #f4f4f5; --muted: #a1a1aa; --line: #272926;
+  --glass: #181b19; --glass-strong: #1f2320; --glass-soft: #141715;
+  --wash: #232724; --input: #141715;
+  --teal: #93a867; --accent-bg: #798c51; --accent-ink: #ffffff; --accent-hover: #8ea362; --accent-wash: rgba(121, 140, 81, 0.2);
+}
+:root[data-talent-theme="hirepath-obsidian"] :is(.panel, .metric, .discovery-job-card, .workspace-record-row, .vacancy-overview, .chart-panel, .discovery-mode-card) {
+  background: #181b19;
+  border-color: #272926;
+}
+:root[data-ui-style="hirepath"] input::placeholder,
+:root[data-ui-style="hirepath"] textarea::placeholder {
+  color: #9ca3af;
+}
+
+/* =========================================================
+   9. CORPORATE SUITE — Formal Navy Sidebar & Crisp White Cards
+   ========================================================= */
+:root[data-ui-style="formal"] {
+  --ui-corner-radius: 10px;
+  --talent-background-tail: #f4f7fb;
+  --talent-background: #f4f7fb;
+  --ink: #0f172a;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --glass: #ffffff;
+  --glass-strong: #ffffff;
+  --glass-soft: #f8fafc;
+  --wash: #eef2f7;
+  --input: #ffffff;
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --formal-sidebar-bg: #1a3787;
+  --formal-sidebar-ink: #ffffff;
+  --formal-sidebar-muted: rgba(255, 255, 255, 0.72);
+  --formal-sidebar-hover: rgba(255, 255, 255, 0.12);
+}
+:root[data-ui-style="formal"] :is(.panel, .metric, .discovery-job-card, .workspace-record-row, .vacancy-overview, .chart-panel, .discovery-mode-card) {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:root[data-ui-style="formal"] .sidebar {
+  background: var(--formal-sidebar-bg);
+  color: var(--formal-sidebar-ink);
+  border-right: 1px solid rgba(15, 23, 42, 0.08);
+}
+:root[data-ui-style="formal"] .sidebar .brand,
+:root[data-ui-style="formal"] .sidebar .brand strong,
+:root[data-ui-style="formal"] .sidebar .brand span {
+  color: var(--formal-sidebar-ink);
+}
+:root[data-ui-style="formal"] .sidebar > .nav-label,
+:root[data-ui-style="formal"] .sidebar-collapse {
+  color: var(--formal-sidebar-muted);
+}
+:root[data-ui-style="formal"] .sidebar nav button,
+:root[data-ui-style="formal"] .sidebar nav button.nav-sub-btn,
+:root[data-ui-style="formal"] .sidebar nav button.nav-dropdown-toggle {
+  color: rgba(255, 255, 255, 0.88);
+}
+:root[data-ui-style="formal"] .sidebar nav button:hover:not(.active),
+:root[data-ui-style="formal"] .sidebar-collapse:hover {
+  background: var(--formal-sidebar-hover);
+  color: #ffffff;
+}
+:root[data-ui-style="formal"] .sidebar nav button.active,
+:root[data-ui-style="formal"] .sidebar nav button.nav-sub-btn.active {
+  background: #ffffff;
+  color: var(--formal-sidebar-bg);
+  font-weight: 600;
+  box-shadow: 0 2px 6px rgba(10, 25, 65, 0.16);
+}
+:root[data-ui-style="formal"] input::placeholder,
+:root[data-ui-style="formal"] textarea::placeholder {
+  color: #94a3b8;
+}
+:root[data-ui-style="formal"],
+:root[data-ui-style="formal"] body,
+:root[data-ui-style="formal"] body::before {
+  background: var(--talent-background-tail);
+}
+:root[data-ui-style="formal"] #root,
+:root[data-ui-style="formal"] #root:has(> .shell) {
+  padding: 0;
+}
+:root[data-ui-style="formal"] .shell,
+:root[data-ui-style="formal"] #root > .shell {
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-ui-style="formal"] :is(.candidate-toolbar-icon-btn, .discovery-header-icon-btn) {
+  background: #e9eef5;
+  border: 1px solid #d5dde8;
+  color: var(--ink);
+}
+:root[data-ui-style="formal"] :is(.candidate-toolbar-icon-btn, .discovery-header-icon-btn):hover {
+  background: #dde5f0;
+}
+:root[data-ui-style="formal"] :is(.candidate-toolbar-icon-btn, .discovery-header-icon-btn).is-active {
+  background: var(--accent-bg);
+  border-color: var(--accent-bg);
+  color: var(--accent-ink);
+}
+:root[data-ui-style="formal"] .discovery-horizontal-list {
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-corner-radius);
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+:root[data-ui-style="formal"] .discovery-horizontal-list .discovery-job-card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-ui-style="formal"] .discovery-horizontal-list .discovery-job-card:last-child {
+  border-bottom: 0;
+}
+:root[data-talent-theme="formal-navy"] {
+  --formal-sidebar-bg: #1b3a8f;
+  --teal: #0ea5a4;
+  --accent-bg: #1b3a8f;
+  --accent-ink: #ffffff;
+  --accent-hover: #152e73;
+  --accent-wash: rgba(27, 58, 143, 0.1);
+}
+:root[data-talent-theme="formal-royal"] {
+  --formal-sidebar-bg: #1e3a8a;
+  --teal: #1d4ed8;
+  --accent-bg: #1d4ed8;
+  --accent-ink: #ffffff;
+  --accent-hover: #1e40af;
+  --accent-wash: rgba(29, 78, 216, 0.1);
+}
+:root[data-talent-theme="formal-teal"] {
+  --formal-sidebar-bg: #134e4a;
+  --teal: #0f766e;
+  --accent-bg: #0f766e;
+  --accent-ink: #ffffff;
+  --accent-hover: #115e59;
+  --accent-wash: rgba(15, 118, 110, 0.1);
+}
+:root[data-talent-theme="formal-dark"] {
+  --talent-background-tail: #0b1120;
+  --talent-background: #0b1120;
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --line: #1e293b;
+  --glass: #111827;
+  --glass-strong: #172033;
+  --glass-soft: #0f172a;
+  --wash: #1e293b;
+  --input: #0f172a;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --formal-sidebar-bg: #0f172a;
+  --formal-sidebar-ink: #f8fafc;
+  --formal-sidebar-muted: #94a3b8;
+  --formal-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --teal: #38bdf8;
+  --accent-bg: #2563eb;
+  --accent-ink: #ffffff;
+  --accent-hover: #1d4ed8;
+  --accent-wash: rgba(37, 99, 235, 0.2);
+}
+:root[data-talent-theme="formal-dark"] :is(.panel, .metric, .discovery-job-card, .workspace-record-row, .vacancy-overview, .chart-panel, .discovery-mode-card),
+:root[data-talent-theme="formal-dark"] .discovery-horizontal-list {
+  background: #111827;
+  border-color: #1e293b;
+}
+:root[data-talent-theme="formal-dark"] .sidebar {
+  border-right: 1px solid #1e293b;
+}
+:root[data-talent-theme="formal-dark"] .sidebar nav button.active,
+:root[data-talent-theme="formal-dark"] .sidebar nav button.nav-sub-btn.active {
+  background: var(--accent-bg);
+  color: #ffffff;
+  box-shadow: none;
+}
+:root[data-talent-theme="formal-dark"] :is(.candidate-toolbar-icon-btn, .discovery-header-icon-btn) {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+:root[data-talent-theme="formal-dark"] :is(.candidate-toolbar-icon-btn, .discovery-header-icon-btn):hover {
+  background: #273449;
+}
+:root[data-talent-theme="formal-dark"] input::placeholder,
+:root[data-talent-theme="formal-dark"] textarea::placeholder {
+  color: #64748b;
+}

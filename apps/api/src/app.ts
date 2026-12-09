@@ -13,7 +13,7 @@ import { devMatchReasoningEnabled } from "./match-evidence-reasoning.js";
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
 import { startConfirmedJobMatch } from "./confirmed-match-trigger.js";
-import { confirmedMatchJob, currentScorecard, draftJobScorecard, editJobScorecard, scorecardEdit } from "./job-match-scorecard.js";
+import { confirmedMatchJob, currentScorecard, draftJobScorecard, editJobScorecard, listScorecards, scorecardEdit } from "./job-match-scorecard.js";
 import { candidateSourcingRoutes, initializeHostedCandidateSourcing } from "./candidate-sourcing.js";
 import { recruiterWorkspaceRoutes } from "./recruiter-workspace.js";
 import { jobShortlistRoutes } from "./job-shortlist.js";
@@ -1174,6 +1174,14 @@ export function createApp(
     });
     res.json({ id, criteria });
   });
+  const hasJobContact = (job: Record<string, any> | undefined): boolean =>
+    Boolean(
+      job?.vacancyConfirmed === true ||
+      (typeof job?.contactEmail === "string" && job.contactEmail.trim()) ||
+      (typeof job?.email === "string" && job.email.trim()) ||
+      (typeof job?.contactPhone === "string" && job.contactPhone.trim()) ||
+      (typeof job?.phone === "string" && job.phone.trim()),
+    );
   let vectorSearchRunning = false;
   app.post("/api/matches/revise-criteria", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
     requireRole(res.locals.user.role, ["admin", "recruiter"]);
@@ -1181,7 +1189,7 @@ export function createApp(
     const job = (await db.query(
       "SELECT data FROM records WHERE id=$1 AND kind='job'", [input.jobId],
     )).rows[0]?.data;
-    if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter || job.vacancyConfirmed !== true)
+    if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter || !hasJobContact(job))
       return res.status(409).json({ error: "Select a confirmed job to revise its criteria." });
     const output = await buildMatchEvidenceGraph({ db }).invoke({
       request: { operation: "revise_criteria", job, input },
@@ -1224,6 +1232,16 @@ export function createApp(
     if (!job) return res.status(404).json({ error: "Confirmed job not found." });
     res.setHeader("Cache-Control", "no-store");
     return res.json(await currentScorecard(db, jobId) ?? draftJobScorecard(job.data));
+  });
+  app.get("/api/jobs/:id/match-scorecard/revisions", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    await ensureHostedJobOutputs(db);
+    const jobId = z.string().min(1).max(150).parse(req.params.id);
+    const job = (await db.query("SELECT r.data FROM records r WHERE r.id=$1 AND " + confirmedMatchJob, [jobId])).rows[0];
+    if (!job) return res.status(404).json({ error: "Confirmed job not found." });
+    res.setHeader("Cache-Control", "no-store");
+    const revisions = await listScorecards(db, jobId);
+    return res.json({ revisions: revisions.length ? revisions : [draftJobScorecard(job.data)] });
   });
   app.put("/api/jobs/:id/match-scorecard", async (req, res) => {
     await ensureHostedJobOutputs(db);
@@ -1345,7 +1363,7 @@ export function createApp(
     if (!job || job.retiredDiscoveryProvider || job.removedByRecruiter) {
       return res.status(404).json({ error: "Job vacancy not found." });
     }
-    if (job.vacancyConfirmed !== true) {
+    if (!hasJobContact(job)) {
       return res.status(409).json({ error: "Confirm the vacancy before matching resumes." });
     }
     if (vectorSearchRunning) {

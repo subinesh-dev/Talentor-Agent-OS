@@ -1,4 +1,5 @@
 import type { Database } from "./db.js";
+import { jobHasContactSQL } from "./job-match-scorecard.js";
 import type { Input } from "./sources.js";
 
 // Count outbound source requests only. No URLs, query strings or credentials are stored.
@@ -17,7 +18,7 @@ export async function discoveryMetrics(db: Database, now = new Date()) {
   const inventory = `WITH inventory AS (
     SELECT r.id, COALESCE(p.retrieved_at,r.created_at) AS found_at,
       COALESCE(NULLIF(r.data->>'source',''),NULLIF(s.provider_config->>'source',''),'Unspecified') AS source,
-      CASE WHEN r.data->>'vacancyConfirmed'='true' THEN 'confirmed'
+      CASE WHEN ${jobHasContactSQL} THEN 'confirmed'
            WHEN r.data->>'workflowStage'='verification' THEN 'pending' ELSE 'discovered' END AS stage
     FROM records r LEFT JOIN discovery_proposals p ON p.id=r.data->>'discoveryProposalId'
     LEFT JOIN discovery_sources s ON s.id=p.source_id

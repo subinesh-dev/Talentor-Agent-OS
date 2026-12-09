@@ -8,12 +8,62 @@ type Scorecard = {
   niceToHaves: string[];
 };
 
-function structuredEvidence(criterion: string, sections: CandidateProfile["evidence"]) {
+function structuredEvidence(
+  criterion: string,
+  sections: CandidateProfile["evidence"],
+  profile: CandidateProfile,
+  experienceDuration: ReturnType<typeof calculateEmploymentDuration>,
+) {
+  const degreePattern = /\b(?:bachelor|master|mba|beng|bsc|bcom|bba|msc|phd|doctorate|doctor of)\b/i;
+  const bachelorPattern = /\b(?:bachelor|beng|bsc|bcom|bba|ba\b|undergraduate)\b/i;
+  const incompletePattern = /\b(?:candidate|in progress|expected|incomplete|pursuing)\b/i;
+  const eduEntries = sections.filter(({ section }) => (section ?? "").toLowerCase() === "education");
   if (/^graduate or postgraduate degree or equivalent$/i.test(criterion)) {
-    return sections.find(({ section, text }) => section === "education"
-      && /\b(?:bachelor|master|mba|beng|bsc|msc|phd|doctorate|doctor of)\b/i.test(text)
-      && !/\b(?:candidate|in progress|expected|incomplete)\b/i.test(text));
+    const match = eduEntries.find(({ text }) => degreePattern.test(text) && !incompletePattern.test(text));
+    return match ? { entry: match, score: 10, reason: "The profile’s education section lists a degree." } : null;
   }
+  if (/\b(?:degree|bachelor|master|mba|diploma)\b/i.test(criterion)) {
+    const requiresBachelor = /\bbachelor/i.test(criterion) && !/\bmaster|mba|postgraduate\b/i.test(criterion);
+    const levelPattern = requiresBachelor ? bachelorPattern : degreePattern;
+    const completedEntries = eduEntries.filter(({ text }) => levelPattern.test(text) && !incompletePattern.test(text));
+    if (completedEntries.length) {
+      const criterionWords = criterion.toLowerCase().match(/\b[a-z]{4,}\b/g)?.filter((w) => !["degree", "bachelor", "master", "field", "related", "equivalent", "with", "from", "relevant"].includes(w)) ?? [];
+      const exactEntry = completedEntries.find(({ text }) => {
+        const lower = text.toLowerCase();
+        return criterionWords.length === 0 || criterionWords.some((w) => lower.includes(w));
+      });
+      const entry = exactEntry ?? completedEntries[0];
+      return {
+        entry,
+        score: exactEntry ? 10 : 4,
+        reason: exactEntry
+          ? "The profile’s education section lists a completed degree in a relevant field."
+          : "The profile’s education section lists a completed degree, but the field is not an exact match.",
+      };
+    }
+  }
+  if (/\b(?:accounting qualification|professional.*qualification|cpa|acca|chartered|certification)\b/i.test(criterion)) {
+    const qualPattern = /\b(?:cpa|ca\s*\(?singapore\)?|acca|cima|cfa|chartered accountant)\b/i;
+    const allText = [profile.name, profile.headline, ...sections.map((s) => s.text)].filter(Boolean).join(" ");
+    if (qualPattern.test(allText)) {
+      const source = sections.find((s) => qualPattern.test(s.text)) ?? { section: "Profile", text: profile.headline || profile.name || "" };
+      return { entry: source, score: 10, reason: "The profile lists a professional accounting qualification." };
+    }
+  }
+  const yearsMatch = criterion.match(/(\d+)\s*(?:[–-]\s*(\d+))?\s*\+?\s*years?/i);
+  if (yearsMatch && experienceDuration.totalYears > 0) {
+    const minYears = Number(yearsMatch[1]);
+    const totalYears = experienceDuration.totalYears;
+    const score = totalYears >= minYears ? 10 : Math.max(2, Math.round((totalYears / minYears) * 8));
+    return {
+      entry: { section: "Experience", text: `${totalYears} years calculated from employment history.` },
+      score,
+      reason: totalYears >= minYears
+        ? `Employment history documents ${totalYears} years (meets ${minYears}+ years).`
+        : `Employment history documents ${totalYears} years (below ${minYears} years).`,
+    };
+  }
+  return null;
 }
 
 export function linkedInReasoningSections(profile: CandidateProfile) {
@@ -24,6 +74,10 @@ export function linkedInReasoningSections(profile: CandidateProfile) {
 
 export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Scorecard, reasoned?: VerifiedCriterion[]) {
   const sections = profile.evidence ?? [];
+  const experienceEntries = (profile.profileSections?.experience ?? []).length
+    ? (profile.profileSections?.experience ?? [])
+    : sections.filter(entry => /experience/i.test(entry.section ?? "")).map(entry => ({ text: entry.text }));
+  const experienceDuration = calculateEmploymentDuration(experienceEntries);
   const passages = sections.map((entry, index) => ({ page: index + 1, text: entry.text }));
   const skills = profile.skills?.length ? [{ page: sections.length + 1, text: "Skills: " + profile.skills.join(", ") }] : [];
   const reasoningSections = reasoned ? linkedInReasoningSections(profile) : [];
@@ -57,17 +111,17 @@ export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Sc
         references: listed ? [{ section: "Languages", text: [listed.name, level].filter(Boolean).join(" · "), url: profile.sourceUrl }] : [],
       };
     }
-    const source = structuredEvidence(criterion, sections);
+    const source = structuredEvidence(criterion, sections, profile, experienceDuration);
     if (source) return {
-      criterion, priority, verdict: "supported" as const, score: 10,
-      reason: "The profile’s education section lists a degree.",
-      references: [{ ...source, url: profile.sourceUrl }],
+      criterion, priority, verdict: source.score >= 8 ? "supported" as const : "partial" as const, score: source.score,
+      reason: source.reason,
+      references: [{ ...source.entry, url: profile.sourceUrl }],
     };
     const input = { criterion, priority, status: "missing" as const, evidence: null };
     const verified = verifyCriterion(input, passages);
     if (!verified.evidence && skills.length && verifyCriterion(input, skills).evidence) return {
-      criterion, priority, verdict: "partial" as const, score: 0,
-      reason: "The profile lists a related skill. Work evidence is needed to award points.",
+      criterion, priority, verdict: "partial" as const, score: 5,
+      reason: "The profile lists a related skill. Work evidence is needed to award full points.",
       references: [{ section: "Skills", text: skills[0].text, url: profile.sourceUrl }],
     };
     const references = (verified.citations ?? (verified.evidence ? [verified.evidence] : []))
@@ -80,10 +134,6 @@ export function assessLinkedInCandidate(profile: CandidateProfile, scorecard: Sc
   const preferred = checks.filter(check => check.priority === "nice");
   const supportedRequired = required.filter(check => check.verdict === "supported").length;
   const supportedPreferred = preferred.filter(check => check.verdict === "supported").length;
-  const experienceEntries = (profile.profileSections?.experience ?? []).length
-    ? (profile.profileSections?.experience ?? [])
-    : sections.filter(entry => /experience/i.test(entry.section ?? "")).map(entry => ({ text: entry.text }));
-  const experienceDuration = calculateEmploymentDuration(experienceEntries);
   const evidenceStates = checks.map(check =>
     (check as { evidenceState?: string }).evidenceState ?? mapEvidenceState(check.verdict, check.reason),
   );
@@ -131,17 +181,19 @@ export function linkedInOverallScore(
     checks: ReadonlyArray<{ priority: "must" | "nice"; score: number | null }>;
   },
 ) {
-  const assessed = assessment.checks.filter(check => check.score !== null);
-  const totalWeight = assessed.reduce(
-    (sum, check) => sum + (check.priority === "must" ? 2 : 1),
-    0,
-  );
-  if (!totalWeight) return null;
-  const weighted = assessed.reduce(
-    (sum, check) => sum + (check.score ?? 0) * (check.priority === "must" ? 2 : 1),
-    0,
-  );
-  const criteriaScore = weighted / totalWeight;
+  if (!assessment.checks.length) return null;
+  const mustChecks = assessment.checks.filter(check => check.priority === "must");
+  const niceChecks = assessment.checks.filter(check => check.priority === "nice");
+  const avg = (items: ReadonlyArray<{ score: number | null }>) =>
+    items.reduce((sum, item) => sum + (item.score ?? 0), 0) / items.length;
+  let criteriaScore = 0;
+  if (mustChecks.length && niceChecks.length) {
+    criteriaScore = avg(mustChecks) * 0.8 + avg(niceChecks) * 0.2;
+  } else if (mustChecks.length) {
+    criteriaScore = avg(mustChecks);
+  } else {
+    criteriaScore = avg(niceChecks);
+  }
   return Math.round(10 * criteriaScore) / 10;
 }
 
@@ -155,13 +207,12 @@ export function compareLinkedInAssessments(
     const score = ({ assessment }: typeof a) => assessment.roleEvidence.find(check => check.criterion === criterion)?.score ?? 0;
     return score(b) - score(a);
   };
-  return Number(b.assessment.method === "gemini") - Number(a.assessment.method === "gemini")
-    || (a.assessment.method === "gemini" && b.assessment.method === "gemini"
-    ? difference(roleEvidenceCriteria[0].criterion) || difference(roleEvidenceCriteria[1].criterion)
-    : 0)
-    || Number(b.assessment.recommended) - Number(a.assessment.recommended)
+  return Number(b.assessment.recommended) - Number(a.assessment.recommended)
     || b.assessment.coverage.supportedRequired - a.assessment.coverage.supportedRequired
-    || partialRequired(b) - partialRequired(a)
     || (b.assessment.overallScore ?? 0) - (a.assessment.overallScore ?? 0)
-    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred;
+    || partialRequired(b) - partialRequired(a)
+    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred
+    || (a.assessment.method === "gemini" && b.assessment.method === "gemini"
+      ? difference(roleEvidenceCriteria[0].criterion) || difference(roleEvidenceCriteria[1].criterion)
+      : 0);
 }

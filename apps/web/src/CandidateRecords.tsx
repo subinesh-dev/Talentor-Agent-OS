@@ -479,6 +479,15 @@ type LinkedInCandidate = {
     photoUrl?: string;
     openToWork?: boolean | null;
   };
+  assessment?: {
+    overallScore?: number | null;
+    coverage?: {
+      required: number;
+      supportedRequired: number;
+      preferred: number;
+      supportedPreferred: number;
+    };
+  };
 };
 
 type PitchCandidate = {
@@ -499,6 +508,7 @@ export function LinkedInCandidatesList({
   loaded,
   hasFilters,
   pitchedIds,
+  hideContacts,
   onPitch,
   onOpen,
 }: {
@@ -506,6 +516,7 @@ export function LinkedInCandidatesList({
   loaded: boolean;
   hasFilters: boolean;
   pitchedIds?: Set<string>;
+  hideContacts?: boolean;
   onPitch?: (candidate: PitchCandidate) => void;
   onOpen: (record: { id: string; kind: string; data: Record<string, unknown> }) => void;
 }) {
@@ -548,6 +559,7 @@ export function LinkedInCandidatesList({
           <li
             className="workspace-record-row candidate-record-row agent-result-row"
             key={candidate.source_id}
+            style={hideContacts ? { gridTemplateColumns: "minmax(0, 1fr) auto" } : undefined}
             role="button"
             tabIndex={0}
             aria-label={"View details for " + candidate.profile.name}
@@ -559,19 +571,41 @@ export function LinkedInCandidatesList({
               }
             }}
           >
-            <div className="list-card-lead">
+            <div className="list-card-lead" style={hideContacts ? { minWidth: 0, flex: 1 } : undefined}>
               <PersonInitialsAvatar
                 name={candidate.profile.name}
                 photoUrl={candidate.profile.photoUrl}
                 openToWork={candidate.profile.openToWork}
               />
-              <div className="workspace-record-copy">
-                <strong>{displayName}</strong>
-                {skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
+              <div className="workspace-record-copy" style={hideContacts ? { minWidth: 0, overflowWrap: "break-word" } : undefined}>
+                <strong style={hideContacts ? { wordBreak: "normal", overflowWrap: "break-word" } : undefined}>{displayName}</strong>
+                {!hideContacts && skillsLine && <small className="candidate-skills-line">{skillsLine}</small>}
               </div>
             </div>
-            <div className="candidate-row-end">
-              <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} profileUrl={candidate.profile.sourceUrl} />
+            <div className="candidate-row-end" style={hideContacts ? { flexShrink: 0 } : undefined}>
+              {candidate.assessment?.coverage && (candidate.assessment.coverage.required > 0 || candidate.assessment.coverage.preferred > 0) && (
+                <span
+                  style={{ fontSize: 12, color: "var(--muted)", whiteSpace: "nowrap", marginRight: hideContacts ? 0 : 4 }}
+                  title="Match score and satisfied requirements and preferences"
+                >
+                  {[
+                    typeof candidate.assessment.overallScore === "number"
+                      ? `${candidate.assessment.overallScore.toFixed(1)}/10`
+                      : "",
+                    candidate.assessment.coverage.required > 0
+                      ? `${candidate.assessment.coverage.supportedRequired}/${candidate.assessment.coverage.required} req`
+                      : "",
+                    candidate.assessment.coverage.preferred > 0
+                      ? `${candidate.assessment.coverage.supportedPreferred}/${candidate.assessment.coverage.preferred} pref`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              )}
+              {!hideContacts && (
+                <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} profileUrl={candidate.profile.sourceUrl} />
+              )}
               {onPitch && (
                 <button
                   type="button"
@@ -611,6 +645,9 @@ function CandidateList({
   showStageTabs = true,
   sourceTab = "talent",
   onSourceTabChange,
+  pitchOnly = false,
+  pitchHeaderLeft,
+  pitchOnBack,
 }: {
   records: Row[];
   library: boolean;
@@ -621,6 +658,9 @@ function CandidateList({
   showStageTabs?: boolean;
   sourceTab?: TalentStage;
   onSourceTabChange?: (stage: TalentStage) => void;
+  pitchOnly?: boolean;
+  pitchHeaderLeft?: React.ReactNode;
+  pitchOnBack?: () => void;
 }) {
   const pitchRecords = useMemo(() => records.filter(r => r.kind === "candidate" && (r.data?.workflowStage === "pitch" || r.data?.inPitch === true))
     .map(r => ({ id: String(r.id), kind: "candidate" as const, data: r.data as Record<string, any> })), [records]);
@@ -987,15 +1027,6 @@ function CandidateList({
       <button
         type="button"
         role="tab"
-        aria-selected={sourceTab === "pitch"}
-        className={sourceTab === "pitch" ? "is-active" : ""}
-        onClick={() => onSourceTabChange?.("pitch")}
-      >
-        Pitch
-      </button>
-      <button
-        type="button"
-        role="tab"
         aria-selected={sourceTab === "talent"}
         className={sourceTab === "talent" ? "is-active" : ""}
         onClick={() => onSourceTabChange?.("talent")}
@@ -1004,7 +1035,7 @@ function CandidateList({
       </button>
     </div>
   );
-  if (showStageTabs && sourceTab === "pitch") {
+  if (pitchOnly || (showStageTabs && sourceTab === "pitch")) {
     return (
       <section className="panel candidate-records">
         {stageError && <p role="alert" className="error">{stageError}</p>}
@@ -1275,7 +1306,8 @@ function CandidateList({
         <PitchContacts
           records={pitchRecords}
           kind="candidate"
-          headerLeft={candidateStageTabs}
+          headerLeft={pitchHeaderLeft ?? candidateStageTabs}
+          onBack={pitchOnBack}
           onDetails={(record) => onOpen?.(record)}
           onMove={(record) => moveCandidate(record.id, "talent")}
         />
@@ -1976,6 +2008,9 @@ export function CandidateRecords({
   showStageTabs = true,
   sourceTab,
   onSourceTabChange,
+  pitchOnly = false,
+  pitchHeaderLeft,
+  pitchOnBack,
 }: {
   view: "Candidates" | "Resumes";
   records: Row[];
@@ -1987,6 +2022,9 @@ export function CandidateRecords({
   showStageTabs?: boolean;
   sourceTab?: TalentStage;
   onSourceTabChange?: (stage: TalentStage) => void;
+  pitchOnly?: boolean;
+  pitchHeaderLeft?: React.ReactNode;
+  pitchOnBack?: () => void;
 }) {
   if (view === "Resumes") {
     return (
@@ -1998,7 +2036,7 @@ export function CandidateRecords({
       />
     );
   }
-  return <CandidateList records={records} library={library} indexStatus={indexStatus} onOpen={onOpen} onOpenMatch={onOpenMatch} onRefresh={onRefresh} showStageTabs={showStageTabs} sourceTab={sourceTab} onSourceTabChange={onSourceTabChange} />;
+  return <CandidateList records={records} library={library} indexStatus={indexStatus} onOpen={onOpen} onOpenMatch={onOpenMatch} onRefresh={onRefresh} showStageTabs={showStageTabs} sourceTab={sourceTab} onSourceTabChange={onSourceTabChange} pitchOnly={pitchOnly} pitchHeaderLeft={pitchHeaderLeft} pitchOnBack={pitchOnBack} />;
 }
 
 function ResumeRecords({

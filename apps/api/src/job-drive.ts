@@ -120,7 +120,7 @@ export async function summarizeJobCandidateNeed(job: {
   if (!key || (!description && !reqs.length)) return "";
   try {
     const primaryModel = process.env.DISCOVERY_GEMINI_MODEL || process.env.GEMINI_MODEL || config.model;
-    const fallbackModel = "gemini-2.5-flash-lite";
+    const fallbackModel = "gemini-3.5-flash-lite";
     const requestBody = JSON.stringify({
       systemInstruction: {
         parts: [{

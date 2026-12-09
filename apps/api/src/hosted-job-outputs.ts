@@ -308,9 +308,7 @@ export async function readMatchQueueStatus(db: Database) {
 export const talentSourcedProfilesSQL = `SELECT source_id,profile FROM (
   SELECT DISTINCT ON (c.source_id) c.source_id,c.profile,c.stage,c.updated_at,c.job_id
   FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
-  WHERE r.data->>'vacancyConfirmed'='true'
-    AND COALESCE(r.data->>'removedByRecruiter','false')<>'true'
-    AND COALESCE(r.data->>'retiredDiscoveryProvider','false')<>'true'
+  WHERE ${confirmedMatchJob}
     AND EXISTS (SELECT 1 FROM records person WHERE person.kind='candidate'
       AND (person.id=c.source_id OR person.data->>'sourceId'=c.source_id)
       AND COALESCE(person.data->>'removedByRecruiter','false')<>'true'

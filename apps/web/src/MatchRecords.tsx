@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { hasJobContact } from "./job-page-labels";
 import { FormattedRoleDescription } from "./FormattedRoleDescription";
 import {
   ArrowLeft,
@@ -428,7 +429,7 @@ export function MatchRecords({
   const confirmedJobs = records.filter(
     (record) =>
       record.kind === "job" &&
-      record.data.vacancyConfirmed === true &&
+      hasJobContact(record.data) &&
       !record.data.retiredDiscoveryProvider &&
       !record.data.removedByRecruiter,
   );

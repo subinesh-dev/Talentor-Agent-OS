@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowBendUpLeft, ArrowsClockwise, ChatCircle, CheckSquare, Envelope, Info, PaperPlaneTilt, QrCode } from "@phosphor-icons/react";
+import { ArrowBendUpLeft, ArrowLeft, ArrowsClockwise, CaretDown, ChatCircle, Envelope, Info, PaperPlaneTilt, QrCode } from "@phosphor-icons/react";
 import { api, ApiError } from "./api";
 import { WhatsAppLinkModal, type WhatsAppLinkStatus } from "./WhatsAppLinkModal";
+import { hasJobContact } from "./job-page-labels";
 import "./pitch-contacts.css";
 
 type PitchRecord = {
@@ -78,27 +79,25 @@ function messageText(message: Message): string {
 type MailPage = { recipient: string; messages: Message[]; cursor: string | null; canSend: boolean };
 type ChatDraft = { data: { subject?: string; text: string; status: string } };
 
-export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDetails, onMove, moveLabel, kind = "job" }: {
+export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDetails, onBack, kind = "job" }: {
   records: T[];
   kind?: "job" | "candidate";
   headerLeft?: ReactNode;
   onDetails: (record: T) => void;
+  onBack?: () => void;
   onMove?: (record: T) => Promise<void>;
   moveLabel?: string;
 }) {
   const [selectedId, setSelectedId] = useState("");
   const [channel, setChannel] = useState<"mail" | "chat">("mail");
-  const [moving, setMoving] = useState(false);
-  const [moveError, setMoveError] = useState("");
   const options = records.filter(({ kind: recordKind, data }) =>
     recordKind === kind && !data.removedByRecruiter && !data.retiredDiscoveryProvider &&
-    (kind === "candidate" || (data.workflowStage === "verification" && !data.vacancyConfirmed &&
-      data.agencyRestrictionStatus !== "agency_restricted")),
+    (kind === "candidate" || (hasJobContact(data) && data.agencyRestrictionStatus !== "agency_restricted")),
   );
   const selected = options.find(({ id }) => id === selectedId) ?? options[0];
   const candidate = kind === "candidate";
   const contact = candidate ? "Candidate" : "Recruiter";
-  const email = (candidate ? selected?.data.email : selected?.data.contactEmail)?.trim();
+  const email = (candidate ? selected?.data.email || selected?.data.contactEmail : selected?.data.contactEmail || selected?.data.email)?.trim();
   const phoneNumber = (candidate
     ? selected?.data.phone || selected?.data.contactPhone || selected?.data.mobile
     : selected?.data.contactPhone || selected?.data.phone || selected?.data.mobile)?.trim();
@@ -108,45 +107,51 @@ export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDe
 
   return (
     <div className="pitch-contacts">
-      <div className="pitch-contacts-toolbar">
-        {headerLeft}
-        <select aria-label={candidate ? "Candidate" : "Job"} value={selected?.id ?? ""} disabled={!selected} onChange={(event) => setSelectedId(event.target.value)}>
-          {!selected && <option value="">{candidate ? "No saved candidates" : "No jobs in Pitch"}</option>}
-          {options.map(({ id, data }) => (
-            <option key={id} value={id}>
-              {candidate ? [data.name || "Unnamed candidate", data.title].filter(Boolean).join(" · ") : [data.title, data.company].filter(Boolean).join(" · ") || "Untitled job"}
-            </option>
-          ))}
-        </select>
+      {headerLeft && (
+        <div className="pitch-contacts-top-tabs">
+          {headerLeft}
+        </div>
+      )}
+      <div className="intake-control-row pitch-contacts-toolbar">
+        {onBack && (
+          <button
+            type="button"
+            className="discovery-header-icon-btn"
+            aria-label="Back to dashboard"
+            title="Back to dashboard"
+            onClick={onBack}
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          className="discovery-header-icon-btn"
+          aria-label={candidate ? "Candidate details" : "Job details"}
+          title={candidate ? "Candidate details" : "Job details"}
+          disabled={!selected}
+          onClick={() => selected && onDetails(selected)}
+        >
+          <Info size={18} aria-hidden="true" />
+        </button>
+        <div className="agent-match-job-selector-wrap intake-job-selector">
+          <select aria-label={candidate ? "Candidate" : "Job"} value={selected?.id ?? ""} disabled={!selected} onChange={(event) => setSelectedId(event.target.value)}>
+            {!selected && <option value="">{candidate ? "No saved candidates" : "No jobs in Pitch"}</option>}
+            {options.map(({ id, data }) => (
+              <option key={id} value={id}>
+                {candidate ? [data.name || "Unnamed candidate", data.title].filter(Boolean).join(" · ") : [data.title, data.company].filter(Boolean).join(" · ") || "Untitled job"}
+              </option>
+            ))}
+          </select>
+          <CaretDown size={14} weight="bold" className="agent-match-job-selector-caret" aria-hidden="true" />
+        </div>
         <div className="pitch-contacts-actions">
-          <button type="button" className="secondary" disabled={!selected}
-            onClick={() => selected && onDetails(selected)}><Info />View details</button>
           <button type="button" className={channel === "mail" ? "primary" : "secondary"}
             aria-pressed={channel === "mail"} disabled={!selected} onClick={() => setChannel("mail")}><Envelope />Mail</button>
           <button type="button" className={channel === "chat" ? "primary" : "secondary"}
             aria-pressed={channel === "chat"} disabled={!selected} onClick={() => setChannel("chat")}><ChatCircle />Chat</button>
-          {onMove && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={!selected || moving}
-              onClick={() => {
-                if (!selected || moving) return;
-                setMoving(true);
-                setMoveError("");
-                void onMove(selected)
-                  .then(() => setSelectedId(""))
-                  .catch((err) => setMoveError(err instanceof Error ? err.message : "Could not move record."))
-                  .finally(() => setMoving(false));
-              }}
-            >
-              <CheckSquare aria-hidden="true" />
-              {moving ? "Moving…" : moveLabel ?? (candidate ? "Move to Talent" : "Move to Jobs")}
-            </button>
-          )}
         </div>
       </div>
-      {moveError && <p role="alert" className="error">{moveError}</p>}
       {selected && channel === "mail" && (email
         ? <PitchMail key={JSON.stringify([selected.id, email])} id={selected.id} email={email} title={selected.data.title} candidate={candidate} />
         : <p className="pitch-history muted" role="status">{contact} email address isn’t available.</p>)}
