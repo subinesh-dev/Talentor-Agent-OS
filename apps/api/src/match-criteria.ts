@@ -2,6 +2,7 @@ import { z } from "zod";
 import { config } from "./config.js";
 
 const lines = z.array(z.string().trim().min(1).max(350)).max(12);
+const revisionLines = z.array(z.string().trim().min(1).max(350)).max(24);
 export const matchCriteria = z.object({
   mustHaves: lines,
   niceToHaves: lines,
@@ -13,7 +14,12 @@ export const matchCriteria = z.object({
 export const criteriaRevisionRequest = z.object({
   jobId: z.string().trim().min(1).max(150),
   prompt: z.string().trim().min(1).max(16000),
-  criteria: matchCriteria,
+  // Existing scorecards may predate the 12-item output limit. Allow Gemini to
+  // review them first; the returned proposal is still validated by matchCriteria.
+  criteria: z.object({ mustHaves: revisionLines, niceToHaves: revisionLines }).strict().refine(({ mustHaves, niceToHaves }) => {
+    const all = [...mustHaves, ...niceToHaves].map((text) => text.toLowerCase());
+    return all.length <= 24 && all.every((text) => /\p{L}/u.test(text)) && new Set(all).size === all.length;
+  }, "Enter up to 24 distinct skills or experience requirements."),
   focus: z.string().trim().max(1500).default(""),
   location: z.string().trim().max(200).optional(),
   experience: z.string().trim().max(200).optional(),
@@ -159,7 +165,27 @@ async function requestGemini(instruction: string, payload: Record<string, unknow
     ?.filter((part: { thought?: boolean }) => !part.thought)
     .map((part: { text?: string }) => part.text ?? "").join("");
   let raw: unknown;
-  try { raw = JSON.parse(text); } catch {}
+  try {
+    const normalizedText = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    raw = JSON.parse(normalizedText);
+  } catch {}
+  // Gemini occasionally returns one or two extra suggestions despite the
+  // requested limit. Normalize that response before validating it so a good
+  // review is not discarded solely because of the model's list length.
+  if (raw && typeof raw === "object" && raw !== null) {
+    const value = raw as Record<string, unknown>;
+    const criteria = value.criteria && typeof value.criteria === "object" ? value.criteria as Record<string, unknown> : {};
+    const seen = new Set<string>();
+    const take = (items: unknown) => Array.isArray(items)
+      ? items.filter((item): item is string => typeof item === "string")
+        .map(item => item.trim().slice(0, 350))
+        .filter(item => item && /\p{L}/u.test(item) && !seen.has(item.toLowerCase()))
+        .filter(item => { const key = item.toLowerCase(); seen.add(key); return true; })
+      : [];
+    const mustHaves = take(criteria.mustHaves).slice(0, 12);
+    const niceHaves = take(criteria.niceToHaves).slice(0, Math.max(0, 12 - mustHaves.length));
+    raw = { ...value, criteria: { mustHaves, niceToHaves: niceHaves } };
+  }
   const parsed = resultSchema.safeParse(raw);
   if (!parsed.success || [
     parsed.data.focus, parsed.data.message, ...parsed.data.criteria.mustHaves, ...parsed.data.criteria.niceToHaves,

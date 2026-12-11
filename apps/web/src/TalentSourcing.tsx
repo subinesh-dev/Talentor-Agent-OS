@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowUp, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, CircleNotch, Clock, Code, Copy, DotsThreeVertical, Globe, Info, ListBullets, MapPin, PencilSimple, PushPin, Sparkle, TerminalWindow, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowUp, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, CircleNotch, Clock, Code, Copy, DotsThreeVertical, Globe, Info, ListBullets, MapPin, Pause, PencilSimple, Play, PushPin, Sparkle, TerminalWindow, UsersThree, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import {
   buildSearchSummary,
@@ -50,6 +50,7 @@ type AutoFilters = {
   relatedJobTitles?: string[];
   targetCompanies?: string[];
   customParams?: Record<string, unknown> | null;
+  paused?: boolean;
 };
 type TargetingField = "searchQuery" | "location" | "experience" | "language";
 type AutoSettings = { job_id: string; filters: AutoFilters; enabled: boolean; search_key: string };
@@ -95,6 +96,15 @@ type Run = {
     manualPhoneRequested?: boolean;
     profileOnly?: boolean;
     includeEmail?: boolean;
+    geminiDiagnosis?: string;
+    schemaChangesSummary?: string;
+    geminiEvaluation?: {
+      needsRefinement?: boolean;
+      diagnosis?: string;
+      schemaChangesSummary?: string;
+      evaluatedAt?: string;
+      proposedSchema?: CandidateSearchParams;
+    };
     activity?: Partial<Record<MindcasePhase, MindcaseActivity>>;
   };
 };
@@ -240,6 +250,8 @@ type Result = {
   profile: { name: string; headline: string; location: string; sourceUrl: string; skills: string[]; photoUrl?: string; openToWork?: boolean | null };
   assessment: {
     recommended: boolean;
+    overallScore?: number | null;
+    intakeFit?: { fitLabel?: string; reason?: string };
     coverage: { required: number; supportedRequired: number; preferred: number; supportedPreferred: number };
     checks: {
       criterion: string;
@@ -465,6 +477,7 @@ export function TalentSourcing({
     );
   }
 
+  const [openSchemaFromCard, setOpenSchemaFromCard] = useState(false);
   const [targetsModalJobId, setTargetsModalJobId] = useState<string | null>(null);
   const [candidatesModalJobId, setCandidatesModalJobId] = useState<string | null>(null);
   const [modalBatchSearchKey, setModalBatchSearchKey] = useState("");
@@ -550,30 +563,74 @@ export function TalentSourcing({
   async function toggleJobAuto(jobItem: JobRecord, nextEnabled: boolean) {
     setTogglingJobId(jobItem.id);
     setError("");
+    const prevData = data;
+    const existing = data?.autoSettings?.find((item) => item.job_id === jobItem.id)?.filters;
+    const jd = extractFromJd(jobItem);
+    const nextFilters = {
+      title: existing?.title || jd.title,
+      searchQuery: existing?.searchQuery ?? jd.searchQuery ?? "",
+      location: existing?.location || jd.location,
+      french: existing?.french ?? jd.french ?? false,
+      language: existing?.language ?? jd.language ?? "",
+      skills: existing?.skills ?? jd.skills ?? "",
+      experience: existing?.experience ?? jd.experience ?? "",
+      notes: existing?.notes ?? jd.notes ?? "",
+    };
+    setData((curr) => {
+      if (!curr) return curr;
+      const list = curr.autoSettings ?? [];
+      const has = list.some((item) => item.job_id === jobItem.id);
+      const nextAutoSettings = has
+        ? list.map((item) => item.job_id === jobItem.id ? { ...item, enabled: nextEnabled } : item)
+        : [...list, { job_id: jobItem.id, enabled: nextEnabled, filters: nextFilters, search_key: "" }];
+      return { ...curr, autoSettings: nextAutoSettings };
+    });
     try {
-      const existing = data?.autoSettings?.find((item) => item.job_id === jobItem.id)?.filters;
-      const jd = extractFromJd(jobItem);
       await api(
         "/talent-sourcing/jobs/" + encodeURIComponent(jobItem.id) + "/auto" + (nextEnabled ? "?start=1" : ""),
         "PUT",
         {
-          title: existing?.title || jd.title,
-          searchQuery: existing?.searchQuery ?? jd.searchQuery ?? "",
-          location: existing?.location || jd.location,
-          french: existing?.french ?? jd.french ?? false,
-          language: existing?.language ?? jd.language ?? "",
-          skills: existing?.skills ?? jd.skills ?? "",
-          experience: existing?.experience ?? jd.experience ?? "",
-          notes: existing?.notes ?? jd.notes ?? "",
+          ...nextFilters,
           enabled: nextEnabled,
-          includeEmail: true,
-          includeMobile: true,
+          includeEmail: nextEnabled,
+          includeMobile: false,
         },
       );
       await saved?.();
       await load();
     } catch (cause) {
+      setData(prevData);
       setError(cause instanceof Error ? cause.message : "Could not update auto intake.");
+    } finally {
+      setTogglingJobId(null);
+    }
+  }
+
+  async function toggleJobPause(jobItem: JobRecord, nextPaused: boolean) {
+    setTogglingJobId(jobItem.id);
+    setError("");
+    const prevData = data;
+    setData((curr) => {
+      if (!curr) return curr;
+      const list = curr.autoSettings ?? [];
+      const nextAutoSettings = list.map((item) =>
+        item.job_id === jobItem.id
+          ? { ...item, enabled: true, filters: { ...item.filters, paused: nextPaused } }
+          : item,
+      );
+      return { ...curr, autoSettings: nextAutoSettings };
+    });
+    try {
+      await api(
+        "/talent-sourcing/jobs/" + encodeURIComponent(jobItem.id) + "/auto/pause",
+        "PUT",
+        { paused: nextPaused },
+      );
+      await saved?.();
+      await load();
+    } catch (cause) {
+      setData(prevData);
+      setError(cause instanceof Error ? cause.message : "Could not pause auto intake.");
     } finally {
       setTogglingJobId(null);
     }
@@ -635,6 +692,7 @@ export function TalentSourcing({
           className="discovery-horizontal-row is-clickable"
           onClick={(event) => {
             if ((event.target as HTMLElement).closest(".discovery-row-actions")) return;
+            setOpenSchemaFromCard(false);
             setTargetsModalJobId(jobItem.id);
           }}
         >
@@ -678,16 +736,21 @@ export function TalentSourcing({
             </div>
           </div>
           {isJobRunning(jobItem.id) && (() => {
+            const jobPaused = Boolean(jobSettings?.filters?.paused);
             const latestJobRun = data?.runs?.find((r) => r.job_id === jobItem.id);
             const baseMs = latestJobRun?.created_at ? new Date(latestJobRun.created_at).getTime() : nowMs;
             const elapsedSec = Math.max(0, Math.floor((nowMs - baseMs) / 1000));
-            const remainingSec = (120 - (elapsedSec % 120)) % 120;
+            const remainingSec = (300 - (elapsedSec % 300)) % 300;
             const mins = Math.floor(remainingSec / 60);
             const secs = remainingSec % 60;
             const countdown = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
             return (
               <div style={{ flex: "1 1 0", display: "flex", justifyContent: "center", alignItems: "center", minWidth: 0 }}>
-                {latestJobRun?.status === "failed" && !activeJobRun ? (
+                {jobPaused ? (
+                  <span className="muted" style={{ fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>
+                    Paused
+                  </span>
+                ) : latestJobRun?.status === "failed" && !activeJobRun ? (
                   <span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
                     {`Failed${latestJobRun.error ? `: ${latestJobRun.error}` : ""}`}
                   </span>
@@ -698,6 +761,30 @@ export function TalentSourcing({
             );
           })()}
           <div className="discovery-row-actions" style={{ position: "relative" }}>
+            <button type="button" className="secondary" onClick={event => {
+              event.stopPropagation();
+              setOpenSchemaFromCard(true);
+              setTargetsModalJobId(jobItem.id);
+            }}><Code size={16} aria-hidden="true" /> View Schema</button>
+            {isJobRunning(jobItem.id) && (() => {
+              const jobPaused = Boolean(jobSettings?.filters?.paused);
+              return (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={togglingJobId === jobItem.id}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                  aria-label={jobPaused ? `Resume ${jobItem.data.title || "job"}` : `Pause ${jobItem.data.title || "job"}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void toggleJobPause(jobItem, !jobPaused);
+                  }}
+                >
+                  {jobPaused ? <Play size={14} weight="fill" aria-hidden="true" /> : <Pause size={14} weight="fill" aria-hidden="true" />}
+                  {togglingJobId === jobItem.id ? (jobPaused ? "Resuming…" : "Pausing…") : (jobPaused ? "Resume" : "Pause")}
+                </button>
+              );
+            })()}
             <button
               type="button"
               className="icon-button"
@@ -870,6 +957,7 @@ export function TalentSourcing({
           job={targetsJob}
           settings={targetsSettings}
           autoOpen
+          initialSchemaOpen={openSchemaFromCard}
           onClose={() => setTargetsModalJobId(null)}
           onOpenCandidates={() => {
             setTargetsModalJobId(null);
@@ -1023,25 +1111,26 @@ function extractFromJd(job: JobRecord): AutoFilters {
 const LOCATION_PRESETS = ["Singapore", "Remote", "Malaysia", "India", "United States", "United Kingdom"] as const;
 const EXPERIENCE_PRESETS = ["1+ years", "3+ years", "5+ years", "7+ years", "10+ years"] as const;
 
-function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose, onOpenCandidates, onOpenCandidate }: {
+function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, initialSchemaOpen = false, onClose, onOpenCandidates, onOpenCandidate }: {
   job: JobRecord;
   settings?: AutoSettings;
   onSaved: (startedRunId?: string) => Promise<void>;
   autoOpen?: boolean;
+  initialSchemaOpen?: boolean;
   onClose?: () => void;
   onOpenCandidates?: () => void;
   onOpenCandidate?: (record: { id: string; kind: string; data: Record<string, unknown> }) => void;
 }) {
   const jdDefaults = extractFromJd(job);
   const [suggestions, setSuggestions] = useState<Partial<AutoFilters>>();
-  const [loadingSuggestions, setLoadingSuggestions] = useState(true);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(!settings?.filters && !initialSchemaOpen);
   const [suggestionError, setSuggestionError] = useState("");
   const [schemaPreview, setSchemaPreview] = useState<{ method: string; endpoint: string; body: unknown } | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
   const [schemaError, setSchemaError] = useState("");
+  const [schemaRevision, setSchemaRevision] = useState<number | null>(null);
   const [relatedTitlesDraft, setRelatedTitlesDraft] = useState<string>();
   const [targetEmployersDraft, setTargetEmployersDraft] = useState<string>();
-  const [titlesSectionOpen, setTitlesSectionOpen] = useState(false);
   const [titlesExpanded, setTitlesExpanded] = useState(false);
   const [companiesExpanded, setCompaniesExpanded] = useState(false);
   const relatedTitles = relatedTitlesDraft ?? (settings?.filters.relatedJobTitles ?? suggestions?.relatedJobTitles ?? []).join(", ");
@@ -1059,6 +1148,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
     skills: settings?.filters?.skills || jdDefaults.skills,
     experience: settings?.filters?.experience || jdDefaults.experience,
     notes: settings?.filters?.notes || jdDefaults.notes,
+    customParams: settings?.filters?.customParams,
   }));
   const targetingValueAtFocus = useRef<Record<TargetingField, string>>({
     searchQuery: filters.searchQuery ?? "",
@@ -1072,9 +1162,13 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
   const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
   const [scorecard, setScorecard] = useState<JobScorecard | null>(null);
   const [revisions, setRevisions] = useState<JobScorecard[]>([]);
+  const [revisionSort, setRevisionSort] = useState("newest");
+  const [hideEmptyRevisions, setHideEmptyRevisions] = useState(false);
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const [scorecardError, setScorecardError] = useState("");
   const [revCandidates, setRevCandidates] = useState<Result[]>([]);
+  const [allJobCandidates, setAllJobCandidates] = useState<Result[]>([]);
+  const [allJobCandidatesLoaded, setAllJobCandidatesLoaded] = useState(false);
   const [revRuns, setRevRuns] = useState<Run[]>([]);
   const [revCandidatesLoaded, setRevCandidatesLoaded] = useState(false);
   const [revCandidatesOpen, setRevCandidatesOpen] = useState(true);
@@ -1084,6 +1178,10 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
   const jobId = job.id;
   useEffect(() => {
     let active = true;
+    if (initialSchemaOpen || settings?.filters) {
+      setLoadingSuggestions(false);
+      return;
+    }
     api("/talent-sourcing/jobs/" + encodeURIComponent(jobId) + "/auto/suggestions", "POST")
       .then(({ filters }) => {
         if (!active) return;
@@ -1180,9 +1278,14 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
           setRelatedTitlesDraft(undefined);
           setTargetEmployersDraft(undefined);
         }
-        const filtered = selectedRevision > 0
+        const filtered = (selectedRevision > 0
           ? all.filter((c) => Number(c.scorecard_revision) === selectedRevision)
-          : all;
+          : all
+        ).slice().sort((a, b) => {
+          const sa = typeof a.assessment?.overallScore === "number" ? a.assessment.overallScore : -1;
+          const sb = typeof b.assessment?.overallScore === "number" ? b.assessment.overallScore : -1;
+          return sb - sa;
+        });
         setRevCandidates(filtered);
         setRevCandidatesLoaded(true);
       })
@@ -1197,11 +1300,56 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
   const enabled = optimisticEnabled ?? (settings?.enabled ?? false);
   const valid = Boolean(filters.title.trim());
   const [targetsOpen, setTargetsOpen] = useState(autoOpen);
+  useEffect(() => {
+    if (!targetsOpen) return;
+    let active = true;
+    setAllJobCandidatesLoaded(false);
+    api("/talent-sourcing?revisionSummary=1&jobId=" + encodeURIComponent(jobId))
+      .then((res: { candidates?: Result[]; runs?: Run[] }) => {
+        if (!active) return;
+        setAllJobCandidates(Array.isArray(res?.candidates) ? res.candidates : []);
+        setAllJobCandidatesLoaded(true);
+        if (Array.isArray(res?.runs)) setRevRuns(res.runs);
+      })
+      .catch(() => {
+        if (active) setAllJobCandidatesLoaded(true);
+      });
+    return () => { active = false; };
+  }, [jobId, targetsOpen]);
   const [targetsChatInput, setTargetsChatInput] = useState("");
   const [aiWindowOpen, setAiWindowOpen] = useState(false);
   const [schemaEditing, setSchemaEditing] = useState(false);
   const [schemaDraft, setSchemaDraft] = useState("");
   const [schemaCopied, setSchemaCopied] = useState(false);
+  const [schemaChatInput, setSchemaChatInput] = useState("");
+  const [schemaChatBusy, setSchemaChatBusy] = useState(false);
+  const [schemaChatMessages, setSchemaChatMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
+  const [schemaChatOpen, setSchemaChatOpen] = useState(false);
+  async function sendSchemaChat(event: React.FormEvent) {
+    event.preventDefault();
+    const message = schemaChatInput.trim();
+    if (!message || schemaChatBusy || !schemaPreview) return;
+    setSchemaError("");
+    let body: { params?: unknown };
+    try { body = schemaEditing ? JSON.parse(schemaDraft) : schemaPreview.body as { params?: unknown }; }
+    catch { setSchemaError("Fix the JSON syntax before sending a message."); return; }
+    const history = schemaChatMessages.slice(-8);
+    setSchemaChatBusy(true);
+    setSchemaChatMessages(previous => [...previous, { role: "user", text: message }]);
+    setSchemaChatInput("");
+    try {
+      const result: { reply: string; params: CandidateSearchParams } = await api(
+        "/talent-sourcing/jobs/" + encodeURIComponent(jobId) + "/auto/schema-chat", "POST",
+        { message, params: body.params ?? body, history },
+      );
+      setSchemaDraft(JSON.stringify({ params: result.params }, null, 2));
+      setSchemaEditing(true);
+      setSchemaChatMessages(previous => [...previous, { role: "assistant", text: result.reply }]);
+    } catch (error) {
+      setSchemaError(error instanceof Error ? error.message : "Could not update the schema.");
+      setSchemaChatInput(message);
+    } finally { setSchemaChatBusy(false); }
+  }
   const targetsDrawer = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (autoOpen && targetsDrawer.current && !targetsDrawer.current.open) {
@@ -1284,33 +1432,53 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
       ...(relatedTitlesDraft !== undefined ? { relatedJobTitles: parseList(relatedTitles, 49) } : {}),
       ...(targetEmployersDraft !== undefined ? { targetCompanies: parseList(targetEmployers, 50) } : {}),
       ...(nextFilters.customParams !== undefined ? { customParams: nextFilters.customParams } : {}),
-      ...(nextEnabled || start ? { includeEmail: true, includeMobile: true } : {}),
+      ...(nextEnabled || start ? { includeEmail: true, includeMobile: false } : {}),
     };
   }
 
-  async function viewSchema() {
+  const openedCardSchema = useRef(false);
+  useEffect(() => {
+    if (!initialSchemaOpen || openedCardSchema.current) return;
+    openedCardSchema.current = true;
+    void viewLatestSchema();
+  }, [initialSchemaOpen]);
+  async function viewLatestSchema() {
+    setSchemaRevision(null);
     if (schemaPreview) {
       setSchemaPreview(null);
+      setSchemaEditing(false);
       return;
     }
-    if (selectedRevision !== null) {
-      const runForRev = revRuns.find((r) => Number(r.scorecard_revision) === selectedRevision && r.params);
-      if (runForRev?.params) {
-        setSchemaError("");
-        setSchemaPreview({
-          method: "POST",
-          endpoint: "/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15",
-          body: { params: runForRev.params },
-        });
-        return;
-      }
-    }
+    setAiWindowOpen(false);
+    setRevCandidatesOpen(false);
     setSchemaLoading(true);
     setSchemaError("");
     try {
-      setSchemaPreview(await api("/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview", "POST", requestFilters(filters, enabled)));
+      if (valid) {
+        setSchemaPreview(await api("/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview", "POST", requestFilters(filters, enabled)));
+      } else {
+        const latestRunWithParams = revRuns.find((r) => r.params);
+        if (latestRunWithParams?.params) {
+          setSchemaPreview({
+            method: "POST",
+            endpoint: "/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15",
+            body: { params: latestRunWithParams.params },
+          });
+        } else {
+          setSchemaPreview(await api("/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview", "POST", requestFilters(filters, enabled)));
+        }
+      }
     } catch (error) {
-      setSchemaError(error instanceof Error ? error.message : "Could not build the request preview.");
+      const latestRunWithParams = revRuns.find((r) => r.params);
+      if (latestRunWithParams?.params) {
+        setSchemaPreview({
+          method: "POST",
+          endpoint: "/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15",
+          body: { params: latestRunWithParams.params },
+        });
+      } else {
+        setSchemaError(error instanceof Error ? error.message : "Could not build the request preview.");
+      }
     } finally {
       setSchemaLoading(false);
     }
@@ -1467,12 +1635,14 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
       id="intake-preferences-drawer"
       ref={targetsDrawer}
       className="intake-preferences-drawer"
-      aria-labelledby="intake-preferences-title"
+      style={initialSchemaOpen ? { gridTemplateRows: "minmax(0, 1fr)" } : undefined}
+      aria-labelledby={initialSchemaOpen ? "intake-schema-title" : "intake-preferences-title"}
       onClose={() => { setTargetsOpen(false); setAiWindowOpen(false); setSchemaPreview(null); setSchemaError(""); onClose?.(); }}
       onClick={event => {
         if (event.target === event.currentTarget) targetsDrawer.current?.close();
       }}
     >
+      {!initialSchemaOpen && <>
       <header className="intake-preferences-header">
         <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
           {selectedRevision !== null && revisions.length > 0 && (
@@ -1510,21 +1680,20 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
           >
             <X size={18} aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className={"icon-button" + (schemaPreview ? " is-active" : "")}
-            onClick={() => void viewSchema()}
-            disabled={schemaLoading || busy || !valid}
-            aria-expanded={Boolean(schemaPreview)}
-            aria-label={schemaLoading ? "Building API schema preview" : schemaPreview ? "Hide API schema" : "View API schema"}
-            title={schemaLoading ? "Building API schema preview" : schemaPreview ? "Hide API schema" : "View API schema"}
-          >
-            <Code size={18} aria-hidden="true" />
-          </button>
+
           <button
             type="button"
             className={"icon-button" + (aiWindowOpen ? " is-active" : "")}
-            onClick={() => setAiWindowOpen((open) => !open)}
+            onClick={() => {
+              setAiWindowOpen((open) => {
+                const next = !open;
+                if (next) {
+                  setSchemaPreview(null);
+                  setSchemaEditing(false);
+                }
+                return next;
+              });
+            }}
             disabled={busy}
             aria-expanded={aiWindowOpen}
             aria-label={aiWindowOpen ? "Hide AI assistant" : "Open AI assistant"}
@@ -1532,20 +1701,6 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
           >
             <Sparkle size={18} weight="fill" aria-hidden="true" />
           </button>
-          {onOpenCandidates && (
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => {
-                targetsDrawer.current?.close();
-                onOpenCandidates();
-              }}
-              aria-label="View candidates"
-              title="Candidates"
-            >
-              <UsersThree size={18} aria-hidden="true" />
-            </button>
-          )}
         </div>
       </header>
       <div className="intake-preferences-body">
@@ -1553,15 +1708,92 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
           <div style={{ display: "grid", gap: 8, marginBottom: 16 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <strong style={{ fontSize: 13 }}>Target revisions ({revisions.length})</strong>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                  <input type="checkbox" checked={hideEmptyRevisions} disabled={!allJobCandidatesLoaded} onChange={event => setHideEmptyRevisions(event.target.checked)} />
+                  Hide empty revisions
+                </label>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                  Sort
+                  <select aria-label="Sort revisions" value={revisionSort} onChange={event => setRevisionSort(event.target.value)}>
+                    <option value="newest">Newest first</option>
+                    <option value="oldest">Oldest first</option>
+                    <option value="new">Most new candidates</option>
+                    <option value="score">Highest top score</option>
+                  </select>
+                </label>
+              </div>
             </div>
             <div className="discovery-horizontal-list" role="list" aria-label="Target revisions">
-              {revisions.map((rev) => (
+              {revisions.filter(rev => !hideEmptyRevisions || allJobCandidates.some(c => Number(c.scorecard_revision) === rev.revision))
+                .sort((a, b) => {
+                  if (revisionSort === "oldest") return a.revision - b.revision;
+                  if (revisionSort === "new") {
+                    const count = (revision: number) => revRuns.find(r => Number(r.scorecard_revision) === revision)?.diagnostics?.validProfiles ?? -1;
+                    return count(b.revision) - count(a.revision) || b.revision - a.revision;
+                  }
+                  if (revisionSort === "score") {
+                    const best = (revision: number) => Math.max(-1, ...allJobCandidates.filter(c => Number(c.scorecard_revision) === revision).map(c => c.assessment?.overallScore ?? -1));
+                    return best(b.revision) - best(a.revision) || b.revision - a.revision;
+                  }
+                  return b.revision - a.revision;
+                }).map((rev) => {
+                const revRun = revRuns.find((r) => Number(r.scorecard_revision) === rev.revision);
+                const isLatest = rev.revision === revisions[0]?.revision;
+                const revPeople = allJobCandidates.filter((c) => Number(c.scorecard_revision) === rev.revision);
+                const topPeople = revPeople.filter((c) => typeof c.assessment?.overallScore === "number" && Number.isFinite(c.assessment.overallScore))
+                  .sort((a, b) => b.assessment!.overallScore! - a.assessment!.overallScore! || a.profile.name.localeCompare(b.profile.name))
+                  .slice(0, 3);
+                const renderMiniAvatar = (c: Result) => {
+                  const initials = (c.profile.name || "?")
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase() ?? "")
+                    .join("");
+                  const scoreTitle = typeof c.assessment?.overallScore === "number"
+                    ? `${c.profile.name} (${c.assessment.overallScore.toFixed(1)} / 10)`
+                    : c.profile.name;
+                  return (
+                    <span key={c.source_id} style={{ display: "inline-flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                    <span
+                      title={scoreTitle}
+                      style={{
+                        width: 44,
+                        height: 44,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                        borderRadius: 6,
+                        overflow: "hidden",
+                        background: "var(--surface-2, #eef2f6)",
+                        fontSize: 14,
+                        fontWeight: 700,
+                        color: "var(--ink)",
+                        boxSizing: "border-box",
+                      }}
+                    >
+                      {c.profile.photoUrl ? (
+                        <img
+                          src={c.profile.photoUrl}
+                          alt={c.profile.name}
+                          style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center top", display: "block" }}
+                        />
+                      ) : (
+                        initials
+                      )}
+                    </span>
+                    </span>
+                  );
+                };
+                return (
                 <div
                   key={rev.revision}
                   role="button"
                   tabIndex={0}
                   className="discovery-job-card"
-                  style={{ cursor: "pointer", padding: "10px 14px" }}
+                  style={{ cursor: "pointer", padding: "18px 20px", minHeight: 110 }}
                   onClick={() => {
                     setScorecard(rev);
                     setSelectedRevision(rev.revision);
@@ -1574,149 +1806,76 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
                     }
                   }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                    <strong style={{ fontSize: 13.5 }}>
-                      {rev.revision > 0 ? `Revision ${rev.revision}` : "Draft scorecard"}
-                    </strong>
-                    <span className="muted" style={{ fontSize: 12 }}>
-                      {rev.origin === "recruiter" ? "Recruiter edited" : "From job description"}
-                      {rev.created_at ? ` · ${new Date(rev.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}` : ""}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <div style={{ display: "grid", gap: 6, flexShrink: 0 }}>
+                      <strong style={{ fontSize: 17, whiteSpace: "nowrap" }}>
+                        {rev.revision > 0 ? `Revision ${rev.revision}` : "Draft scorecard"}
+                      </strong>
+                      <span className="muted" style={{ fontSize: 12 }}>Fetched: {revRun?.diagnostics?.returned ?? "—"}</span>
+                      <span className="muted" style={{ fontSize: 12 }}>New: {revRun?.diagnostics?.validProfiles ?? "—"}</span>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flex: "1 1 auto", justifyContent: "center", flexWrap: "wrap", minWidth: 0 }}>
+                      {!allJobCandidatesLoaded ? (
+                        <span className="muted" style={{ fontSize: 12 }}>Loading…</span>
+                      ) : revPeople.length === 0 || topPeople.length === 0 ? (
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {!isLatest
+                            ? (revPeople.length === 0 ? "No candidates" : "No matching candidates")
+                            : revRun && ["queued", "submitting", "waiting", "processing"].includes(revRun.status)
+                              ? "Fetching candidates…"
+                              : !revRun
+                                ? (enabled ? "Waiting for API run…" : "Paused — job moved to In Ready")
+                                : revRun.status === "failed"
+                                  ? "Run paused"
+                                  : !revRun.diagnostics?.geminiEvaluation
+                                    ? "Reviewing with Gemini…"
+                                    : revPeople.length === 0
+                                      ? "No new candidates"
+                                      : "No matching candidates"}
+                        </span>
+                      ) : (
+                        topPeople.map((c) => renderMiniAvatar(c))
+                      )}
+                    </div>
+                    <span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                      {rev.created_at ? new Date(rev.created_at).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : ""}
                     </span>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
+            {hideEmptyRevisions && !revisions.some(rev => allJobCandidates.some(c => Number(c.scorecard_revision) === rev.revision)) && <p className="muted">No revisions with candidates.</p>}
           </div>
         )}
         {targetsOpen && loadingSuggestions && <p role="status">Generating targets…</p>}
-        {targetsOpen && !loadingSuggestions && schemaPreview && (
-          <div className="intake-api-exchange is-full-sidebar" aria-label="LinkedIn API request preview">
-            <p className="muted">Preview of the next profile search. Email and mobile lookups are separate.</p>
-            <div className="intake-api-schema-toolbar">
-              <p className="intake-api-endpoint">{schemaPreview.method} {schemaPreview.endpoint}</p>
-              <div className="intake-api-schema-actions">
-                <button
-                  type="button"
-                  className="icon-button"
-                  aria-label={schemaCopied ? "Copied API schema" : "Copy API schema"}
-                  title={schemaCopied ? "Copied" : "Copy API schema"}
-                  onClick={() => {
-                    const text = schemaEditing ? schemaDraft : JSON.stringify(schemaPreview.body, null, 2);
-                    void navigator.clipboard?.writeText(text).then(() => {
-                      setSchemaCopied(true);
-                      window.setTimeout(() => setSchemaCopied(false), 1800);
-                    }).catch(() => {});
-                  }}
-                >
-                  {schemaCopied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-                </button>
-                <button
-                  type="button"
-                  className={"icon-button" + (schemaEditing ? " is-active" : "")}
-                  aria-label={schemaEditing ? "Cancel editing API schema" : "Edit API schema"}
-                  aria-pressed={schemaEditing}
-                  title={schemaEditing ? "Cancel edit" : "Edit API schema"}
-                  onClick={() => {
-                    setSchemaError("");
-                    if (schemaEditing) {
-                      setSchemaEditing(false);
-                    } else {
-                      setSchemaDraft(JSON.stringify(schemaPreview.body, null, 2));
-                      setSchemaEditing(true);
-                    }
-                  }}
-                >
-                  <PencilSimple size={16} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-            {(schemaError || saveError) && <p className="error" role="alert">{schemaError || saveError}</p>}
-            {schemaEditing ? (
-              <div className="intake-api-schema-editor">
-                <textarea
-                  aria-label="Edit API schema JSON"
-                  rows={18}
-                  value={schemaDraft}
-                  onChange={(event) => {
-                    if (schemaError) setSchemaError("");
-                    setSchemaDraft(event.target.value);
-                  }}
-                />
-                <div className="intake-api-schema-editor-actions">
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => {
-                      setSchemaError("");
-                      setSchemaEditing(false);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={busy}
-                    onClick={async () => {
-                      let parsed: unknown;
-                      try {
-                        parsed = JSON.parse(schemaDraft);
-                      } catch {
-                        setSchemaError("Invalid JSON syntax.");
-                        return;
-                      }
-                      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-                        setSchemaError("Schema must be a JSON object.");
-                        return;
-                      }
-                      const rawObj = parsed as Record<string, any>;
-                      const paramsObj = (rawObj.params && typeof rawObj.params === "object" && !Array.isArray(rawObj.params))
-                        ? rawObj.params as Record<string, unknown>
-                        : rawObj;
-                      const nextFilters: AutoFilters = {
-                        ...filters,
-                        customParams: paramsObj,
-                      };
-                      if (Array.isArray(paramsObj.locations)) {
-                        nextFilters.location = paramsObj.locations.filter((v): v is string => typeof v === "string").join(", ").slice(0, 100);
-                      }
-                      nextFilters.searchQuery = typeof paramsObj.searchQuery === "string"
-                        ? paramsObj.searchQuery.slice(0, 4000)
-                        : "";
-                      if (Array.isArray(paramsObj.profileLanguages)) {
-                        const langs = paramsObj.profileLanguages.filter((v): v is string => typeof v === "string").join(", ");
-                        nextFilters.language = langs.slice(0, 60);
-                        nextFilters.french = /\bfrench\b/i.test(langs);
-                      }
-                      setRelatedTitlesDraft(undefined);
-                      setTargetEmployersDraft(undefined);
-                      setSchemaError("");
-                      try {
-                        const ok = await save(enabled, nextFilters);
-                        if (!ok) return;
-                        const refreshedPreview = await api(
-                          "/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview",
-                          "POST",
-                          requestFilters(nextFilters, enabled),
-                        );
-                        setSchemaPreview(refreshedPreview);
-                        setSchemaEditing(false);
-                      } catch (cause) {
-                        setSchemaError(cause instanceof Error ? cause.message : "Could not save schema.");
-                      }
-                    }}
-                  >
-                    Save schema
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <pre tabIndex={0}>{JSON.stringify(schemaPreview.body, null, 2)}</pre>
-            )}
-          </div>
+        {targetsOpen && !loadingSuggestions && schemaError && !schemaPreview && (
+          <p className="error" role="alert" style={{ marginBottom: 12 }}>{schemaError}</p>
         )}
-        {targetsOpen && !loadingSuggestions && !schemaPreview && selectedRevision !== null && (
+        {targetsOpen && !loadingSuggestions && selectedRevision !== null && (() => {
+          const selectedRun = revRuns.find((r) => Number(r.scorecard_revision) === selectedRevision);
+          const prevRun = revRuns.find((r) => Number(r.scorecard_revision) === selectedRevision - 1);
+          const diagText =
+            selectedRun?.diagnostics?.geminiDiagnosis ||
+            prevRun?.diagnostics?.geminiEvaluation?.diagnosis ||
+            "";
+          const summaryText =
+            selectedRun?.diagnostics?.schemaChangesSummary ||
+            prevRun?.diagnostics?.geminiEvaluation?.schemaChangesSummary ||
+            "";
+          const geminiText = diagText || summaryText;
+          return (
           <>
+            {selectedRevision >= 56 && geminiText && (
+              <section className="intake-preferences-section" aria-labelledby="intake-reasoning-title">
+                <h3 id="intake-reasoning-title" style={{ margin: "0 0 8px" }}>Reasoning</h3>
+                <p className="muted" style={{ margin: 0, lineHeight: 1.5, fontSize: 13.5 }}>
+                  {diagText}
+                  {diagText && summaryText ? " " : ""}
+                  {summaryText}
+                </p>
+              </section>
+            )}
             <section className="intake-preferences-section" aria-labelledby="intake-search-filters-title">
               <div className="intake-preferences-section-heading">
                 <h3 id="intake-search-filters-title">Search filters</h3>
@@ -1727,16 +1886,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
               {suggestionError && <p role="status">{suggestionError}</p>}
             </section>
             <section className="intake-preferences-section" aria-labelledby="intake-title-employer-title">
-              <button
-                type="button"
-                className="intake-target-section-toggle"
-                aria-expanded={titlesSectionOpen}
-                onClick={() => setTitlesSectionOpen(open => !open)}
-              >
-                <h3 id="intake-title-employer-title">Titles and companies</h3>
-                {titlesSectionOpen ? <CaretUp size={16} aria-hidden="true" /> : <CaretDown size={16} aria-hidden="true" />}
-              </button>
-              {titlesSectionOpen && (
+              <h3 id="intake-title-employer-title" style={{ margin: "0 0 10px" }}>Titles and companies</h3>
                 <div className="intake-title-employer-fields">
                   <div className="intake-target-group">
                     <div className="intake-target-group-head">
@@ -1815,61 +1965,228 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
                     )}
                   </div>
                 </div>
-              )}
-            </section>
-            <section className="intake-preferences-section" aria-label="Job requirements">
-              {scorecardError ? <p role="alert">{scorecardError}</p> : (
-                <JobRequirementsPanel
-                  job={job}
-                  jobId={jobId}
-                  scorecard={scorecard}
-                  title="Job requirements"
-                  searchFocus={filters.notes ?? ""}
-                  showSearchSummary={false}
-                  hideMeta
-                  onSaved={async updated => {
-                    setScorecard(updated);
-                    setSelectedRevision(updated.revision);
-                    setRevisions(prev => [updated, ...prev.filter(r => r.revision !== updated.revision)]);
-                    try {
-                      const refreshed = await api(
-                        "/talent-sourcing/jobs/" + encodeURIComponent(jobId) + "/auto/suggestions",
-                        "POST",
-                        { refresh: true },
-                      ) as { filters?: Partial<AutoFilters> };
-                      if (refreshed?.filters) {
-                        setSuggestions(refreshed.filters);
-                        setRelatedTitlesDraft(undefined);
-                        setTargetEmployersDraft(undefined);
-                        const nextFilters: AutoFilters = {
-                          ...filters,
-                          searchQuery: refreshed.filters.searchQuery ?? filters.searchQuery,
-                          location: refreshed.filters.location ?? filters.location,
-                          language: refreshed.filters.language ?? filters.language,
-                          french: refreshed.filters.french ?? filters.french,
-                          experience: refreshed.filters.experience ?? filters.experience,
-                          relatedJobTitles: refreshed.filters.relatedJobTitles,
-                          targetCompanies: refreshed.filters.targetCompanies,
-                          customParams: null,
-                        };
-                        setFilters(nextFilters);
-                        if (enabled) void save(true, nextFilters);
-                        else void onSaved();
-                        return;
-                      }
-                    } catch {}
-                    if (enabled) void save(true, filters);
-                    else void onSaved();
-                  }}
-                />
-              )}
             </section>
             {saveError && <p className="error" role="alert">{saveError}</p>}
             {message && <p className="muted" role="status">{message}</p>}
           </>
-        )}
+          );
+        })()}
       </div>
-      {selectedRevision !== null && !aiWindowOpen && revCandidatesOpen && (
+      </>}
+      {initialSchemaOpen && !schemaPreview && (
+        <section aria-label="API Schema" style={{ padding: 24 }}>
+          <header className="intake-preferences-header">
+            <h2 id="intake-schema-title">API Schema</h2>
+            <button className="icon-button" aria-label="Close API schema" onClick={() => targetsDrawer.current?.close()}><X size={18} /></button>
+          </header>
+          {schemaError ? <><p className="error" role="alert">{schemaError}</p><button onClick={() => void viewLatestSchema()}>Retry</button></> : <p role="status">Loading API schema…</p>}
+        </section>
+      )}
+      {!initialSchemaOpen && selectedRevision !== null && !schemaPreview && (
+        <button type="button" className="primary" style={{ position: "absolute", right: 24, bottom: 24, zIndex: 70, boxShadow: "0 8px 24px rgb(0 0 0 / 18%)" }}
+          onClick={() => {
+            const run = revRuns.find((r) => Number(r.scorecard_revision) === selectedRevision && r.params);
+            if (!run?.params) { setSchemaError("No saved API request is available for this revision."); return; }
+            setSchemaRevision(selectedRevision);
+            setSchemaEditing(false);
+            setSchemaError("");
+            setAiWindowOpen(false);
+            setSchemaPreview({ method: "POST", endpoint: "/v1/data/linkedin/profiles/run?wait=true&wait_timeout=15", body: { params: run.params } });
+          }}>
+          View Schema
+        </button>
+      )}
+      {targetsOpen && schemaPreview && (
+        <section className="intake-ai-left-window schema-floating-shell" aria-label="LinkedIn API request preview"
+          style={initialSchemaOpen ? { position: "static", width: "100%", minWidth: 0, height: "100%", maxHeight: "none", border: 0, boxShadow: "none" } : schemaRevision !== null ? { position: "absolute", inset: 0, width: "100%", minWidth: 0, height: "100%", maxHeight: "none", zIndex: 80, gridTemplateRows: "auto minmax(0, 1fr)", background: "var(--panel, #fff)" } : undefined}>
+          <header className="intake-preferences-header">
+            <div>
+              <h2 id="intake-schema-title">API Schema</h2>
+              <p>{schemaRevision !== null ? `Saved request used for Revision ${schemaRevision}` : "Latest search request payload"} · {job.data.title || "Untitled job"}</p>
+            </div>
+            <div className="schema-window-controls">
+              <button type="button" className="icon-button" aria-label="Close API schema" onClick={() => {
+                if (initialSchemaOpen) { targetsDrawer.current?.close(); return; }
+                setSchemaPreview(null); setSchemaEditing(false); setSchemaError(""); setSchemaChatOpen(false);
+              }}><X size={18} aria-hidden="true" /></button>
+              {schemaRevision === null && <button type="button" className={"icon-button schema-chat-launcher" + (schemaChatOpen ? " is-active" : "")}
+                aria-label={schemaChatOpen ? "Close Gemini schema chat" : "Open Gemini schema chat"}
+                aria-expanded={schemaChatOpen} title={schemaChatOpen ? "Close Gemini schema chat" : "Open Gemini schema chat"}
+                onClick={() => setSchemaChatOpen(open => !open)}><ChatCircleText size={18} aria-hidden="true" /></button>}
+            </div>
+          </header>
+          <div className="intake-ai-left-window-body">
+            <div className="intake-api-exchange is-full-sidebar">
+              <div className="intake-api-schema-toolbar">
+                <p className="intake-api-endpoint">{schemaPreview.method} {schemaPreview.endpoint}</p>
+                <div className="intake-api-schema-actions">
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={schemaCopied ? "Copied API schema" : "Copy API schema"}
+                    title={schemaCopied ? "Copied" : "Copy API schema"}
+                    onClick={() => {
+                      const text = schemaEditing ? schemaDraft : JSON.stringify(schemaPreview.body, null, 2);
+                      void navigator.clipboard?.writeText(text).then(() => {
+                        setSchemaCopied(true);
+                        window.setTimeout(() => setSchemaCopied(false), 1800);
+                      }).catch(() => {});
+                    }}
+                  >
+                    {schemaCopied ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
+                  </button>
+                  {schemaRevision === null && <button
+                    type="button"
+                    className={"icon-button" + (schemaEditing ? " is-active" : "")}
+                    aria-label={schemaEditing ? "Cancel editing API schema" : "Edit API schema"}
+                    aria-pressed={schemaEditing}
+                    title={schemaEditing ? "Cancel edit" : "Edit API schema"}
+                    onClick={() => {
+                      setSchemaError("");
+                      if (schemaEditing) {
+                        setSchemaEditing(false);
+                      } else {
+                        setSchemaDraft(JSON.stringify(schemaPreview.body, null, 2));
+                        setSchemaEditing(true);
+                      }
+                    }}
+                  >
+                    <PencilSimple size={16} aria-hidden="true" />
+                  </button>}
+                </div>
+              </div>
+              {(schemaError || saveError) && <p className="error" role="alert">{schemaError || saveError}</p>}
+              {schemaEditing ? (
+                <div className="intake-api-schema-editor">
+                  <textarea
+                    aria-label="Edit API schema JSON"
+                    rows={18}
+                    value={schemaDraft}
+                    onChange={(event) => {
+                      if (schemaError) setSchemaError("");
+                      setSchemaDraft(event.target.value);
+                    }}
+                  />
+                  <div className="intake-api-schema-editor-actions">
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        setSchemaError("");
+                        setSchemaEditing(false);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy || schemaChatBusy}
+                      onClick={async () => {
+                        let parsed: unknown;
+                        try {
+                          parsed = JSON.parse(schemaDraft);
+                        } catch {
+                          setSchemaError("Invalid JSON syntax.");
+                          return;
+                        }
+                        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                          setSchemaError("Schema must be a JSON object.");
+                          return;
+                        }
+                        const rawObj = parsed as Record<string, any>;
+                        const paramsObj = (rawObj.params && typeof rawObj.params === "object" && !Array.isArray(rawObj.params))
+                          ? rawObj.params as Record<string, unknown>
+                          : rawObj;
+                        const nextFilters: AutoFilters = {
+                          ...filters,
+                          customParams: paramsObj,
+                        };
+                        if (Array.isArray(paramsObj.locations)) {
+                          nextFilters.location = paramsObj.locations.filter((v): v is string => typeof v === "string").join(", ").slice(0, 100);
+                        }
+                        nextFilters.searchQuery = typeof paramsObj.searchQuery === "string"
+                          ? paramsObj.searchQuery.slice(0, 4000)
+                          : "";
+                        if (Array.isArray(paramsObj.profileLanguages)) {
+                          const langs = paramsObj.profileLanguages.filter((v): v is string => typeof v === "string").join(", ");
+                          nextFilters.language = langs.slice(0, 60);
+                          nextFilters.french = /\bfrench\b/i.test(langs);
+                        }
+                        setRelatedTitlesDraft(undefined);
+                        setTargetEmployersDraft(undefined);
+                        setSchemaError("");
+                        try {
+                          const ok = await save(enabled, nextFilters);
+                          if (!ok) return;
+                          const refreshedPreview = await api(
+                            "/talent-sourcing/jobs/" + encodeURIComponent(job.id) + "/auto/preview",
+                            "POST",
+                            requestFilters(nextFilters, enabled),
+                          );
+                          setSchemaPreview(refreshedPreview);
+                          setSchemaEditing(false);
+                        } catch (cause) {
+                          setSchemaError(cause instanceof Error ? cause.message : "Could not save schema.");
+                        }
+                      }}
+                    >
+                      Save schema
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <pre tabIndex={0}>{JSON.stringify(schemaPreview.body, null, 2)}</pre>
+              )}
+              {(() => {
+                if (schemaRevision !== null) return null;
+                const latestRun = revRuns[0];
+                const evalDiag = latestRun?.diagnostics?.geminiEvaluation;
+                const hasNextEval = Boolean(evalDiag?.diagnosis || evalDiag?.schemaChangesSummary);
+                const diagnosis = hasNextEval ? evalDiag?.diagnosis : null;
+                const changes = hasNextEval ? evalDiag?.schemaChangesSummary : null;
+                const revNum = latestRun?.scorecard_revision ? Number(latestRun.scorecard_revision) : null;
+                return (
+                  <section
+                    className="intake-preferences-section"
+                    aria-labelledby="schema-window-reasoning-title"
+                    style={{ order: -1, marginBottom: 16, paddingBottom: 12, borderBottom: "1px solid var(--border, #e2e8f0)" }}
+                  >
+                    <h3 id="schema-window-reasoning-title" style={{ margin: "0 0 6px", fontSize: 13.5 }}>
+                      {revNum ? `Reasoning for next revision (Revision ${revNum + 1})` : "Reasoning for next revision"}
+                    </h3>
+                    {hasNextEval ? (
+                      <p className="muted" style={{ margin: 0, lineHeight: 1.5, fontSize: 13 }}>
+                        {diagnosis}
+                        {diagnosis && changes ? " " : ""}
+                        {changes}
+                      </p>
+                    ) : (
+                      <p className="muted" style={{ margin: 0, lineHeight: 1.5, fontSize: 13 }}>
+                        No schema changes yet.
+                      </p>
+                    )}
+                  </section>
+                );
+              })()}
+            </div>
+          </div>
+        </section>
+      )}
+      {targetsOpen && schemaPreview && schemaRevision === null && schemaChatOpen && (
+        <aside className="intake-schema-chat-popover" aria-label="Gemini schema chat">
+          <header><strong><Sparkle size={16} weight="fill" aria-hidden="true" /> Gemini schema chat</strong><button type="button" className="icon-button" aria-label="Close Gemini schema chat" onClick={() => setSchemaChatOpen(false)}><X size={16} /></button></header>
+          <div role="log" aria-live="polite" className="intake-schema-chat-log">
+            {schemaChatMessages.length === 0 && <p className="muted">Ask Gemini to adjust titles, companies, location, or other search parameters.</p>}
+            {schemaChatMessages.map((entry, index) => <div key={index} className={"intake-preferences-chat-msg is-" + entry.role}><strong>{entry.role === "user" ? "You" : "Gemini"}</strong><span>{entry.text}</span></div>)}
+          </div>
+          <form className="intake-preferences-chat-form" onSubmit={sendSchemaChat}>
+            <input aria-label="Ask Gemini to change the API schema" placeholder="Ask Gemini to change this schema…" value={schemaChatInput} maxLength={4000} disabled={schemaChatBusy || busy} onChange={event => setSchemaChatInput(event.target.value)} />
+            <button type="submit" className="primary intake-preferences-chat-send" disabled={schemaChatBusy || busy || !schemaChatInput.trim()}><Sparkle size={15} aria-hidden="true" /><span>{schemaChatBusy ? "Updating…" : "Send"}</span></button>
+          </form>
+        </aside>
+      )}
+      {!initialSchemaOpen && selectedRevision !== null && !aiWindowOpen && !schemaPreview && revCandidatesOpen && (
         <section className="intake-ai-left-window" aria-label="Revision candidates">
           <header className="intake-preferences-header">
             <div>
@@ -1893,7 +2210,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, onClose,
               loaded={revCandidatesLoaded}
               hasFilters={false}
               hideContacts
-              hideScores
+              showScoreGauge
               onOpen={(cand) => {
                 targetsDrawer.current?.close();
                 onOpenCandidate?.(cand);

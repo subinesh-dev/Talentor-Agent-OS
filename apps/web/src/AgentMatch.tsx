@@ -13,6 +13,7 @@ import {
   CheckCircle,
   CircleNotch,
   DownloadSimple,
+  DotsThreeVertical,
   Info,
   List,
   MagnifyingGlass,
@@ -34,7 +35,7 @@ import { CandidateResumeProfile, SkillTagsList } from "./CandidateRecords";
 import { CandidateSidebarProfile, candidateProfileLocation } from "./CandidateSidebarProfile";
 import { JobDetailsDrawer } from "./MatchRecords";
 import GlassFolder, { type ArtPreset, type FolderFile } from "./components/ui/glass-folder-cards";
-import { jobBasicDetails, candidateNeedSummary, JobFolderContactActions } from "./DiscoveryMonitor";
+import { jobBasicDetails, JobFolderContactActions } from "./DiscoveryMonitor";
 import "./agent-match.css";
 
 type Job = {
@@ -389,14 +390,20 @@ function RankParametersDrawer({
               void send();
             }}
           >
-            <input
-              type="text"
+            <textarea
               aria-label="Message Gemini"
               placeholder="Ask AI to update requirements (e.g. only Singapore candidates)…"
+              rows={3}
               maxLength={16000}
               value={prompt}
               disabled={!scorecard || !!pending}
               onChange={event => setPrompt(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
             />
             <button
               type="submit"
@@ -483,13 +490,11 @@ const resumeUrl = (candidate: Candidate) =>
   apiUrl("/resume-index/resumes/" + encodeURIComponent(candidate.resumeHash));
 
 type JobMatchStatus = {
-  linkedInCount?: number;
-  indexed?: number;
+  id: string;
+  geminiProfiles: number;
+  rankedCount: number;
   state: AgentResponse["state"];
   count: number | null;
-  needsReview: number | null;
-  criteriaCount: number | null;
-  matchedAt: string | null;
 };
 
 function AgentMatchJobs({
@@ -497,72 +502,20 @@ function AgentMatchJobs({
   available,
   selectedCounts,
   onOpen,
+  inProgressJobIds,
+  stageError,
+  onSaveStage,
+  jobStatuses: statuses,
 }: {
   jobs: Job[];
   available: boolean;
   selectedCounts: Map<string, number>;
   onOpen: (id: string) => void;
+  inProgressJobIds: ReadonlySet<string> | null;
+  stageError: string;
+  onSaveStage: (id: string, enabled: boolean) => Promise<void>;
+  jobStatuses: Record<string, JobMatchStatus>;
 }) {
-  const [statuses, setStatuses] = useState<
-    Record<string, JobMatchStatus | "unavailable">
-  >({});
-  const jobKey = JSON.stringify(jobs.map(({ id }) => id));
-  useEffect(() => {
-    if (!available) return;
-    const ids: string[] = JSON.parse(jobKey);
-    if (!ids.length) return;
-    let cancelled = false;
-    let timer: number;
-    async function refresh() {
-      if (!document.hidden) {
-        for (let offset = 0; offset < ids.length && !cancelled; offset += 4) {
-          const entries = await Promise.all(
-            ids.slice(offset, offset + 4).map(async (id) => {
-              try {
-                const result: AgentResponse = await api(
-                  "/jobs/" + encodeURIComponent(id) + "/agent-match",
-                );
-                return [
-                  id,
-                  {
-                    state: result.state,
-                    linkedInCount: result.linkedInCount,
-                    indexed: result.indexed,
-                    count:
-                      result.report?.recommendedCount ??
-                      result.report?.matches.length ??
-                      (result.state === "ready" ? 0 : null),
-                    needsReview:
-                      result.report?.needsReviewCount ??
-                      result.report?.needsReview?.length ??
-                      null,
-                    criteriaCount: result.scorecard
-                      ? result.scorecard.criteria.mustHaves.length +
-                        result.scorecard.criteria.niceToHaves.length
-                      : null,
-                    matchedAt: result.matchedAt,
-                  },
-                ] as const;
-              } catch {
-                return [id, "unavailable"] as const;
-              }
-            }),
-          );
-          if (!cancelled)
-            setStatuses((previous) => ({
-              ...previous,
-              ...Object.fromEntries(entries),
-            }));
-        }
-      }
-      if (!cancelled) timer = window.setTimeout(refresh, 12000);
-    }
-    void refresh();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [available, jobKey]);
 
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
@@ -578,6 +531,7 @@ function AgentMatchJobs({
       return [];
     }
   });
+  const [openJobMenuId, setOpenJobMenuId] = useState<string | null>(null);
   const togglePinJob = (jobId: string) => {
     setPinnedJobIds((prev) => {
       const next = prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [jobId, ...prev];
@@ -616,6 +570,24 @@ function AgentMatchJobs({
       if (aPin !== bPin) return aPin ? -1 : 1;
       return 0;
     });
+
+  const [draggedJobId, setDraggedJobId] = useState<string | null>(null);
+  const [dropZone, setDropZone] = useState<"progress" | "ready" | null>(null);
+  const [togglingJobId, setTogglingJobId] = useState<string | null>(null);
+  const [toggleError, setToggleError] = useState("");
+
+  async function toggleRankEnabled(jobItem: Job, nextEnabled: boolean) {
+    if (!inProgressJobIds || togglingJobId || inProgressJobIds.has(jobItem.id) === nextEnabled) return;
+    setTogglingJobId(jobItem.id);
+    setToggleError("");
+    try {
+      await onSaveStage(jobItem.id, nextEnabled);
+    } catch (cause) {
+      setToggleError(cause instanceof Error ? cause.message : "Could not save the job stage.");
+    } finally {
+      setTogglingJobId(null);
+    }
+  }
 
   return (
     <section className="panel agent-match-jobs-panel" aria-labelledby="agent-match-jobs">
@@ -666,6 +638,7 @@ function AgentMatchJobs({
           </button>
         </div>
       </div>
+      {toggleError && <p className="error" role="alert">{toggleError}</p>}
       {showFilters && (
         <div id="agent-match-job-filters" className="job-filter-controls">
           <label>
@@ -710,7 +683,10 @@ function AgentMatchJobs({
           </button>
         </div>
       )}
-      {visibleJobs.length ? (
+      {stageError && <p className="error" role="status">{stageError}</p>}
+      {jobs.length > 0 && inProgressJobIds === null && viewMode === "list" ? (
+        !stageError && <p className="muted" role="status">Loading saved Rank stages…</p>
+      ) : visibleJobs.length ? (
         viewMode === "grid" ? (
           <div className="rank-jobs-folder-grid" aria-label="Jobs grid">
             {visibleJobs.map((job, index) => {
@@ -724,7 +700,6 @@ function AgentMatchJobs({
                   ["sketch-black", "carbon", "graphite", "tahoe-obsidian", "clay-charcoal", "clay-navy", "clay-espresso", "aurora", "cobalt", "midnight", "indigo", "plum", "formal-dark"].includes(
                     document.documentElement.dataset.talentTheme ?? "",
                   ));
-              const linkedInCount = typeof status === "object" ? status.linkedInCount ?? 0 : 0;
               const folderFiles: FolderFile[] = [
                 {
                   name: job.data.location?.trim() || "Location unspecified",
@@ -756,13 +731,7 @@ function AgentMatchJobs({
                     action="none"
                     logo={<EmployerAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={40} />}
                     files={folderFiles}
-                    menu={[
-                      ...(available ? [{ label: "Open Rank", onSelect: () => onOpen(job.id) }] : []),
-                      {
-                        label: pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job",
-                        onSelect: () => togglePinJob(job.id),
-                      },
-                    ]}
+                    menu={[]}
                     open={false}
                     onOpenChange={() => {
                       if (available) onOpen(job.id);
@@ -771,6 +740,28 @@ function AgentMatchJobs({
                       if (available) onOpen(job.id);
                     }}
                   />
+                  <button
+                    type="button"
+                    className="icon-button job-card-menu-trigger"
+                    aria-expanded={openJobMenuId === job.id}
+                    aria-haspopup="menu"
+                    aria-label="Job actions"
+                    title="Job actions"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setOpenJobMenuId((current) => current === job.id ? null : job.id);
+                    }}
+                  >
+                    <DotsThreeVertical size={20} weight="bold" aria-hidden="true" />
+                  </button>
+                  {openJobMenuId === job.id && (
+                    <div className="job-card-action-menu" role="menu">
+                      <button type="button" role="menuitem" onClick={() => { togglePinJob(job.id); setOpenJobMenuId(null); }}>
+                        <PushPin size={16} weight={pinnedJobIds.includes(job.id) ? "fill" : "regular"} />
+                        {pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job"}
+                      </button>
+                    </div>
+                  )}
                   <JobFolderContactActions
                     profileUrl={(job.data as Record<string, unknown>)?.contactProfileUrl ?? (job.data as Record<string, unknown>)?.sourceUrl}
                     email={(job.data as Record<string, unknown>)?.contactEmail}
@@ -782,109 +773,226 @@ function AgentMatchJobs({
           </div>
         ) : (
         <div className="discovery-horizontal-list" aria-label="Jobs">
-          {visibleJobs.map((job) => {
-            const status = available ? statuses[job.id] : "unavailable";
-            const linkedInCount = typeof status === "object" ? status.linkedInCount ?? 0 : 0;
-            const selectedCount = selectedCounts.get(job.id) ?? 0;
-            const title = job.data.title || "Untitled job";
-            return (
-              <div
-                key={job.id}
-                className={
-                  "discovery-job-card" +
-                  (available ? " is-clickable agent-job-card" : "")
-                }
-                role={available ? "button" : undefined}
-                tabIndex={available ? 0 : undefined}
-                aria-label={available ? "View matches for " + title : undefined}
-                onClick={() => {
-                  if (available) onOpen(job.id);
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    available &&
-                    event.target === event.currentTarget &&
-                    (event.key === "Enter" || event.key === " ")
-                  ) {
-                    event.preventDefault();
-                    onOpen(job.id);
+          {(() => {
+            const inProgressJobs = visibleJobs.filter(({ id }) => inProgressJobIds?.has(id));
+            const inReadyJobs = visibleJobs.filter(({ id }) => !inProgressJobIds?.has(id));
+            const renderRankJobCard = (job: Job, inProgress: boolean) => {
+              const status = available ? statuses[job.id] : "unavailable";
+              const geminiProfiles = typeof status === "object" ? status.geminiProfiles : "—";
+              const rankedCount = typeof status === "object" ? status.rankedCount : "—";
+              const selectedCount = selectedCounts.get(job.id) ?? 0;
+              const title = job.data.title || "Untitled job";
+              const stateLabel = typeof status === "object"
+                ? (status.state === "running" ? "Ranking…" : status.state === "queued" ? "Queued" : status.state === "retrying" ? "Retrying…" : "Ready")
+                : "";
+              return (
+                <div
+                  key={job.id}
+                  draggable={available}
+                  onDragStart={(event) => {
+                    setDraggedJobId(job.id);
+                    event.dataTransfer.setData("text/plain", job.id);
+                    event.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragEnd={() => {
+                    setDraggedJobId(null);
+                    setDropZone(null);
+                  }}
+                  className={
+                    "discovery-job-card" +
+                    (available ? " is-clickable agent-job-card" : "") +
+                    (draggedJobId === job.id ? " is-dragging" : "")
                   }
-                }}
-              >
-                <article className="discovery-horizontal-row">
-                  <div className="discovery-row-lead">
-                    <EmployerAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={68} />
-                    <div className="discovery-row-main">
-                      <div className="discovery-row-title-line">
-                        <strong className="discovery-row-title">{title}</strong>
-                        {pinnedJobIds.includes(job.id) && (
-                          <span className="rank-pinned-badge" title="Pinned job">
-                            <PushPin size={13} weight="fill" aria-label="Pinned" />
-                          </span>
-                        )}
-                      </div>
-                      <div className="discovery-row-sub">
-                        <strong>{job.data.company || "Company not stated"}</strong>
-                        {job.data.location && (
-                          <>
-                            <span>·</span>
-                            <span>{job.data.location}</span>
-                          </>
-                        )}
-                        {job.data.category && job.data.category !== "General" && (
-                          <>
-                            <span>·</span>
-                            <span className="discovery-category-tag">
-                              {job.data.category}
+                  role={available ? "button" : undefined}
+                  tabIndex={available ? 0 : undefined}
+                  aria-label={available ? "View matches for " + title : undefined}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest(".discovery-row-actions")) return;
+                    if (available) onOpen(job.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      available &&
+                      event.target === event.currentTarget &&
+                      (event.key === "Enter" || event.key === " ")
+                    ) {
+                      event.preventDefault();
+                      onOpen(job.id);
+                    }
+                  }}
+                >
+                  <article className="discovery-horizontal-row">
+                    <div className="discovery-row-lead">
+                      <EmployerAvatar company={job.data.company} logoUrl={job.data.logoUrl ?? job.data.companyLogo} size={68} />
+                      <div className="discovery-row-main">
+                        <div className="discovery-row-title-line">
+                          <strong className="discovery-row-title">{title}</strong>
+                          {pinnedJobIds.includes(job.id) && (
+                            <span className="rank-pinned-badge" title="Pinned job">
+                              <PushPin size={13} weight="fill" aria-label="Pinned" />
                             </span>
-                          </>
-                        )}
+                          )}
+                          {inProgress && stateLabel && (
+                            <span className="muted" style={{ fontSize: 12, marginLeft: 8, whiteSpace: "nowrap" }}>
+                              {stateLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="discovery-row-sub">
+                          <strong>{job.data.company || "Company not stated"}</strong>
+                          {job.data.location && (
+                            <>
+                              <span>·</span>
+                              <span>{job.data.location}</span>
+                            </>
+                          )}
+                          {job.data.category && job.data.category !== "General" && (
+                            <>
+                              <span>·</span>
+                              <span className="discovery-category-tag">
+                                {job.data.category}
+                              </span>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="discovery-row-actions agent-job-actions">
-                    {linkedInCount > 0 && (
+                    <div className="discovery-row-actions agent-job-actions">
                       <span className="agent-metric-col">
-                        <small>LinkedIn talent pool</small>
-                        <span className="agent-metric-value"><strong>{linkedInCount}</strong></span>
+                        <small>Gemini reviewed</small>
+                        <span className="agent-metric-value"><strong>{geminiProfiles}</strong></span>
                       </span>
-                    )}
-                    <span className="agent-metric-col">
-                      <small>Selected</small>
-                      <span className="agent-metric-value"><strong>{selectedCount}</strong></span>
-                    </span>
-                    <button
-                      type="button"
-                      className={"icon-button" + (pinnedJobIds.includes(job.id) ? " is-active" : "")}
-                      aria-pressed={pinnedJobIds.includes(job.id)}
-                      aria-label={pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job"}
-                      title={pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job"}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        togglePinJob(job.id);
-                      }}
-                    >
-                      <PushPin size={18} weight={pinnedJobIds.includes(job.id) ? "fill" : "regular"} aria-hidden="true" />
-                    </button>
-                  </div>
-                </article>
-                <div className="job-quality">
-                  <ul className="job-quality-checks">
-                    {jobBasicDetails(job.data).map(([labelText, value]) => (
-                      <li key={labelText}>
-                        <span>{labelText}</span>
-                        <strong data-present={value !== "Not published"}>{value}</strong>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="job-candidate-summary">
-                    <span>Candidates needed</span>
-                    <p>{candidateNeedSummary(job.data)}</p>
+                      <span className="agent-metric-col">
+                        <small>Ranked</small>
+                        <span className="agent-metric-value"><strong>{rankedCount}</strong></span>
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-button job-card-menu-trigger"
+                        aria-expanded={openJobMenuId === job.id}
+                        aria-haspopup="menu"
+                        aria-label="Job actions"
+                        title="Job actions"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setOpenJobMenuId((current) => current === job.id ? null : job.id);
+                        }}
+                      >
+                        <DotsThreeVertical size={20} weight="bold" aria-hidden="true" />
+                      </button>
+                      {openJobMenuId === job.id && (
+                        <div className="job-card-action-menu" role="menu" onClick={(event) => event.stopPropagation()}>
+                          {inProgress && (
+                            <button type="button" role="menuitem" disabled={togglingJobId === job.id} onClick={() => { void toggleRankEnabled(job, false); setOpenJobMenuId(null); }}>
+                              {togglingJobId === job.id ? "Pausing…" : "Pause ranking"}
+                            </button>
+                          )}
+                          {!inProgress && available && (
+                            <button type="button" role="menuitem" disabled={togglingJobId === job.id} onClick={() => { void toggleRankEnabled(job, true); setOpenJobMenuId(null); }}>
+                              {togglingJobId === job.id ? "Resuming…" : "Resume ranking"}
+                            </button>
+                          )}
+                          <button type="button" role="menuitem" onClick={() => { togglePinJob(job.id); setOpenJobMenuId(null); }}>
+                            <PushPin size={16} weight={pinnedJobIds.includes(job.id) ? "fill" : "regular"} />
+                            {pinnedJobIds.includes(job.id) ? "Unpin job" : "Pin job"}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                  <div className="job-quality">
+                    <ul className="job-quality-checks">
+                      {jobBasicDetails(job.data).map(([labelText, value]) => (
+                        <li key={labelText}>
+                          <span>{labelText}</span>
+                          <strong data-present={value !== "Not published"}>{value}</strong>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </div>
-              </div>
+              );
+            };
+            return (
+              <>
+                <section
+                  className={"intake-stage-section" + (dropZone === "progress" ? " is-drop-target" : "")}
+                  aria-label="In progress"
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    if (dropZone !== "progress") setDropZone("progress");
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+                      setDropZone(null);
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const droppedId = event.dataTransfer.getData("text/plain") || draggedJobId;
+                    setDropZone(null);
+                    setDraggedJobId(null);
+                    const jobItem = jobs.find((j) => j.id === droppedId);
+                    if (jobItem) void toggleRankEnabled(jobItem, true);
+                  }}
+                >
+                  <div className="intake-stage-header">
+                    <h2>In Progress</h2>
+                    <span className="muted">{inProgressJobs.length}</span>
+                  </div>
+                  {inProgressJobs.length === 0 ? (
+                    <div className="intake-drop-placeholder">
+                      <p className="muted">Drag a job here from In Ready to enable ranking and seek new candidates from the talent list.</p>
+                    </div>
+                  ) : (
+                    <div className="discovery-horizontal-list">
+                      {inProgressJobs.map((j) => renderRankJobCard(j, true))}
+                    </div>
+                  )}
+                </section>
+
+                <hr className="intake-section-divider" />
+
+                <section
+                  className={"intake-stage-section" + (dropZone === "ready" ? " is-drop-target" : "")}
+                  aria-label="In ready"
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    if (dropZone !== "ready") setDropZone("ready");
+                  }}
+                  onDragLeave={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+                      setDropZone(null);
+                    }
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const droppedId = event.dataTransfer.getData("text/plain") || draggedJobId;
+                    setDropZone(null);
+                    setDraggedJobId(null);
+                    const jobItem = jobs.find((j) => j.id === droppedId);
+                    if (jobItem) void toggleRankEnabled(jobItem, false);
+                  }}
+                >
+                  <div className="intake-stage-header">
+                    <h2>In Ready</h2>
+                    <span className="muted">{inReadyJobs.length}</span>
+                  </div>
+                  {inReadyJobs.length === 0 ? (
+                    <div className="empty">
+                      <p>All jobs are currently in progress.</p>
+                    </div>
+                  ) : (
+                    <div className="discovery-horizontal-list">
+                      {inReadyJobs.map((j) => renderRankJobCard(j, false))}
+                    </div>
+                  )}
+                </section>
+              </>
             );
-          })}
+          })()}
         </div>
         )
       ) : (
@@ -939,6 +1047,30 @@ export function AgentMatch({
     setReloadNonce(value => value + 1);
   }, []);
   const [parameters, setParameters] = useState<RankParametersStatus | null>(null);
+  const [inProgressJobIds, setInProgressJobIds] = useState<Set<string> | null>(null);
+  const [stageError, setStageError] = useState("");
+  const stageWriteVersion = useRef(0);
+  const stageSavePending = useRef(false);
+  async function saveRankStage(id: string, enabled: boolean) {
+    if (stageSavePending.current) throw new Error("A Rank stage change is already being saved.");
+    stageSavePending.current = true;
+    try {
+      const saved: { rankEnabled: boolean } = await api(
+        "/jobs/" + encodeURIComponent(id) + "/agent-match/enabled", "PUT", { enabled },
+      );
+      stageWriteVersion.current++;
+      setInProgressJobIds((previous) => {
+        if (!previous) return previous;
+        const next = new Set(previous);
+        if (saved.rankEnabled) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    } finally {
+      stageSavePending.current = false;
+    }
+  }
+  const [showReviewRequests, setShowReviewRequests] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [rerunning, setRerunning] = useState(false);
   const [stuck, setStuck] = useState(false);
@@ -950,6 +1082,62 @@ export function AgentMatch({
     setParameters(null);
   }, [initialJobId]);
   const job = jobs.find(({ id }) => id === initialJobId);
+  const [jobStatuses, setJobStatuses] = useState<Record<string, JobMatchStatus>>({});
+  const reviewCache = useRef(new Map<string, AgentResponse>());
+  const cacheReview = useCallback((result: AgentResponse) => {
+    reviewCache.current.delete(result.jobId);
+    reviewCache.current.set(result.jobId, result);
+    if (reviewCache.current.size > 3) {
+      const oldest = reviewCache.current.keys().next();
+      if (!oldest.done) reviewCache.current.delete(oldest.value);
+    }
+  }, []);
+  useEffect(() => {
+    if (!available || job) return;
+    let cancelled = false;
+    let timer: number;
+    async function refreshStatuses() {
+      try {
+        if (!document.hidden) {
+          const result: { jobs: JobMatchStatus[] } = await api("/rank/job-statuses");
+          if (!cancelled) setJobStatuses(Object.fromEntries(result.jobs.map((status) => [status.id, status])));
+        }
+      } catch {
+        // Preserve the last successful board snapshot during transient failures.
+      } finally {
+        if (!cancelled) timer = window.setTimeout(refreshStatuses, 12000);
+      }
+    }
+    void refreshStatuses();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [available, job?.id]);
+  useEffect(() => {
+    if (!available) return;
+    let cancelled = false;
+    let timer: number;
+    async function refreshStage() {
+      const version = stageWriteVersion.current;
+      try {
+        const saved: { inProgressJobIds: string[] } = await api("/rank/stages");
+        if (!cancelled && version === stageWriteVersion.current) {
+          setInProgressJobIds(new Set(saved.inProgressJobIds));
+          setStageError("");
+        }
+      } catch {
+        if (!cancelled) setStageError("Could not refresh saved Rank stages. Retrying…");
+      } finally {
+        if (!cancelled) timer = window.setTimeout(refreshStage, 12000);
+      }
+    }
+    void refreshStage();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [available]);
   useEffect(() => {
     if (!job) {
       setStuck(false);
@@ -1008,6 +1196,10 @@ export function AgentMatch({
           available={available}
           selectedCounts={selectedCounts}
           onOpen={onSelectJob}
+          inProgressJobIds={inProgressJobIds}
+          stageError={available ? stageError : "Saved Rank stages are unavailable."}
+          onSaveStage={saveRankStage}
+          jobStatuses={jobStatuses}
         />
       ) : (
         <>
@@ -1051,7 +1243,10 @@ export function AgentMatch({
                       value={job.id}
                       onChange={(event) => onSelectJob(event.target.value)}
                     >
-                      {jobs.map(({ id, data }) => (
+                      {!inProgressJobIds?.has(job.id) && (
+                        <option value={job.id} hidden>{[job.data.title, job.data.company].filter(Boolean).join(" · ")}</option>
+                      )}
+                      {jobs.filter(({ id }) => inProgressJobIds?.has(id)).map(({ id, data }) => (
                         <option key={id} value={id}>
                           {data.title}
                           {data.company ? " · " + data.company : ""}
@@ -1060,6 +1255,21 @@ export function AgentMatch({
                     </select>
                     <CaretDown size={14} weight="bold" className="agent-match-job-selector-caret" aria-hidden="true" />
                   </div>
+                  <button
+                    type="button"
+                    className="discovery-header-icon-btn"
+                    aria-label="View live Gemini review requests"
+                    title="View live Gemini review requests"
+                    aria-expanded={showReviewRequests}
+                    aria-controls="rank-live-review-requests"
+                    disabled={!available}
+                    onClick={() => {
+                      setShowReviewRequests((open) => !open);
+                      setDetails(false);
+                    }}
+                  >
+                    <List size={18} aria-hidden="true" />
+                  </button>
                   <button
                     type="button"
                     className="secondary"
@@ -1117,6 +1327,23 @@ export function AgentMatch({
               onClose={() => setShowRequirements(false)}
             />
           )}
+          {job && showReviewRequests && (
+            <aside id="rank-live-review-requests" className="rank-live-review-requests" aria-label="Live Gemini review requests">
+              <header className="rank-terminal-titlebar">
+                <div className="rank-terminal-lights" aria-hidden="true"><span /><span /><span /></div>
+                <strong>{job.data.title || "Gemini review"}</strong>
+                <span aria-hidden="true" />
+              </header>
+              <div className="rank-terminal-body">
+                <div className="rank-terminal-prompt">[rank] worker attached · job="{job.data.title || "current"}"</div>
+                <div className="rank-terminal-line">[api] agent-match state={parameters?.state ?? "idle"}</div>
+                <div className="rank-terminal-line">[gemini] evidence batches reviewed={parameters?.geminiProfiles ?? 0}/{parameters?.linkedInProfiles ?? 0}</div>
+                <div className="rank-terminal-line">[worker] lease {parameters?.state === "retrying" ? "released; retry scheduled" : parameters?.state === "running" ? "active" : parameters?.state === "queued" ? "queued" : "idle"}</div>
+                <div className="rank-terminal-line">[rank] review checkpoint={parameters?.geminiProfiles ?? 0} candidates</div>
+                <div className="rank-terminal-cursor">_</div>
+              </div>
+            </aside>
+          )}
           {job &&
             (available ? (
               <JobAgentReview
@@ -1131,6 +1358,8 @@ export function AgentMatch({
                 onRefresh={onRefresh}
                 onScorecard={setScorecard}
                 onParameters={setParameters}
+                cachedReview={reviewCache.current.get(job.id)}
+                onReviewLoaded={cacheReview}
               />
             ) : (
               <p className="panel muted">
@@ -1155,6 +1384,8 @@ function JobAgentReview({
   onRefresh,
   onScorecard,
   onParameters,
+  cachedReview,
+  onReviewLoaded,
 }: {
   job: Job;
   jobId: string;
@@ -1166,8 +1397,10 @@ function JobAgentReview({
   onRefresh?: () => Promise<void>;
   onScorecard: (scorecard: JobScorecard | null) => void;
   onParameters: (details: RankParametersStatus | null) => void;
+  cachedReview?: AgentResponse;
+  onReviewLoaded: (result: AgentResponse) => void;
 }) {
-  const [view, setView] = useState<AgentResponse>();
+  const [view, setView] = useState<AgentResponse | undefined>(cachedReview);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const lastHandledExcludeNonce = useRef(0);
@@ -1392,6 +1625,7 @@ function JobAgentReview({
         const result: AgentResponse = await api(endpoint + "/agent-match?details=1");
         if (active) {
           setView(result);
+          onReviewLoaded(result);
           onScorecard(result.scorecard ?? null);
           onParameters(result.searchDetails ? { ...result.searchDetails, state: result.state } : null);
           setError("");
@@ -1800,9 +2034,7 @@ function JobAgentReview({
   const isAgentReviewing =
     state === "running" ||
     state === "queued" ||
-    state === "retrying" ||
-    (Boolean(view.searchDetails?.geminiEnabled) &&
-      (view.searchDetails?.geminiProfiles ?? 0) < (view.searchDetails?.linkedInProfiles ?? 0));
+    state === "retrying";
   const downloadRankedCandidatesCsv = () => {
     const csvCell = (value: string | number | null | undefined) => {
       const text = value == null ? "" : String(value);
@@ -1984,13 +2216,14 @@ function JobAgentReview({
           </div>
           <button
             type="button"
-            className="secondary rank-filter-trigger"
+            className="discovery-header-icon-btn rank-toolbar-icon-btn"
             aria-expanded={showFilterDrawer}
             aria-controls="rank-candidate-filter-drawer"
+            aria-label="Filter candidates"
+            title="Filter candidates"
             onClick={() => setShowFilterDrawer(true)}
           >
             <SlidersHorizontal size={16} aria-hidden="true" />
-            Filters
             {activeDrawerFilterCount > 0 && (
               <span className="rank-filter-count">{activeDrawerFilterCount}</span>
             )}
@@ -1998,15 +2231,15 @@ function JobAgentReview({
           <div ref={downloadMenuRef} style={{ position: "relative" }}>
             <button
               type="button"
-              className="secondary rank-filter-trigger"
+              className="discovery-header-icon-btn rank-toolbar-icon-btn"
               disabled={sortedLinkedInMatches.length === 0 && sortedCandidates.length === 0}
               aria-expanded={downloadMenuOpen}
               aria-haspopup="menu"
+              aria-label="Download ranked candidates"
               title="Download ranked candidates"
               onClick={() => setDownloadMenuOpen((open) => !open)}
             >
               <DownloadSimple size={16} aria-hidden="true" />
-              Download
               <CaretDown size={13} aria-hidden="true" />
             </button>
             {downloadMenuOpen && (
@@ -2043,13 +2276,12 @@ function JobAgentReview({
           </div>
           <button
             type="button"
-            className="secondary rank-filter-trigger"
+            className="discovery-header-icon-btn rank-toolbar-icon-btn"
             aria-label={sortOrder === "score_desc" ? "Sorted by highest score first" : "Sorted by lowest score first"}
             title={sortOrder === "score_desc" ? "Sorted by highest score first (click to reverse)" : "Sorted by lowest score first (click to reverse)"}
             onClick={() => setSortOrder((prev) => (prev === "score_desc" ? "score_asc" : "score_desc"))}
           >
             <ArrowsDownUp size={16} aria-hidden="true" />
-            {sortOrder === "score_desc" ? "Score: High–Low" : "Score: Low–High"}
           </button>
           <button
             type="button"

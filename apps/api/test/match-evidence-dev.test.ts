@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Sql } from "../src/db.js";
 import { openDb, migrate } from "../src/db.js";
-import { readAgentMatch, readRankMatch, talentSourcedProfilesSQL } from "../src/hosted-job-outputs.js";
+import { initializeHostedJobOutputs, readAgentMatch, readRankJobStatuses, readRankMatch, talentSourcedProfilesSQL } from "../src/hosted-job-outputs.js";
 import { initializeCandidateSourcing } from "../src/candidate-sourcing.js";
 import { activeHostedResumeHashes } from "../src/hosted-drive-scope.js";
 import { linkedinCandidateSearchEnabled } from "../src/candidate-sourcing.js";
 import { normalizeLinkedInCandidate } from "../src/candidate-sourcing-profile.js";
-import { assessLinkedInCandidate, compareLinkedInAssessments, linkedInOverallScore } from "../src/candidate-sourcing-match.js";
-import { reasonMatchEvidence, rejectContradictoryPartial, roleEvidenceCriteria, validateGroundedMatchCheck } from "../src/match-evidence-reasoning.js";
+import { assessLinkedInCandidate, compareLinkedInAssessments, linkedInOverallScore, linkedInReasoningSections } from "../src/candidate-sourcing-match.js";
+import { reasonMatchEvidence, reasoningInputKey, rejectContradictoryPartial, roleEvidenceCriteria, validateGroundedMatchCheck } from "../src/match-evidence-reasoning.js";
 
 test("verified quotes must establish the work context and required qualifications", () => {
   const assess = (criterion: string, text: string) => validateGroundedMatchCheck({
@@ -33,6 +33,25 @@ test("Rank rejects partial credit when the reason states the entire criterion is
   };
   assert.equal(rejectContradictoryPartial(check).score, 0);
   assert.equal(rejectContradictoryPartial({ ...check, reason: "Oversaw intake but did not document direct responsibility for later approvals." }).score, 6);
+});
+
+test("Rank limits credit for incomplete evidence and accepts explicit related service operations", () => {
+  const assess = (criterion: string, text: string, priority: "must" | "nice" = "must") =>
+    validateGroundedMatchCheck({
+      criterion, priority, verdict: "supported", score: 10,
+      evidence: { page: 1, text }, reason: "Gemini awarded full credit.",
+    });
+  assert.equal(assess("Service Level Agreement (SLA) and SOP adherence", "Maintained service excellence in airline operations.").score, 6);
+  assert.equal(assess("Service Level Agreement (SLA) and SOP adherence", "Monitored SLA adherence and audited standard operating procedures.").score, 10);
+  assert.equal(assess("Operations management and unit P&L / budget ownership", "Department budget coordinator.").score, 6);
+  assert.equal(assess("Client (Mission / Consulate) relationship management", "Operations account manager for Scoot and 9 Chinese airlines.").score, 6);
+  assert.equal(assess("B2C Sales", "Achieved 1st place in Sales Pitch Challenge", "nice").score, 0);
+  assert.equal(assess("Value-Added Services (VAS) and revenue growth", "Delivered passenger experience pilots, improving customer satisfaction.", "nice").score, 6);
+  assert.equal(assess("Staff training, coaching, and ISO / process certification", "Designed staff training and secured BCA certification.", "nice").score, 6);
+  assert.equal(assess("Physical and data security compliance", "Led airport-wide deployment of screening systems.", "nice").score, 6);
+  const airportWork = "Led business continuity and peak-readiness planning with a hub carrier. Managed flight recovery operations.";
+  assert.equal(assess("Visa application centre or related service-operations experience", airportWork, "nice").score, 10);
+  assert.equal(assess("Direct visa application experience", airportWork).score, null);
 });
 
 test("Gemini Rank prioritizes core responsibility over preferred criteria across job domains", () => {
@@ -153,10 +172,16 @@ test("LinkedIn Rank puts verified requirements ahead of preferred evidence and s
     experience: [{ title: "Operations Manager", description: "Co-managing a 7-member team delivering airline partnerships." }],
   });
   assert.ok(hotel && graduate);
-  const preferredOnly = assessLinkedInCandidate(hotel, criteria);
-  const requiredEvidence = assessLinkedInCandidate(graduate, criteria);
-  assert.equal(preferredOnly.checks[1].verdict, "partial");
-  assert.equal(preferredOnly.checks[1].score, 0);
+  const preferredOnly = assessLinkedInCandidate(hotel, criteria, [
+    { criterion: criteria.mustHaves[1], priority: "must", verdict: "partial", score: 0, reason: "Skills-only mention.", evidence: null },
+    ...criteria.mustHaves.filter((_, i) => i !== 1).map(criterion => ({ criterion, priority: "must" as const, verdict: "not_found" as const, score: 0, evidence: null, reason: "" })),
+    { criterion: criteria.niceToHaves[0], priority: "nice", verdict: "supported", score: 10, reason: "", evidence: null },
+  ]);
+  const requiredEvidence = assessLinkedInCandidate(graduate, criteria, [
+    { criterion: criteria.mustHaves[0], priority: "must", verdict: "supported", score: 10, reason: "", evidence: null },
+  ]);
+  assert.equal(preferredOnly.checks[0].verdict, "partial");
+  assert.equal(preferredOnly.checks[0].score, 0);
   assert.equal(preferredOnly.overallScore, 1.4);
   assert.equal(preferredOnly.coverage.supportedPreferred, 1);
   assert.equal(requiredEvidence.coverage.supportedRequired, 1);
@@ -170,6 +195,7 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
     TALENTOR_IMMEDIATE_MATCH_DEV: undefined,
     TALENTOR_LINKEDIN_SOURCING_DEV: "false",
     MINDCASE_API_KEY: "test-only",
+    GEMINI_API_KEY: undefined,
   };
   const old = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   for (const [key, value] of Object.entries(env)) {
@@ -193,7 +219,9 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
   assert.ok(profile);
   const saved = { source_id: "demo-profile", profile };
   const noEvidence = { source_id: "no-evidence", profile: { ...profile, evidence: [], skills: [], languages: [] } };
+  const profileSources = linkedInReasoningSections(profile).map(({ text, section }, i) => ({ page: i + 1, section, text }));
   const report = {
+    method: "gemini",
     scorecardRevision: 1,
     matches: [{ resumeHash: "positive", cvScore: 0.5 }],
     needsReview: [{ resumeHash: "zero", cvScore: 0 }, { resumeHash: "negative", cvScore: -1 }, { resumeHash: "unscored" }],
@@ -205,6 +233,15 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
       let rows: unknown[];
       if (sql.startsWith("WITH library")) rows = [{
         data: { title: "Operations Manager", source: "Google Drive", description: "Lead inventory management.", experience: "5 years" }, indexed: 0,
+        job_signature: "fixture",
+        linked_in_reasoning: { signature: "fixture", revision: 1, entries: { "demo-profile": {
+          inputKey: reasoningInputKey({ sources: profileSources }),
+          checks: [
+            { criterion: "Inventory management", priority: "must", verdict: "supported", score: 10, evidence: profileSources[0], reason: "" },
+            { criterion: "French language proficiency", priority: "nice", verdict: "supported", score: 10, evidence: profileSources.at(-1), reason: "" },
+            { criterion: "Warehouse management systems (WMS)", priority: "nice", verdict: "not_found", score: 0, evidence: null, reason: "" },
+          ],
+        } } },
         agent_match: report, match_version: params?.[1] + ":fixture", pending_scorecard: false,
       }];
       else if (sql.includes("FROM job_match_scorecards")) rows = [{
@@ -233,9 +270,9 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
     jobSource: "Google Drive",
     indexedResumes: 0,
     linkedInProfiles: 2,
-    geminiProfiles: 0,
+    geminiProfiles: 1,
     geminiEnabled: false,
-    resumeMethod: "rules",
+    resumeMethod: "gemini",
   });
   assert.deepEqual(details?.linkedInMatches?.map(match => match.source_id), ["demo-profile"]);
   assert.deepEqual(details?.report?.matches, [{ resumeHash: "positive", cvScore: 0.5 }]);
@@ -252,10 +289,11 @@ test("Agent Match shows saved LinkedIn evidence when new sourcing is unavailable
   assert.deepEqual(details?.linkedInMatches?.[0].assessment.checks.map(check => [check.criterion, check.priority, check.verdict]), [
     ["Inventory management", "must", "supported"],
     ["French language proficiency", "nice", "supported"],
-    ["Warehouse management systems (WMS)", "nice", "partial"],
+    ["Warehouse management systems (WMS)", "nice", "not_found"],
   ]);
   assert.equal(details?.linkedInMatches?.[0].assessment.checks[0].references[0].section, "experience");
-  assert.equal(details?.linkedInMatches?.[0].assessment.checks[2].references[0].section, "Skills");
+  assert.equal(details?.linkedInMatches?.[0].assessment.checks[1].references[0].section, "Languages");
+  assert.equal(details?.excludedLinkedInMatches?.[0].exclusionReason, "Pending Gemini assessment");
 });
 
 test("LinkedIn scores follow the same weights across job domains", () => {
@@ -277,7 +315,7 @@ test("Rank includes Talent candidates and excludes Leads and Pitch", async t => 
   await db.query("UPDATE records SET data=data || '{\"workflowStage\":\"talent\"}'::jsonb WHERE id='pitch'");
   assert.deepEqual((await list()).sort(), ["pitch", "talent"]);
 
-  await db.query("CREATE TABLE indexed_resume(hash text PRIMARY KEY)");
+  await db.query("CREATE TABLE indexed_resume(hash text PRIMARY KEY, indexed_at timestamptz)");
   await db.query("CREATE TABLE hosted_resume_ingest(resume_id text, resume_hash text, state text)");
   await db.query("CREATE TABLE hosted_drive_import(resume_id text)");
   await db.query("INSERT INTO indexed_resume(hash) VALUES ('lead-hash'),('pitch-hash'),('talent-hash'),('local-hash')");
@@ -286,4 +324,10 @@ test("Rank includes Talent candidates and excludes Leads and Pitch", async t => 
     await db.query("INSERT INTO hosted_resume_ingest(resume_id,resume_hash,state) VALUES($1,$2,'indexed')", [`${id}-resume`,`${id}-hash`]);
   }
   assert.deepEqual((await activeHostedResumeHashes(db, null)).sort(), ["local-hash","pitch-hash","talent-hash"]);
+  await initializeHostedJobOutputs(db);
+  await db.query("CREATE TABLE IF NOT EXISTS job_match_scorecards(job_id text, revision int, criteria jsonb, origin text, created_at timestamptz)");
+  const statuses = await readRankJobStatuses(db);
+  assert.deepEqual(statuses, [{ id: "job-1", state: "queued", geminiProfiles: 0, rankedCount: 0, count: null }]);
+  const rank = await readRankMatch(db, "job-1", true);
+  assert.equal(rank?.searchDetails?.linkedInProfiles, 2);
 });

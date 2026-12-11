@@ -388,6 +388,33 @@ summary.agent-evidence-heading::after {
 .agent-cv-score strong { margin-left: 5px; }
 .agent-job-card { cursor: pointer; }
 .agent-job-actions { align-items: center; }
+.job-card-menu-trigger { flex: 0 0 auto; }
+.job-card-action-menu {
+  position: absolute;
+  right: 18px;
+  top: 58px;
+  z-index: 30;
+  min-width: 132px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, .16);
+}
+.job-card-action-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  padding: 8px 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.job-card-action-menu button:hover { background: var(--surface-muted); }
 .agent-job-status {
   display: inline-flex;
   align-items: center;
@@ -821,6 +848,11 @@ summary.agent-evidence-heading::after {
 .ai-gauge-readout strong { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
 .ai-gauge-readout span { font-size: 13px; color: var(--muted); }
 .ai-gauge-caption { font-size: 12px; color: var(--muted); }
+.candidate-row-score-gauge { width: 108px; flex: 0 0 108px; gap: 0; padding-top: 0; }
+.candidate-row-score-gauge .ai-gauge-readout { margin-top: -6px; }
+.candidate-row-score-gauge .ai-gauge-readout strong { font-size: 18px; }
+.candidate-row-score-gauge .ai-gauge-readout span { font-size: 10px; }
+.candidate-row-score-gauge .ai-gauge-caption { margin: 0; font-size: 10px; text-align: center; }
 @media (max-width: 700px) {
   .agent-ai-summary-grid { grid-template-columns: 1fr; }
 }
@@ -1800,6 +1832,79 @@ button.candidate-skill-tag.is-more-btn:hover {
   padding: 10px 14px;
   border-top: 1px solid var(--line);
 }
+.rank-floating-ai-chat-form textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 82px;
+  max-height: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  resize: vertical;
+  line-height: 1.45;
+  overflow-y: auto;
+}
+.rank-toolbar-icon-btn {
+  position: relative;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  gap: 2px;
+}
+.rank-toolbar-icon-btn .rank-filter-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1;
+}
+.rank-live-review-requests {
+  position: fixed;
+  bottom: 22px;
+  right: 22px;
+  z-index: 121;
+  width: min(520px, calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid #30343b;
+  border-radius: 12px;
+  background: #101114;
+  color: #e6e8eb;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .35);
+}
+.rank-live-review-requests > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 12px 0;
+  border-bottom: 1px solid #292d33;
+  background: #1c1e22;
+}
+.rank-terminal-titlebar strong { flex: 1; text-align: center; transform: translateY(9px); font-size: 12px; font-weight: 600; color: #c7cbd1; }
+.rank-terminal-titlebar .discovery-header-icon-btn { color: #b9bec6; border: 0; background: transparent; }
+.rank-terminal-lights { display: flex; gap: 6px; transform: translateY(9px); }
+.rank-terminal-lights span { width: 10px; height: 10px; border-radius: 50%; background: #ff5f57; }
+.rank-terminal-lights span:nth-child(2) { background: #febc2e; }
+.rank-terminal-lights span:nth-child(3) { background: #28c840; }
+.rank-terminal-body { display: grid; gap: 12px; padding: 18px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+.rank-terminal-prompt { color: #7ee787; overflow-wrap: anywhere; }
+.rank-terminal-line { color: #c9ced6; overflow-wrap: anywhere; }
+.rank-live-review-title { display: flex; align-items: center; gap: 8px; }
+.rank-live-review-metrics { display: flex; justify-content: space-between; gap: 12px; color: #8b949e; }
+.rank-live-review-metrics strong { color: #f0f3f6; font-weight: 600; }
+.rank-live-review-progress { height: 6px; overflow: hidden; border-radius: 999px; background: #30363d; }
+.rank-live-review-progress span { display: block; height: 100%; border-radius: inherit; background: var(--accent, #0a66c2); transition: width 300ms ease; }
+.rank-terminal-cursor { color: #7ee787; animation: rank-terminal-blink 1s steps(2, start) infinite; }
+@keyframes rank-terminal-blink { 50% { opacity: 0; } }
 @media (max-width: 1020px) {
   .rank-preferences-floating-actions {
     right: 12px;

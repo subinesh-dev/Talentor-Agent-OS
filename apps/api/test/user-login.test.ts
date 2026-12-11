@@ -3,6 +3,55 @@ import { test } from "node:test";
 import { createApp } from "../src/app.js";
 import { hashPassword } from "../src/auth.js";
 import { migrate, openDb } from "../src/db.js";
+import { setRankJobEnabled } from "../src/hosted-job-outputs.js";
+
+test("Rank reads saved In Progress jobs and removes them from the stage after a pause", async (t) => {
+  const db = await openDb(true);
+  await migrate(db);
+  const server = createApp(db).listen(0, "127.0.0.1");
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await db.close();
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}/api`;
+  await db.query(
+    "INSERT INTO users(id,name,email,password_hash,role) VALUES($1,$2,$3,$4,'recruiter')",
+    ["rank-tester", "Rank Tester", "rank@example.test", hashPassword("rank-stage-test-password")],
+  );
+  await db.query("INSERT INTO records(id,kind,data) VALUES('rank-job','job',$1)", [
+    JSON.stringify({ vacancyConfirmed: true }),
+  ]);
+  const login = await fetch(origin + "/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "rank@example.test", password: "rank-stage-test-password" }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  const readStages = async () => {
+    const response = await fetch(origin + "/rank/stages", { headers: { cookie } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual(await readStages(), { inProgressJobIds: [] });
+  await setRankJobEnabled(db, "rank-job", true);
+  assert.deepEqual(await readStages(), { inProgressJobIds: ["rank-job"] });
+  assert.deepEqual(await readStages(), { inProgressJobIds: ["rank-job"] });
+  const paused = await fetch(origin + "/jobs/rank-job/agent-match/enabled", {
+    method: "PUT",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(paused.status, 200);
+  assert.deepEqual(await readStages(), { inProgressJobIds: [] });
+});
 
 test("admin can replace a login and all prior sessions are revoked", async (t) => {
   const db = await openDb(true);

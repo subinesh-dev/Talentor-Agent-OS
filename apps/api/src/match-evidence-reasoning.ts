@@ -8,8 +8,9 @@ export type MatchSource = { page: number; text: string; section?: string };
 export type ReasoningInput = { sources: MatchSource[] };
 type Criterion = Pick<VerifiedCriterion, "criterion" | "priority">;
 
+export const matchEvidenceVersion = "full-role-evidence-v4:";
 export const reasoningInputKey = (input: ReasoningInput) =>
-  createHash("sha256").update("full-role-evidence-v3:").update(JSON.stringify(input.sources)).digest("hex");
+  createHash("sha256").update(matchEvidenceVersion).update(JSON.stringify(input.sources)).digest("hex");
 
 export const roleEvidenceCriteria = [
   { criterion: "Ownership of the role’s core work", priority: "focus" },
@@ -23,6 +24,8 @@ const evidenceInstructions = [
   "For Hands-on work in the role’s domain, award supported for directly doing the actual core work in its professional context (or an accepted related industry), even without management responsibility. Award partial for closely related work with specific demonstrated overlap. Do not use employer names or titles alone as proof for either focus criterion.",
   "For all criteria, distinguish concrete personal achievements and accountable outcomes from generic job descriptions, boilerplate duties ('responsible for'), job titles, or bare skills lists. An accomplishment may be self-reported. Never invent duties, reports, metrics, credentials or dates. State the key uncertainty in the reason when evidence is partial.",
   "Correctly interpret AND, OR, mandatory, preferred, and alternative qualification conditions: when a requirement lists alternatives with OR, slashes, or 'or related/equivalent', satisfying any one alternative satisfies that clause; when a requirement uses AND, verify every required part. Evaluate experience duration independently from industry relevance, and respect employment types.",
+  "Before assigning supported, decompose the criterion into every material obligation, exact domain, ownership level and stated outcome. Cite explicit evidence for each obligation or for one complete alternative. Use partial only when at least one material obligation or genuine equivalent is documented and explain which ones remain unverified. Use not_found when the quotes show no relevant professional work.",
+  "General service quality does not prove SLA or SOP adherence. Budget coordination and securing capital do not prove budget or P&L ownership. Commercial partner engagement and sales competitions do not establish B2C sales. Customer satisfaction does not prove revenue growth. Physical security does not prove data security. Transferable work supports an explicit related-work alternative if the quotes describe the work and its relevant overlap.",
   "Preserve recruiter-approved priorities without introducing hidden mandatory requirements. A preferred qualification is a bonus and cannot be used to repeatedly penalize the candidate in core-role focus assessments.",
   "Do not treat missing or unmentioned information as proof that a candidate lacks a qualification; mark missing info as not_found (unknown), and reserve contradictions for explicit conflicts in the source. Use matches_criterion only when the responsibilities or qualifications are evidenced in the intended context. Use different_context and no references for an unrelated meaning of the same words, or unclear when evidence is ambiguous. Do not infer personal traits, protected characteristics, or language proficiency from names or nationality.",
   "For every supported or partial finding, cite an exact contiguous quote from that candidate's source and give a short, specific reason. Evaluate every supplied criterion once per candidate. Return JSON only.",
@@ -126,6 +129,8 @@ const personalVisa = /\b(?:my (?:own )?visa|(?:hold|holds|held|holding|have|has|
 const durationRange = /\b(\d{1,2})\s*(?:[-–—]|to)\s*(\d{1,2})\s*(?:years?|yrs?)\b/i;
 const statedDuration = /\b(\d{1,2})(\+?)\s*(?:years?|yrs?)\b/gi;
 const serviceIndustry = /\b(?:travel|tourism|hospitality|hotel|resort|airport|airline|immigration|customer service|service cent(?:er|re)|service industry)\b/i;
+const relatedServiceCriterion = /\bor\s+(?:closely\s+)?related\s+service[- ]operations\b/i;
+const relatedServiceWork = /\b(?:(?:airport|airline|passenger|departure|travel|customer[- ]facing|customer service|service cent(?:er|re))\b.{0,65}\b(?:operations|readiness|service delivery|experience (?:planning|management|pilots))|(?:managed|led|oversaw)\b.{0,65}\b(?:passenger services|flight recovery|check-in|service centre|service center))\b/i;
 
 export function validateGroundedMatchCheck(input: VerifiedCriterion): VerifiedCriterion {
   const check = rejectContradictoryPartial(input);
@@ -144,11 +149,34 @@ export function validateGroundedMatchCheck(input: VerifiedCriterion): VerifiedCr
   const partial = (reason: string): VerifiedCriterion => ({ ...check, verdict: "partial", evidenceState: "partial", score: 6, reason });
 
   if (immigrationCriterion.test(check.criterion) &&
+      !(check.priority === "nice" && relatedServiceCriterion.test(check.criterion) && citations.some(text => relatedServiceWork.test(text))) &&
       !citations.some(text => immigrationWork.test(text) && !personalVisa.test(text))) {
     if (citations.some(text => paymentWork.test(text) || personalVisa.test(text))) {
       return unsupported("The cited text concerns payment cards or personal visa status. It does not document professional application work.", true);
     }
     return unassessed(check, "The cited text does not establish professional visa or immigration application work.");
+  }
+
+  const mentioned = (pattern: RegExp) => citations.some(text => pattern.test(text));
+  if (/\bb2c sales\b/i.test(check.criterion) &&
+      citations.every(text => /\b(?:sales pitch challenge|case competition|airline engagement|commercial alignment|business[- ]to[- ]business|b2b)\b/i.test(text)) &&
+      !mentioned(/\b(?:b2c sales|direct[- ]to[- ]consumer sales|consumer sales|retail sales|sold .{1,60} to (?:retail customers|consumers)|(?:met|exceeded) .{0,25}(?:retail|consumer) sales targets)\b/i)) {
+    return unsupported("The cited work does not establish professional sales directly to consumers.");
+  }
+  if (check.verdict === "supported") {
+    const safeguards: Array<[RegExp, RegExp[], string]> = [
+      [/\bsla\b.*\bsop\b/i, [/\bsla\b|service[- ]level agreements?/i, /\bsops?\b|standard operating procedures?/i], "SLA and SOP adherence"],
+      [/\b(?:p&l|budget)\b.*\bownership\b/i, [/\b(?:own(?:ed|ership)|accountable for|controlled|managed|responsible for)\b.{0,48}\b(?:unit budget|operating budget|department(?:al)? budget|p&l|profit and loss)\b/i], "unit budget or P&L ownership"],
+      [/\bmission\b.*\bconsulate\b.*\brelationship\b/i, [/\b(?:diplomatic mission|consulate|embass(?:y|ies))\b/i], "relationships with a diplomatic mission or consulate"],
+      [/\bvalue[- ]added services\b.*\brevenue growth\b/i, [/\b(?:revenue|sales)\b.{0,25}\b(?:grew|growth|increas\w+|uplift|rose)\b|\b(?:grew|increased|generated)\b.{0,35}\b(?:revenue|sales)\b/i], "revenue growth"],
+      [/\btraining\b.*\bcoaching\b.*\bcertification\b/i, [/\btrain\w*\b/i, /\b(?:coach|mentor)\w*\b/i, /\b(?:iso|certif\w*|accredit\w*)\b/i], "training, coaching, and certification"],
+      [/\bphysical and data security\b/i, [/\b(?:physical security|screening|access control)\b/i, /\b(?:data (?:security|protection|privacy)|information security|cybersecurity|gdpr|pdpa)\b/i], "both physical and data security compliance"],
+    ];
+    for (const [criterion, evidence, label] of safeguards) {
+      if (criterion.test(check.criterion) && !evidence.every(mentioned)) {
+        return partial("The cited work supports part of this criterion. The evidence does not establish " + label + ".");
+      }
+    }
   }
 
   const range = check.criterion.match(durationRange);
@@ -240,7 +268,9 @@ export async function reasonMatchEvidence(
     if (!response.ok) throw new Error(`Gemini could not identify the core work (HTTP ${response.status}).`);
     roleContext = roleContextSchema.parse(JSON.parse(await responseText(response)));
   }
-  const batchSize = 4;
+  // Review several profiles per request and keep a small worker pool so a
+  // large Talent pool does not take one serial Gemini call per four profiles.
+  const batchSize = 8;
   const results: VerifiedCriterion[][] = [];
   let next = 0;
   let failed = false;
@@ -311,7 +341,7 @@ export async function reasonMatchEvidence(
       }
     }
   }
-  const completed = await Promise.allSettled(Array.from({ length: Math.min(2, Math.ceil(candidates.length / batchSize)) }, async () => {
+  const completed = await Promise.allSettled(Array.from({ length: Math.min(3, Math.ceil(candidates.length / batchSize)) }, async () => {
     try { await worker(); }
     catch (error) { failed = true; throw error; }
   }));

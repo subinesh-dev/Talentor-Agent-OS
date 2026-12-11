@@ -91,20 +91,11 @@ export function linkedInOverallScore(
     checks: ReadonlyArray<{ priority: "must" | "nice"; score: number | null }>;
   },
 ) {
-  if (!assessment.checks.length) return null;
-  const mustChecks = assessment.checks.filter(check => check.priority === "must");
-  const niceChecks = assessment.checks.filter(check => check.priority === "nice");
-  const avg = (items: ReadonlyArray<{ score: number | null }>) =>
-    items.reduce((sum, item) => sum + (item.score ?? 0), 0) / items.length;
-  let criteriaScore = 0;
-  if (mustChecks.length && niceChecks.length) {
-    criteriaScore = avg(mustChecks) * 0.8 + avg(niceChecks) * 0.2;
-  } else if (mustChecks.length) {
-    criteriaScore = avg(mustChecks);
-  } else {
-    criteriaScore = avg(niceChecks);
-  }
-  return Math.round(10 * criteriaScore) / 10;
+  const weight = (priority: "must" | "nice") => priority === "must" ? 2 : 1;
+  const total = assessment.checks.reduce((sum, check) => sum + weight(check.priority), 0);
+  if (!total) return null;
+  const points = assessment.checks.reduce((sum, check) => sum + (check.score ?? 0) * weight(check.priority), 0);
+  return Math.round(10 * points / total) / 10;
 }
 
 export function compareLinkedInAssessments(
@@ -117,12 +108,13 @@ export function compareLinkedInAssessments(
     const score = ({ assessment }: typeof a) => assessment.roleEvidence.find(check => check.criterion === criterion)?.score ?? 0;
     return score(b) - score(a);
   };
-  return Number(b.assessment.recommended) - Number(a.assessment.recommended)
+  return Number(b.assessment.method === "gemini") - Number(a.assessment.method === "gemini")
+    || (a.assessment.method === "gemini" && b.assessment.method === "gemini"
+    ? difference(roleEvidenceCriteria[0].criterion) || difference(roleEvidenceCriteria[1].criterion)
+    : 0)
+    || Number(b.assessment.recommended) - Number(a.assessment.recommended)
     || b.assessment.coverage.supportedRequired - a.assessment.coverage.supportedRequired
     || (b.assessment.overallScore ?? 0) - (a.assessment.overallScore ?? 0)
     || partialRequired(b) - partialRequired(a)
-    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred
-    || (a.assessment.method === "gemini" && b.assessment.method === "gemini"
-      ? difference(roleEvidenceCriteria[0].criterion) || difference(roleEvidenceCriteria[1].criterion)
-      : 0);
+    || b.assessment.coverage.supportedPreferred - a.assessment.coverage.supportedPreferred;
 }

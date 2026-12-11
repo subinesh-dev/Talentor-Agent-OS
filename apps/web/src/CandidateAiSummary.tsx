@@ -156,7 +156,7 @@ function CapabilityRadar({ axes }: { axes: SummaryCriterion[] }) {
   );
 }
 
-function ReadinessGauge({ score, evidenceLabel }: { score: number; evidenceLabel: string }) {
+export function ReadinessGauge({ score, evidenceLabel, className }: { score: number; evidenceLabel: string; className?: string }) {
   const clamped = Math.max(0, Math.min(10, score));
   const cx = 110;
   const cy = 96;
@@ -175,7 +175,7 @@ function ReadinessGauge({ score, evidenceLabel }: { score: number; evidenceLabel
   const [nx, ny] = polar(needleDeg, r - 12);
 
   return (
-    <div className="ai-gauge-wrap">
+    <div className={["ai-gauge-wrap", className].filter(Boolean).join(" ")}>
       <svg viewBox="0 0 220 120" className="ai-gauge-svg" role="img" aria-label={`${evidenceLabel} evidence score ${clamped.toFixed(1)} out of 10`}>
         <path d={arc(180, 238)} className="ai-gauge-arc is-red" />
         <path d={arc(240, 298)} className="ai-gauge-arc is-amber" />

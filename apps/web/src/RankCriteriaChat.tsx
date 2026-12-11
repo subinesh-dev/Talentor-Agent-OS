@@ -153,7 +153,7 @@ export function useRankCriteriaChat(
       append("user", question);
       setPrompt("");
       if (!unchanged) {
-        await applyProposal({
+        setProposal({
           criteria: result.criteria,
           revision: scorecard.revision,
           focus: nextFocus,

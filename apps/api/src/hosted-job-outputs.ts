@@ -11,19 +11,33 @@ import { matchJobToResumes } from "./resume-index.js";
 import { activeHostedDriveFolder, activeHostedResumeHashes, talentIndexedResumes } from "./hosted-drive-scope.js";
 import { generateMatchCriteria } from "./match-criteria.js";
 import { restoreEvidencePages, scoreVerifiedCandidate, summarizeVerifiedMatch, type VerifiedCriterion } from "./match-evidence-verifier.js";
-import { devMatchReasoningEnabled, matchReasoningJobInputs, reasonMatchEvidence, reasoningInputKey, roleEvidenceCriteria, validateGroundedMatchCheck } from "./match-evidence-reasoning.js";
+import { devMatchReasoningEnabled, matchEvidenceVersion, matchReasoningJobInputs, reasonMatchEvidence, reasoningInputKey, roleEvidenceCriteria, validateGroundedMatchCheck } from "./match-evidence-reasoning.js";
 import { confirmedMatchJob, draftJobScorecard, currentScorecard, initializeMatchScorecards, persistScorecard } from "./job-match-scorecard.js";
 import { initializeHostedResumeIndex } from "./hosted-resumes.js";
 import { initializeHostedDriveIntake } from "./hosted-drive.js";
 
 const hostedJobOutputsSetup = new WeakMap<Database, Promise<void>>();
+const rankStageSetup = new WeakMap<Database, Promise<void>>();
+
+export function ensureRankStageStorage(db: Database) {
+  let setup = rankStageSetup.get(db);
+  if (!setup) {
+    setup = initializeHostedJobOutputs(db).catch((error) => {
+      rankStageSetup.delete(db);
+      throw error;
+    });
+    rankStageSetup.set(db, setup);
+  }
+  return setup;
+}
+
 export function ensureHostedJobOutputs(db: Database) {
   let setup = hostedJobOutputsSetup.get(db);
   if (!setup) {
     setup = initializeHostedResumeIndex(db)
       .then(() => initializeHostedDriveIntake(db))
       .then(() => initializeMatchScorecards(db))
-      .then(() => initializeHostedJobOutputs(db))
+      .then(() => ensureRankStageStorage(db))
       .catch((err) => {
         hostedJobOutputsSetup.delete(db);
         throw err;
@@ -34,16 +48,17 @@ export function ensureHostedJobOutputs(db: Database) {
 }
 
 const librarySQL = "SELECT count(*)::int AS indexed, count(*)::text || ':' || COALESCE(max(i.indexed_at)::text,'') || " +
-  "':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) AS version " +
+  "':' || md5(COALESCE(string_agg(i.hash,',' ORDER BY i.hash),'')) || ':' || " +
+  "COALESCE((SELECT count(*)::text || ':' || COALESCE(max(updated_at)::text,'') FROM candidate_sourcing_results),'0:') AS version " +
   "FROM indexed_resume i WHERE i.hash IN (" + talentIndexedResumes + ")";
 const useRequiredCoverage = () => true;
 const matchPrefix = (folder: string | null) => {
   const version = folder ? (process.env.TALENTOR_IMMEDIATE_MATCH_DEV === "true" ? "evidence-v12:" : "evidence-v11:") + folder + ":" : "evidence-v7:";
   const scope = useRequiredCoverage() ? version + "required-coverage-v1:talent-only-v1:" : version;
-  return scope + "full-role-evidence-v3:";
+  return scope + matchEvidenceVersion;
 };
 const jobSignatureSQL = "md5(jsonb_build_array(r.data->'title',r.data->'requirements',r.data->'description')::text)";
-const revisionJoin = "LEFT JOIN LATERAL (SELECT revision,criteria FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
+const revisionJoin = "LEFT JOIN LATERAL (SELECT revision,criteria,origin,created_at FROM job_match_scorecards s WHERE s.job_id=r.id ORDER BY revision DESC LIMIT 1) scorecard ON true";
 const signatureSQL = "$2::text || " + jobSignatureSQL + " || ':' || COALESCE(scorecard.revision,0)::text || ':' || library.version";
 const candidateLimit = 400;
 const reviewedLimit = 20;
@@ -51,16 +66,18 @@ const reviewedLimit = 20;
 export async function initializeHostedJobOutputs(db: Database) {
   await db.transaction(async (tx) => {
     if (db.mode === "postgres") await tx.query("SELECT pg_advisory_xact_lock(724038)");
-    await tx.query([
+    const setupStatements = [
       "CREATE TABLE IF NOT EXISTS hosted_job_outputs (job_id text PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE, draft jsonb, matching jsonb, match_version text, matched_at timestamptz, lease_until timestamptz, lease_token text);",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS agent_match jsonb;",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS scorecard_source text;",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS linked_in_reasoning jsonb;",
+      "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS rank_enabled boolean NOT NULL DEFAULT false;",
       ...(db.mode === "postgres" ? [
         "ALTER TABLE hosted_job_outputs ENABLE ROW LEVEL SECURITY;",
         "REVOKE ALL ON TABLE hosted_job_outputs FROM PUBLIC, anon, authenticated;",
       ] : []),
-    ].join("\n"));
+    ];
+    for (const statement of setupStatements) await tx.query(statement);
     if (useRequiredCoverage()) {
       await tx.query(`
         CREATE TABLE IF NOT EXISTS job_match_report_history (
@@ -71,9 +88,11 @@ export async function initializeHostedJobOutputs(db: Database) {
           matched_at timestamptz NOT NULL,
           PRIMARY KEY (job_id,match_version)
         );
-        ALTER TABLE job_match_report_history ENABLE ROW LEVEL SECURITY;
-        REVOKE ALL ON TABLE job_match_report_history FROM PUBLIC, anon, authenticated;
       `);
+      if (db.mode === "postgres") {
+        await tx.query("ALTER TABLE job_match_report_history ENABLE ROW LEVEL SECURITY");
+        await tx.query("REVOKE ALL ON TABLE job_match_report_history FROM PUBLIC, anon, authenticated");
+      }
     }
   });
 }
@@ -105,7 +124,7 @@ async function claimJob(tx: Sql, lease: string, folder: string | null, jobId: st
     "SELECT r.id,r.data,library.indexed," + jobSignatureSQL + ' AS signature,library.version AS "libraryVersion", (scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM '+jobSignatureSQL+') AS "generateScorecard"',
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
     revisionJoin,
-    "WHERE " + confirmedMatchJob + " AND ($3::text IS NULL OR r.id=$3) AND (o.lease_until IS NULL OR o.lease_until<now() OR ($4::boolean AND o.lease_token IS NULL))",
+    "WHERE " + confirmedMatchJob + " AND ($3::text IS NULL OR r.id=$3) AND ($3::text IS NOT NULL OR COALESCE(o.rank_enabled, false) = true) AND (o.lease_until IS NULL OR o.lease_until<now() OR ($4::boolean AND o.lease_token IS NULL))",
     "AND (($4::boolean AND $3::text IS NOT NULL) OR scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + " OR o.match_version IS DISTINCT FROM (" + signatureSQL + "))",
     "ORDER BY (o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + ") DESC, (o.agent_match->>'scorecardRevision' IS DISTINCT FROM scorecard.revision::text) DESC, o.matched_at NULLS FIRST,r.created_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
   ].join("\n"), [folder, matchPrefix(folder), jobId, reasoning]);
@@ -133,6 +152,13 @@ async function generateJobScorecard(db: Database, job: JobToMatch, lease: string
     const previous = await currentScorecard(tx, job.id);
     return persistScorecard(tx, job.id, { revision: previous?.revision ?? 0, criteria, origin: "job" });
   });
+}
+
+export async function setRankJobEnabled(db: Database, jobId: string, enabled: boolean) {
+  await db.query(
+    "INSERT INTO hosted_job_outputs(job_id, rank_enabled) VALUES($1, $2) ON CONFLICT(job_id) DO UPDATE SET rank_enabled = EXCLUDED.rank_enabled",
+    [jobId, enabled],
+  );
 }
 
 export async function requestAgentScorecard(db: Database, jobId: string) {
@@ -280,7 +306,11 @@ export async function matchConfirmedJob(db: Database, lease: string, jobId: stri
     }
     return { reviewed: ranked.length, saved: selection.length, claimedAt };
   } catch (cause) {
-    await db.query("UPDATE hosted_job_outputs SET lease_until=now()+interval '11 minutes',lease_token=NULL WHERE job_id=$1 AND lease_token=$2", [job.id, lease]);
+    // Release failed leases immediately. A transient database/provider timeout must
+    // return the job to queued so the next poll can resume from saved reasoning
+    // entries instead of leaving the UI stuck in retrying for eleven minutes.
+    await db.query("UPDATE hosted_job_outputs SET lease_until=now(),lease_token=NULL WHERE job_id=$1 AND lease_token=$2", [job.id, lease]);
+    console.warn("Confirmed-job matching paused; saved Gemini progress will resume on the next poll.", cause instanceof Error ? cause.message : cause);
     throw new Error("The confirmed-job matching step failed.", { cause });
   }
 }
@@ -307,24 +337,62 @@ export async function readMatchQueueStatus(db: Database) {
 
 // Candidate cards use the candidate record as the source of truth for stage.
 // Sourcing results remain available as evidence only after moving to Talent.
-export const talentSourcedProfilesSQL = `SELECT source_id,profile FROM (
+export const talentSourcedProfilesSQL = `WITH eligible_people AS (
+  SELECT person.id, person.data->>'sourceId' AS source_id
+  FROM records person
+  WHERE person.kind='candidate'
+    AND COALESCE(person.data->>'removedByRecruiter','false')<>'true'
+    AND (person.data->>'workflowStage'='talent' OR person.data->>'movedToTalent'='true')
+    AND COALESCE(person.data->>'workflowStage','')<>'pitch'
+), eligible_ids AS (
+  SELECT id AS source_id FROM eligible_people
+  UNION
+  SELECT source_id FROM eligible_people WHERE source_id IS NOT NULL
+)
+SELECT source_id,profile FROM (
   SELECT DISTINCT ON (c.source_id) c.source_id,c.profile,c.stage,c.updated_at,c.job_id
   FROM candidate_sourcing_results c JOIN records r ON r.id=c.job_id
+  JOIN eligible_ids ON eligible_ids.source_id=c.source_id
   WHERE ${confirmedMatchJob}
-    AND EXISTS (SELECT 1 FROM records person WHERE person.kind='candidate'
-      AND (person.id=c.source_id OR person.data->>'sourceId'=c.source_id)
-      AND COALESCE(person.data->>'removedByRecruiter','false')<>'true'
-      AND (person.data->>'workflowStage'='talent' OR person.data->>'movedToTalent'='true')
-      AND COALESCE(person.data->>'workflowStage','')<>'pitch')
   ORDER BY c.source_id,(c.stage='confirmed') DESC,c.updated_at DESC,c.job_id
 ) talent`;
+
+export async function readRankJobStatuses(db: Sql) {
+  const folder = activeHostedDriveFolder();
+  const { rows } = await db.query([
+    "WITH library AS (" + librarySQL + "), talent AS (" + talentSourcedProfilesSQL + ")",
+    "SELECT r.id, CASE WHEN o.lease_until > now() THEN CASE WHEN o.lease_token IS NULL THEN 'retrying' ELSE 'running' END",
+    "WHEN scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + " THEN 'queued'",
+    "WHEN jsonb_array_length(scorecard.criteria->'mustHaves') + jsonb_array_length(scorecard.criteria->'niceToHaves') = 0 THEN 'needs_scorecard'",
+    "WHEN o.agent_match->>'scorecardRevision' = scorecard.revision::text AND o.match_version = (" + signatureSQL + ") THEN 'ready'",
+    "ELSE 'queued' END AS state,",
+    "counts.reviewed AS \"geminiProfiles\", counts.ranked AS \"rankedCount\",",
+    "CASE WHEN o.agent_match->>'method' = 'gemini' AND o.agent_match->>'scorecardRevision' = scorecard.revision::text AND starts_with(o.match_version, $2) THEN",
+    "COALESCE((o.agent_match->>'recommendedCount')::int, jsonb_array_length(o.agent_match->'matches')) END AS count",
+    "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id = r.id",
+    revisionJoin,
+    "LEFT JOIN LATERAL (SELECT count(*)::int AS reviewed, count(*) FILTER (WHERE EXISTS (",
+    "SELECT 1 FROM jsonb_array_elements(entry.value->'checks') AS check_item",
+    "WHERE check_item->>'priority' IN ('must', 'nice') AND (check_item->>'score')::numeric > 0",
+    "))::int AS ranked FROM jsonb_each(o.linked_in_reasoning->'entries') entry",
+    "JOIN talent ON talent.source_id = entry.key",
+    "WHERE o.linked_in_reasoning->>'signature' = " + jobSignatureSQL + " AND o.linked_in_reasoning->>'revision' = scorecard.revision::text",
+    ") counts ON true",
+    "WHERE " + confirmedMatchJob,
+  ].join("\n"), [folder, matchPrefix(folder)]);
+  return rows;
+}
 
 export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = false) {
   const folder = activeHostedDriveFolder();
   const prefix = matchPrefix(folder);
   const { rows } = await db.query([
     "WITH library AS (" + librarySQL + ")",
-    "SELECT r.data,library.indexed,o.agent_match,o.matched_at,o.match_version,o.linked_in_reasoning," + signatureSQL + " AS version," + jobSignatureSQL + " AS job_signature,",
+    "SELECT r.data,library.indexed,o.agent_match,o.matched_at,o.match_version,o.linked_in_reasoning,COALESCE(o.rank_enabled,false) AS rank_enabled," + signatureSQL + " AS version," + jobSignatureSQL + " AS job_signature,",
+    "CASE WHEN scorecard.revision IS NOT NULL THEN to_jsonb(scorecard) END AS scorecard,",
+    ...(includeLinkedIn ? [
+      "COALESCE((SELECT jsonb_agg(to_jsonb(talent) ORDER BY talent.source_id) FROM (" + talentSourcedProfilesSQL + ") talent), '[]'::jsonb) AS sourced_profiles,",
+    ] : []),
     "(scorecard.revision IS NULL OR o.scorecard_source IS DISTINCT FROM " + jobSignatureSQL + ") AS pending_scorecard,",
     "CASE WHEN o.lease_until>now() THEN CASE WHEN o.lease_token IS NULL THEN 'retrying' ELSE 'running' END END AS execution",
     "FROM records r CROSS JOIN library LEFT JOIN hosted_job_outputs o ON o.job_id=r.id",
@@ -333,22 +401,28 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
   ].join("\n"), [folder, prefix, jobId]);
   const row = rows[0];
   if (!row) return;
-  const scorecard = await currentScorecard(db, jobId) ?? draftJobScorecard(row.data);
+  const scorecard: NonNullable<Awaited<ReturnType<typeof currentScorecard>>> =
+    (row.scorecard === undefined ? await currentScorecard(db, jobId) : row.scorecard) ?? draftJobScorecard(row.data);
   const report = row.match_version?.startsWith(prefix) && row.agent_match?.scorecardRevision === scorecard.revision ? row.agent_match : null;
   const pendingScorecard: boolean = row.pending_scorecard;
   const state = row.execution ?? (pendingScorecard ? "queued" : !scorecard.criteria.mustHaves.length && !scorecard.criteria.niceToHaves.length ? "needs_scorecard"
     : report && row.match_version === row.version ? "ready" : "queued");
   let linkedInCount = 0;
+  const geminiProfiles = row.linked_in_reasoning?.entries && typeof row.linked_in_reasoning.entries === "object"
+    ? Object.keys(row.linked_in_reasoning.entries).length
+    : 0;
+  const rankedCount = report?.recommendedCount ?? report?.matches?.length ?? 0;
   let linkedInMatches: ReturnType<typeof assessSourcedProfile>[] | undefined;
   if (includeLinkedIn) {
-    const sourced = await db.query<SourcedProfile>(talentSourcedProfilesSQL + " ORDER BY source_id");
-    linkedInCount = sourced.rows.length;
+    const sourced: SourcedProfile[] = row.sourced_profiles ??
+      (await db.query<SourcedProfile>(talentSourcedProfilesSQL + " ORDER BY source_id")).rows;
+    linkedInCount = sourced.length;
     const ai: LinkedInReasoning | null = row.linked_in_reasoning;
     const criteriaKey = createHash("sha256").update(JSON.stringify(scorecard.criteria)).digest("hex");
     const currentAi = ai && ai.signature === row.job_signature &&
       ((ai.criteriaKey && ai.criteriaKey === criteriaKey) || (!ai.criteriaKey && ai.revision === scorecard.revision))
       ? ai : null;
-    linkedInMatches = sourced.rows.map(candidate => {
+    linkedInMatches = sourced.map(candidate => {
       const stored = currentAi?.entries[candidate.source_id];
       const checks = stored?.inputKey === reasoningInputKey(linkedInReasoningInput(candidate)) ? stored?.checks : undefined;
       return assessSourcedProfile(candidate, scorecard.criteria, checks?.map(validateGroundedMatchCheck));
@@ -368,7 +442,7 @@ export async function readAgentMatch(db: Sql, jobId: string, includeLinkedIn = f
     geminiEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
     resumeMethod: report?.method === "gemini" ? "gemini" as const : null,
   };
-  return { jobId, scorecard, pendingScorecard, state, report, indexed: row.indexed, linkedInCount, linkedInMatches, searchDetails,
+  return { jobId, scorecard, pendingScorecard, state, rankEnabled: Boolean(row.rank_enabled), report, indexed: row.indexed, linkedInCount, geminiProfiles, rankedCount, linkedInMatches, searchDetails,
     matchVersion: report ? row.match_version : null, matchedAt: report ? row.matched_at : null };
 }
 

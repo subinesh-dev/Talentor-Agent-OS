@@ -20,7 +20,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LinkedInIcon, PersonInitialsAvatar } from "./AgentAvatar";
 import { api, apiUrl } from "./api";
-import { ResumePreviewCard } from "./CandidateAiSummary";
+import { ReadinessGauge, ResumePreviewCard } from "./CandidateAiSummary";
 import type { TalentStage } from "./workspace-routes";
 import { CandidateSidebarProfile, candidateProfileLocation } from "./CandidateSidebarProfile";
 import { PitchContacts } from "./PitchContacts";
@@ -514,6 +514,7 @@ export function LinkedInCandidatesList({
   pitchedIds,
   hideContacts,
   hideScores,
+  showScoreGauge,
   onPitch,
   onOpen,
 }: {
@@ -523,6 +524,7 @@ export function LinkedInCandidatesList({
   pitchedIds?: Set<string>;
   hideContacts?: boolean;
   hideScores?: boolean;
+  showScoreGauge?: boolean;
   onPitch?: (candidate: PitchCandidate) => void;
   onOpen: (record: { id: string; kind: string; data: Record<string, unknown> }) => void;
 }) {
@@ -544,6 +546,8 @@ export function LinkedInCandidatesList({
     <ul className="workspace-record-list" aria-label="LinkedIn candidates">
       {candidates.map((candidate) => {
         const displayName = candidate.profile.name.toUpperCase();
+        const score = candidate.assessment?.overallScore;
+        const hasScore = typeof score === "number" && Number.isFinite(score);
         const skills = Array.isArray(candidate.profile.skills)
           ? candidate.profile.skills.filter((s) => typeof s === "string" && s.trim())
           : [];
@@ -599,62 +603,46 @@ export function LinkedInCandidatesList({
               </div>
             </div>
             <div className="candidate-row-end" style={hideContacts ? { flexShrink: 0 } : undefined}>
-              {hideScores && candidate.assessment?.intakeFit?.fitLabel && (() => {
-                const label = candidate.assessment.intakeFit.fitLabel;
-                const tone =
-                  label === "Must Have"
-                    ? { bg: "rgba(16, 185, 129, 0.14)", color: "#047857", border: "rgba(16, 185, 129, 0.35)" }
-                    : label === "Good to Have"
-                      ? { bg: "rgba(37, 99, 235, 0.12)", color: "#1d4ed8", border: "rgba(37, 99, 235, 0.3)" }
-                      : label === "Nice to Have"
-                        ? { bg: "rgba(245, 158, 11, 0.14)", color: "#b45309", border: "rgba(245, 158, 11, 0.35)" }
-                        : { bg: "rgba(239, 68, 68, 0.1)", color: "#b91c1c", border: "rgba(239, 68, 68, 0.28)" };
-                return (
-                  <span
-                    title={candidate.assessment.intakeFit.reason || label}
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      padding: "3px 9px",
-                      borderRadius: "999px",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      whiteSpace: "nowrap",
-                      background: tone.bg,
-                      color: tone.color,
-                      border: `1px solid ${tone.border}`,
-                    }}
-                  >
-                    {label}
-                  </span>
-                );
-              })()}
-              {!hideScores && candidate.assessment?.coverage && (candidate.assessment.coverage.required > 0 || candidate.assessment.coverage.preferred > 0) && (
-                <span
-                  style={{ fontSize: 13, fontWeight: 600, color: "var(--ink)", whiteSpace: "nowrap", marginRight: hideContacts ? 0 : 4 }}
-                  title="Match score and satisfied requirements and preferences"
-                >
-                  {typeof candidate.assessment.overallScore === "number" && (
-                    <strong style={{ fontSize: 15, fontWeight: 700, color: "var(--ink)" }}>
-                      {candidate.assessment.overallScore.toFixed(1)}/10
-                    </strong>
+              {!hideScores && (hasScore || (candidate.assessment?.coverage && (candidate.assessment.coverage.required > 0 || candidate.assessment.coverage.preferred > 0))) && (
+                <div className="agent-row-metrics" style={{ marginRight: hideContacts ? 0 : 4 }}>
+                  {candidate.assessment?.coverage && (candidate.assessment.coverage.required > 0 || candidate.assessment.coverage.preferred > 0) && (
+                    <>
+                      {candidate.assessment.coverage.required > 0 && (
+                        <span className="agent-metric-col">
+                          <small>Required</small>
+                          <span className="agent-metric-value">
+                            <strong>{candidate.assessment.coverage.supportedRequired}</strong>
+                            <span>of {candidate.assessment.coverage.required}</span>
+                          </span>
+                        </span>
+                      )}
+                      {candidate.assessment.coverage.preferred > 0 && (
+                        <span className="agent-metric-col">
+                          <small>Preferred</small>
+                          <span className="agent-metric-value">
+                            <strong>{candidate.assessment.coverage.supportedPreferred}</strong>
+                            <span>of {candidate.assessment.coverage.preferred}</span>
+                          </span>
+                        </span>
+                      )}
+                    </>
                   )}
-                  {(candidate.assessment.coverage.required > 0 || candidate.assessment.coverage.preferred > 0) && (
-                    <span>
-                      {typeof candidate.assessment.overallScore === "number" ? " · " : ""}
-                      {[
-                        candidate.assessment.coverage.required > 0
-                          ? `${candidate.assessment.coverage.supportedRequired}/${candidate.assessment.coverage.required} req`
-                          : "",
-                        candidate.assessment.coverage.preferred > 0
-                          ? `${candidate.assessment.coverage.supportedPreferred}/${candidate.assessment.coverage.preferred} pref`
-                          : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+                  {hasScore && (showScoreGauge ? (
+                    <ReadinessGauge score={score} evidenceLabel="Profile" className="candidate-row-score-gauge" />
+                  ) : (
+                    <span
+                      className="agent-metric-col"
+                      aria-label={`Overall Score ${score.toFixed(1)} out of 10`}
+                      title="Overall Score. Required criteria count twice as much as preferred criteria."
+                    >
+                      <small>Overall Score</small>
+                      <span className="agent-metric-value">
+                        <strong>{score.toFixed(1)}</strong>
+                        <span>/ 10</span>
+                      </span>
                     </span>
-                  )}
-                </span>
+                  ))}
+                </div>
               )}
               {!hideContacts && (
                 <ContactActions phone={candidate.profile.phone} email={candidate.profile.email} profileUrl={candidate.profile.sourceUrl} />

@@ -34,12 +34,13 @@ test("candidate search settings allow a missing or variable location", () => {
 test("Dev auto intake stops after email and phone lookup needs a manual request", async (t) => {
   const db = await openDb(true);
   t.after(() => db.close());
-  const env = ["VERCEL_ENV", "MINDCASE_API_KEY", "TALENTOR_LINKEDIN_SOURCING_DEV", "GEMINI_API_KEY"] as const;
+  const env = ["VERCEL_ENV", "MINDCASE_API_KEY", "TALENTOR_LINKEDIN_SOURCING_DEV", "GEMINI_API_KEY", "CANDIDATE_PHONE_LOOKUP"] as const;
   const before = env.map(key => process.env[key]);
   delete process.env.VERCEL_ENV;
   delete process.env.GEMINI_API_KEY;
   process.env.MINDCASE_API_KEY = "test-only";
   process.env.TALENTOR_LINKEDIN_SOURCING_DEV = "true";
+  process.env.CANDIDATE_PHONE_LOOKUP = "true";
   t.after(() => env.forEach((key, index) => {
     if (before[index] === undefined) delete process.env[key];
     else process.env[key] = before[index];
@@ -54,6 +55,12 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
   const settings = candidateSearchSettings.parse({ enabled: true, title: "Operations Manager", includeEmail: true });
   const { runId } = await saveAutoCandidateSearch(db, jobId, settings, true);
   assert.ok(runId);
+  const paused = await saveAutoCandidateSearch(db, jobId, { ...settings, paused: true }, false);
+  assert.equal(paused.runId, runId);
+  assert.equal(await processCandidateSearch(db, async () => { throw new Error("Paused run must not call Mindcase"); }, runId), false);
+  const resumed = await saveAutoCandidateSearch(db, jobId, { ...settings, paused: false }, false);
+  assert.equal(resumed.runId, runId);
+  assert.equal(resumed.search_key, paused.search_key);
   const emailUrl = "https://www.linkedin.com/in/work-email";
   const noContactUrl = "https://www.linkedin.com/in/missing-contact";
   const existingPhoneUrl = "https://www.linkedin.com/in/saved-phone";
@@ -211,7 +218,7 @@ test("Dev auto intake stops after email and phone lookup needs a manual request"
   assert.equal(profileOnlyRun.diagnostics.profileOnly, true);
   const vfsChecks = await db.query("SELECT source_id, assessment FROM candidate_sourcing_results WHERE job_id=$1 ORDER BY source_id", [vfsJob]);
   assert.deepEqual(vfsChecks.rows.map(row => [row.assessment.checks[0].priority, row.assessment.checks[0].verdict]), [
-    ["nice", "supported"], ["nice", "not_found"], ["nice", "partial"],
+    ["nice", "unassessable"], ["nice", "unassessable"], ["nice", "unassessable"],
   ]);
   const adjusted = await saveAutoCandidateSearch(db, vfsJob, {
     ...vfsSettings, relatedJobTitles: ["Centre Manager"], targetCompanies: ["BLS International"], includeEmail: true, experience: "1–2 years",
@@ -263,9 +270,10 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
   const db = await openDb(true);
   t.after(() => db.close());
   await migrate(db);
-  const oldEnv = { VERCEL_ENV: process.env.VERCEL_ENV, MINDCASE_API_KEY: process.env.MINDCASE_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+  const oldEnv = { VERCEL_ENV: process.env.VERCEL_ENV, MINDCASE_API_KEY: process.env.MINDCASE_API_KEY, GEMINI_API_KEY: process.env.GEMINI_API_KEY, CANDIDATE_PHONE_LOOKUP: process.env.CANDIDATE_PHONE_LOOKUP };
   delete process.env.GEMINI_API_KEY;
   process.env.VERCEL_ENV = "production";
+  process.env.CANDIDATE_PHONE_LOOKUP = "true";
   process.env.MINDCASE_API_KEY = "test-only";
   t.after(() => {
     for (const [key, value] of Object.entries(oldEnv)) {
@@ -361,6 +369,9 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
   assert.equal(await processCandidateSearch(db, fetcher), true);
   assert.equal((await db.query("SELECT count(*)::int AS count FROM records WHERE kind='candidate' AND data->>'email' IS NOT NULL")).rows[0].count, 23);
+  assert.equal(phonePosts, 0);
+  const emailRun = (await db.query("SELECT id FROM candidate_sourcing_runs WHERE status='completed'")).rows[0];
+  assert.equal(await queueCandidatePhoneLookup(db, emailRun.id), 2);
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
   assert.equal(await processCandidateSearch(db, fetcher), true);
   await db.query("UPDATE candidate_sourcing_clock SET minute=minute-interval '1 minute'");
@@ -405,11 +416,11 @@ test("production profile search is manual, bounded, and retains all LinkedIn ava
   assert.deepEqual(rows.map(({ source_id, assessment }) => [
     source_id, assessment.availability, assessment.checks[0].verdict, assessment.recommended,
   ]), [
-    ["open", "open_to_work", "partial", false],
-    ["passive", "not_marked_open", "supported", false],
-    ["unknown", "unknown", "not_found", false],
+    ["open", "open_to_work", "unassessable", false],
+    ["passive", "not_marked_open", "unassessable", false],
+    ["unknown", "unknown", "unassessable", false],
   ]);
-  assert.equal(rows[1].assessment.checks[0].references[0].section, "Languages");
+  assert.ok(rows.every(row => row.assessment.method === "pending"));
   const completeProfiles = (await db.query("SELECT source_id,profile FROM candidate_sourcing_results")).rows;
   assert.ok(completeProfiles.find(({ source_id }) => source_id === "extra-0")?.profile.phone);
   assert.equal(completeProfiles.find(({ source_id }) => source_id === "extra-1")?.profile.email, undefined);

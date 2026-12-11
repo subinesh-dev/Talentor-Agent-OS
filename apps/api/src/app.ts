@@ -8,7 +8,7 @@ import { discoveryRoutes, discoveryTick } from "./discovery.js";
 import { scanJobDrive } from "./job-drive.js";
 import express from "express";
 import { discoveryChatRoutes } from "./discovery-chat.js";
-import { automaticMatchOutput, ensureHostedJobOutputs, matchConfirmedJob, readRankMatch, requestAgentScorecard } from "./hosted-job-outputs.js";
+import { automaticMatchOutput, ensureHostedJobOutputs, ensureRankStageStorage, matchConfirmedJob, readRankJobStatuses, readRankMatch, requestAgentScorecard, setRankJobEnabled } from "./hosted-job-outputs.js";
 import { devMatchReasoningEnabled } from "./match-evidence-reasoning.js";
 import { activeHostedDriveFolder } from "./hosted-drive-scope.js";
 import { checkSeekPlayground } from "./seek-playground.js";
@@ -1203,11 +1203,38 @@ export function createApp(
     if (includeLinkedIn) await initializeHostedCandidateSourcing(db);
     const result = await readRankMatch(db, req.params.id, includeLinkedIn);
     if (!result) return res.status(404).json({ error: "Confirmed job not found." });
-    if (includeLinkedIn && result.state === "queued") {
+    if (includeLinkedIn && (result.state === "queued" || result.state === "retrying") && result.rankEnabled) {
       void matchConfirmedJob(db, randomUUID(), req.params.id).catch((err) => console.warn("Agent match on-demand failed:", err?.message));
     }
     res.setHeader("Cache-Control", "no-store");
     res.json(result);
+  });
+  app.get("/api/rank/stages", async (_req, res) => {
+    await ensureRankStageStorage(db);
+    const { rows } = await db.query<{ id: string }>(
+      "SELECT r.id FROM records r JOIN hosted_job_outputs o ON o.job_id=r.id WHERE o.rank_enabled AND " + confirmedMatchJob,
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ inProgressJobIds: rows.map(({ id }) => id) });
+  });
+  app.get("/api/rank/job-statuses", async (_req, res) => {
+    await ensureHostedJobOutputs(db);
+    await initializeHostedCandidateSourcing(db);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ jobs: await readRankJobStatuses(db) });
+  });
+  app.put("/api/jobs/:id/agent-match/enabled", async (req, res) => {
+    await ensureRankStageStorage(db);
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    const jobId = z.string().min(1).max(150).parse(req.params.id);
+    const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
+    await setRankJobEnabled(db, jobId, enabled);
+    if (enabled) {
+      void ensureHostedJobOutputs(db)
+        .then(() => matchConfirmedJob(db, randomUUID(), jobId))
+        .catch((err) => console.warn("Agent match start failed:", err?.message));
+    }
+    res.json({ job_id: jobId, rankEnabled: enabled });
   });
   app.post("/api/jobs/:id/agent-match/scorecard-refresh", rateLimit({ keyGenerator: requestRateKey, windowMs: 60000, limit: 8 }), async (req, res) => {
     await ensureHostedJobOutputs(db);
