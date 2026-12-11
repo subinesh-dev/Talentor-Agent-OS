@@ -1,6 +1,7 @@
 import { hostedApi } from "../apps/api/src/hosted.js";
 import { backendMode } from "../apps/api/src/backend-mode.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { gzipSync } from "node:zlib";
 // Same-origin API entry: either relay to a persistent backend or handle requests with external PostgreSQL.
 // Persistent workers never run inside this request function.
 export function backendProxyHeaders(
@@ -116,6 +117,16 @@ export default async function proxy(
       signal: AbortSignal.timeout(25000),
     });
     // Buffer a bounded response so interruption cannot masquerade as an empty successful response.
+    const acceptsGzip = String(req.headers["accept-encoding"] ?? "").split(",").some((entry) => {
+      const [encoding, ...parameters] = entry.trim().toLowerCase().split(";");
+      return encoding.trim() === "gzip" && !parameters.some((parameter) => /^\s*q\s*=\s*0(?:\.0*)?\s*$/.test(parameter));
+    });
+    // Only the browser workspace bootstrap can use the higher decoded size limit.
+    const compressWorkspace = route === "workspace" && acceptsGzip &&
+      /^application\/json\b/i.test(upstream.headers.get("content-type") ?? "");
+    const responseLimit = 4_000_000;
+    const readLimit = compressWorkspace ? 12_000_000 : responseLimit;
+    const tooLarge = "Response exceeds the proxy limit. Reduce the export size or use private backend access.";
     const parts: Uint8Array[] = [];
     let size = 0;
     if (upstream.body) {
@@ -124,16 +135,19 @@ export default async function proxy(
         const { done, value } = await reader.read();
         if (done) break;
         size += value.length;
-        if (size > 4_000_000) {
+        if (size > readLimit) {
           await reader.cancel();
-          return json(
-            413,
-            "Response exceeds the proxy limit. Reduce the export size or use private backend access.",
-          );
+          return json(413, tooLarge);
         }
         parts.push(value);
       }
     }
+    // Fetch yields decoded bytes even when the upstream used Content-Encoding.
+    const payload = Buffer.concat(parts);
+    const compressed = compressWorkspace && payload.length > responseLimit;
+    const output = compressed ? gzipSync(payload, { level: 6 }) : payload;
+    if (output.length > responseLimit) return json(413, tooLarge);
+
     res.statusCode = upstream.status;
     for (const h of ["content-type", "content-disposition"]) {
       const value = upstream.headers.get(h);
@@ -141,7 +155,9 @@ export default async function proxy(
     }
     const cookies = upstream.headers.getSetCookie();
     if (cookies.length) res.setHeader("Set-Cookie", cookies);
-    res.end(Buffer.concat(parts));
+    if (route === "workspace") res.setHeader("Vary", "Accept-Encoding");
+    if (compressed) res.setHeader("Content-Encoding", "gzip");
+    res.end(output);
   } catch {
     return json(
       502,
