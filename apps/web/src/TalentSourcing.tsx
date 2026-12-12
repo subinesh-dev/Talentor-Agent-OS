@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowUp, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, CircleNotch, Clock, Code, Copy, DotsThreeVertical, Globe, Info, ListBullets, MapPin, Pause, PencilSimple, Play, PushPin, Sparkle, TerminalWindow, UsersThree, X } from "@phosphor-icons/react";
+import { ArrowClockwise, ArrowLeft, ArrowRight, ArrowUp, ArrowsDownUp, Briefcase, CaretDown, CaretUp, ChatCircleText, Check, CircleNotch, Clock, Code, Copy, DotsThreeVertical, EyeSlash, Globe, Info, ListBullets, MapPin, Pause, PencilSimple, Play, PushPin, Sparkle, TerminalWindow, UsersThree, X } from "@phosphor-icons/react";
 import { api } from "./api";
 import {
   buildSearchSummary,
@@ -344,7 +344,7 @@ export function TalentSourcing({
   const [showRunLogs, setShowRunLogs] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const closeJobDetails = useCallback(() => setShowDetails(false), []);
-  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; batchCounts?: Record<string, number>; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; manualPhoneLookupAvailable?: boolean }>();
+  const [data, setData] = useState<{ runs: Run[]; candidates: Result[]; batchCounts?: Record<string, number>; linkedinSearchEnabled?: boolean; autoSearchAvailable?: boolean; autoSettings?: AutoSettings[]; latestRevisions?: Array<{ job_id: string; revision: number; created_at: string }>; manualPhoneLookupAvailable?: boolean }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [refreshingLogs, setRefreshingLogs] = useState(false);
@@ -677,6 +677,7 @@ export function TalentSourcing({
       <div
         key={jobItem.id}
         className={"discovery-job-card" + (draggedJobId === jobItem.id ? " is-dragging" : "")}
+        style={openMenuJobId === jobItem.id ? { overflow: "visible", position: "relative", zIndex: 30 } : undefined}
         draggable
         onDragStart={(event) => {
           setDraggedJobId(jobItem.id);
@@ -696,19 +697,23 @@ export function TalentSourcing({
             setTargetsModalJobId(jobItem.id);
           }}
         >
-          <div className="discovery-row-lead" style={isJobRunning(jobItem.id) ? { flex: "1 1 0", minWidth: 0 } : undefined}>
+          <div className="discovery-row-lead" style={{ flex: "1 1 0", minWidth: 0 }}>
             <EmployerAvatar
               company={jobItem.data.company}
               logoUrl={jobItem.data.logoUrl ?? jobItem.data.companyLogo}
               size={68}
             />
-            <div className="discovery-row-main">
-              <div className="discovery-row-title-line">
-                <strong className="discovery-row-title">
+            <div className="discovery-row-main" style={{ minWidth: 0 }}>
+              <div className="discovery-row-title-line" style={{ display: "flex", alignItems: "center", flexWrap: "nowrap", gap: 6, minWidth: 0 }}>
+                <strong
+                  className="discovery-row-title"
+                  title={jobItem.data.title || "Untitled job"}
+                  style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}
+                >
                   {jobItem.data.title || "Untitled job"}
                 </strong>
                 {isPinned && (
-                  <span className="rank-pinned-badge" title="Pinned job">
+                  <span className="rank-pinned-badge" title="Pinned job" style={{ flexShrink: 0 }}>
                     <PushPin size={13} weight="fill" aria-label="Pinned" />
                   </span>
                 )}
@@ -735,54 +740,43 @@ export function TalentSourcing({
               </div>
             </div>
           </div>
-          {isJobRunning(jobItem.id) && (() => {
-            const jobPaused = Boolean(jobSettings?.filters?.paused);
-            const latestJobRun = data?.runs?.find((r) => r.job_id === jobItem.id);
-            const baseMs = latestJobRun?.created_at ? new Date(latestJobRun.created_at).getTime() : nowMs;
-            const elapsedSec = Math.max(0, Math.floor((nowMs - baseMs) / 1000));
-            const remainingSec = (300 - (elapsedSec % 300)) % 300;
-            const mins = Math.floor(remainingSec / 60);
-            const secs = remainingSec % 60;
-            const countdown = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-            return (
-              <div style={{ flex: "1 1 0", display: "flex", justifyContent: "center", alignItems: "center", minWidth: 0 }}>
-                {jobPaused ? (
-                  <span className="muted" style={{ fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>
-                    Paused
-                  </span>
-                ) : latestJobRun?.status === "failed" && !activeJobRun ? (
-                  <span className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                    {`Failed${latestJobRun.error ? `: ${latestJobRun.error}` : ""}`}
-                  </span>
-                ) : (
-                  <SevenSegmentTimer value={countdown} />
-                )}
-              </div>
-            );
-          })()}
-          <div className="discovery-row-actions" style={{ position: "relative" }}>
-            <button type="button" className="secondary" onClick={event => {
-              event.stopPropagation();
-              setOpenSchemaFromCard(true);
-              setTargetsModalJobId(jobItem.id);
-            }}><Code size={16} aria-hidden="true" /> View Schema</button>
-            {isJobRunning(jobItem.id) && (() => {
-              const jobPaused = Boolean(jobSettings?.filters?.paused);
+          {!isJobRunning(jobItem.id) && (
+            <div
+              className="discovery-row-actions"
+              style={{ flex: "1 1 0", display: "flex", justifyContent: "center", alignItems: "center", gap: 8, minWidth: 0 }}
+            >
+              <button
+                type="button"
+                className="secondary"
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
+                onClick={event => {
+                  event.stopPropagation();
+                  setOpenSchemaFromCard(true);
+                  setTargetsModalJobId(jobItem.id);
+                }}
+              >
+                <Code size={16} aria-hidden="true" /> View Schema
+              </button>
+            </div>
+          )}
+          <div className="discovery-row-actions" style={{ position: "relative", flex: "1 1 0", display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 10, minWidth: 0 }}>
+            {(() => {
+              const latestRev = data?.latestRevisions?.find((r) => r.job_id === jobItem.id);
+              const latestRun = data?.runs?.find((r) => r.job_id === jobItem.id);
+              const revNumber = latestRev?.revision ?? latestRun?.scorecard_revision ?? null;
+              const revTime = latestRev?.created_at ?? latestRun?.created_at ?? null;
+              if (revNumber == null) return null;
               return (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={togglingJobId === jobItem.id}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}
-                  aria-label={jobPaused ? `Resume ${jobItem.data.title || "job"}` : `Pause ${jobItem.data.title || "job"}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void toggleJobPause(jobItem, !jobPaused);
-                  }}
-                >
-                  {jobPaused ? <Play size={14} weight="fill" aria-hidden="true" /> : <Pause size={14} weight="fill" aria-hidden="true" />}
-                  {togglingJobId === jobItem.id ? (jobPaused ? "Resuming…" : "Pausing…") : (jobPaused ? "Resume" : "Pause")}
-                </button>
+                <div style={{ display: "grid", justifyItems: "end", gap: 2, textAlign: "right", minWidth: 0 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap" }}>
+                    Last revision: {revNumber}
+                  </span>
+                  {revTime && (
+                    <span className="muted" style={{ fontSize: 11.5, whiteSpace: "nowrap" }}>
+                      {new Date(revTime).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}
+                    </span>
+                  )}
+                </div>
               );
             })()}
             <button
@@ -1164,6 +1158,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, initialS
   const [revisions, setRevisions] = useState<JobScorecard[]>([]);
   const [revisionSort, setRevisionSort] = useState("newest");
   const [hideEmptyRevisions, setHideEmptyRevisions] = useState(false);
+  const [revisionSortMenuOpen, setRevisionSortMenuOpen] = useState(false);
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const [scorecardError, setScorecardError] = useState("");
   const [revCandidates, setRevCandidates] = useState<Result[]>([]);
@@ -1706,22 +1701,88 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, initialS
       <div className="intake-preferences-body">
         {targetsOpen && revisions.length > 0 && selectedRevision === null && (
           <div style={{ display: "grid", gap: 8, marginBottom: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <strong style={{ fontSize: 13 }}>Target revisions ({revisions.length})</strong>
-              <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                  <input type="checkbox" checked={hideEmptyRevisions} disabled={!allJobCandidatesLoaded} onChange={event => setHideEmptyRevisions(event.target.checked)} />
-                  Hide empty revisions
-                </label>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
-                  Sort
-                  <select aria-label="Sort revisions" value={revisionSort} onChange={event => setRevisionSort(event.target.value)}>
-                    <option value="newest">Newest first</option>
-                    <option value="oldest">Oldest first</option>
-                    <option value="new">Most new candidates</option>
-                    <option value="score">Highest top score</option>
-                  </select>
-                </label>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <strong style={{ fontSize: 13, whiteSpace: "nowrap" }}>Target revisions ({revisions.length})</strong>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, position: "relative" }}>
+                <button
+                  type="button"
+                  className={"icon-button" + (hideEmptyRevisions ? " is-active" : "")}
+                  disabled={!allJobCandidatesLoaded}
+                  aria-pressed={hideEmptyRevisions}
+                  aria-label={hideEmptyRevisions ? "Show empty revisions" : "Hide empty revisions"}
+                  title={hideEmptyRevisions ? "Show empty revisions" : "Hide empty revisions"}
+                  onClick={() => setHideEmptyRevisions((prev) => !prev)}
+                >
+                  <EyeSlash size={16} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className={"icon-button" + (revisionSort !== "newest" || revisionSortMenuOpen ? " is-active" : "")}
+                  aria-haspopup="menu"
+                  aria-expanded={revisionSortMenuOpen}
+                  aria-label="Sort revisions"
+                  title="Sort revisions"
+                  onClick={() => setRevisionSortMenuOpen((open) => !open)}
+                >
+                  <ArrowsDownUp size={16} aria-hidden="true" />
+                </button>
+                {revisionSortMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Sort revisions"
+                    style={{
+                      position: "absolute",
+                      right: 0,
+                      top: "calc(100% + 6px)",
+                      zIndex: 20,
+                      minWidth: 185,
+                      padding: 4,
+                      borderRadius: 10,
+                      background: "var(--surface, #ffffff)",
+                      border: "1px solid var(--border, #e2e8f0)",
+                      boxShadow: "0 10px 25px rgba(15, 23, 42, 0.12)",
+                      display: "grid",
+                      gap: 2,
+                    }}
+                  >
+                    {[
+                      ["newest", "Newest first"],
+                      ["oldest", "Oldest first"],
+                      ["new", "Most new candidates"],
+                      ["score", "Highest top score"],
+                    ].map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={revisionSort === value}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          width: "100%",
+                          padding: "7px 10px",
+                          borderRadius: 7,
+                          border: "none",
+                          background: revisionSort === value ? "var(--surface-2, #f1f5f9)" : "transparent",
+                          color: "var(--ink, #0f172a)",
+                          fontSize: 13,
+                          fontWeight: revisionSort === value ? 600 : 400,
+                          textAlign: "left",
+                          cursor: "pointer",
+                        }}
+                        onClick={() => {
+                          setRevisionSort(value);
+                          setRevisionSortMenuOpen(false);
+                        }}
+                      >
+                        <span>{label}</span>
+                        {revisionSort === value && <Check size={14} aria-hidden="true" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
             <div className="discovery-horizontal-list" role="list" aria-label="Target revisions">
@@ -1866,7 +1927,7 @@ function AutoIntakeSettings({ job, settings, onSaved, autoOpen = false, initialS
           const geminiText = diagText || summaryText;
           return (
           <>
-            {selectedRevision >= 56 && geminiText && (
+            {geminiText && (
               <section className="intake-preferences-section" aria-labelledby="intake-reasoning-title">
                 <h3 id="intake-reasoning-title" style={{ margin: "0 0 8px" }}>Reasoning</h3>
                 <p className="muted" style={{ margin: 0, lineHeight: 1.5, fontSize: 13.5 }}>

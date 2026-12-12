@@ -1148,6 +1148,8 @@ async function evaluateAndRefineRevisionSchemaWithGemini(
   }
 }
 
+const MAX_OPTIMIZATION_ROUNDS = 5;
+
 async function maybeOptimizeNextRevision(db: Database, runId: string, fetcher: typeof fetch = fetch) {
   const run = (await db.query<{
     id: string; job_id: string; status: string; search_key: string;
@@ -1157,7 +1159,6 @@ async function maybeOptimizeNextRevision(db: Database, runId: string, fetcher: t
   const setting = (await db.query<{ enabled: boolean; filters: Partial<IntakeFilters> & { paused?: boolean } }>(
     "SELECT enabled,filters FROM candidate_sourcing_settings WHERE job_id=$1", [run.job_id],
   )).rows[0];
-  if (!setting?.enabled || setting.filters?.paused) return false;
   const results = (await db.query<{ source_id: string; profile: CandidateProfile }>(
     "SELECT source_id, profile FROM candidate_sourcing_results WHERE job_id=$1 AND search_key=$2 ORDER BY updated_at DESC, source_id LIMIT 25",
     [run.job_id, run.search_key],
@@ -1236,6 +1237,38 @@ async function maybeOptimizeNextRevision(db: Database, runId: string, fetcher: t
       },
     ).catch(() => {});
   }
+  if (evaluation.needsRefinement) {
+    const nextCustomParams = proposedSchema ?? parsedProposal.data ?? undefined;
+    const nextSearchQuery = evaluation.updatedSchema.searchQuery ?? currentFilters.searchQuery;
+    const nextTitles = evaluation.updatedSchema.currentJobTitles?.length
+      ? evaluation.updatedSchema.currentJobTitles
+      : (Array.isArray(nextCustomParams?.currentJobTitles) ? nextCustomParams.currentJobTitles : currentFilters.relatedJobTitles);
+    const nextFilters = candidateSearchSettings.parse({
+      ...currentFilters,
+      searchQuery: nextSearchQuery,
+      relatedJobTitles: nextTitles,
+      customParams: nextCustomParams ?? null,
+      paused: Boolean(setting?.filters?.paused),
+    });
+    await db.query(
+      "INSERT INTO candidate_sourcing_suggestions(job_id,filters) VALUES($1,$2) ON CONFLICT(job_id) DO UPDATE SET filters=EXCLUDED.filters",
+      [run.job_id, JSON.stringify({
+        searchQuery: nextFilters.searchQuery,
+        location: nextFilters.location,
+        language: nextFilters.language,
+        french: nextFilters.french,
+        experience: nextFilters.experience,
+        relatedJobTitles: nextFilters.relatedJobTitles ?? [],
+        targetCompanies: nextFilters.targetCompanies ?? [],
+      })],
+    );
+    await persistScorecard(db, run.job_id, {
+      revision: latestScorecard.revision,
+      criteria: latestScorecard.criteria,
+      origin: "recruiter",
+    });
+    await saveAutoCandidateSearch(db, run.job_id, nextFilters, false);
+  }
   return true;
 }
 
@@ -1254,8 +1287,7 @@ export async function tickAutoSourcingRevisions(db: Database, fetcher: typeof fe
       ORDER BY q.created_at DESC
       LIMIT 1
     ) latest ON true
-    WHERE s.enabled = true AND COALESCE(s.filters->>'paused', 'false') <> 'true'
-      AND latest.status = 'completed'
+    WHERE latest.status = 'completed'
       AND (latest.diagnostics->'geminiEvaluation') IS NULL
       AND latest.updated_at <= now() - interval '10 seconds'
     LIMIT 3
@@ -2082,7 +2114,10 @@ export function candidateSourcingRoutes(app: Express, db: Database) {
       ORDER BY c.created_at DESC,c.id LIMIT 250
     `,[folder])).rows : [];
     const autoSettings = (await db.query("SELECT job_id,filters,enabled,search_key FROM candidate_sourcing_settings")).rows;
-    res.json({runs,candidates,batchCounts,drive,autoSettings,linkedinSearchEnabled:linkedinCandidateSearchEnabled(),autoSearchAvailable:true,manualPhoneLookupAvailable:manualPhoneLookupAvailable()});
+    const latestRevisions = (await db.query<{ job_id: string; revision: number; created_at: string }>(
+      "SELECT DISTINCT ON (job_id) job_id, revision, created_at FROM job_match_scorecards ORDER BY job_id, revision DESC",
+    )).rows;
+    res.json({runs,candidates,batchCounts,drive,autoSettings,latestRevisions,linkedinSearchEnabled:linkedinCandidateSearchEnabled(),autoSearchAvailable:true,manualPhoneLookupAvailable:manualPhoneLookupAvailable()});
   });
   app.post("/api/talent-sourcing/:runId/phones", async (req,res) => {
     if (!manualPhoneLookupAvailable()) return res.sendStatus(404);
