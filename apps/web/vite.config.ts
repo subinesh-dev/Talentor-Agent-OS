@@ -14,11 +14,18 @@ export default defineConfig(({ mode }) => {
     async configureServer(server) {
       const credentialFile = env.TALENTOR_DEV_WEB_PITCH_MAIL_CREDENTIAL_FILE;
       const owner = env.TALENTOR_DEV_WEB_PITCH_MAIL_OWNER_EMAIL;
-      if (!hosted || !hosted.hostname.endsWith(".langgraph.app") || hosted.protocol !== "https:" || !credentialFile || !owner) return;
+      // The same localhost-only Gmail bridge works with either the hosted
+      // development API or the local API. Previously it was mounted only for
+      // LangGraph URLs, leaving local Pitch mail permanently read-only.
+      const mailBackend = hosted && hosted.hostname.endsWith(".langgraph.app") && hosted.protocol === "https:"
+        ? hosted
+        : new URL(backend);
+      if (!credentialFile || !owner) return;
+      server.config.logger.info(`[pitch-mail] local send bridge enabled for ${mailBackend.origin}`);
       if (env.GEMINI_API_KEY) process.env.GEMINI_API_KEY = env.GEMINI_API_KEY;
       if (env.GEMINI_MODEL) process.env.GEMINI_MODEL = env.GEMINI_MODEL;
       const { createLocalPitchMail } = await import("../api/src/local-pitch-mail.js");
-      const mail = createLocalPitchMail(hosted, credentialFile, owner, env.TALENTOR_DEV_WEB_PITCH_MAIL_SEND === "true");
+      const mail = createLocalPitchMail(mailBackend, credentialFile, owner, env.TALENTOR_DEV_WEB_PITCH_MAIL_SEND === "true");
       server.middlewares.use((req, res, next) => {
         if (/^\/api\/pitch\/contacts\/[^/?]+\/mail(?:\/(?:subjects|draft))?(?:\?|$)/.test(req.url ?? "")) mail(req, res);
         else next();

@@ -72,6 +72,7 @@ export async function initializeHostedJobOutputs(db: Database) {
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS scorecard_source text;",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS linked_in_reasoning jsonb;",
       "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS rank_enabled boolean NOT NULL DEFAULT false;",
+      "ALTER TABLE hosted_job_outputs ADD COLUMN IF NOT EXISTS pitched_at timestamptz;",
       ...(db.mode === "postgres" ? [
         "ALTER TABLE hosted_job_outputs ENABLE ROW LEVEL SECURITY;",
         "REVOKE ALL ON TABLE hosted_job_outputs FROM PUBLIC, anon, authenticated;",

@@ -5,7 +5,7 @@ import { hashPassword } from "../src/auth.js";
 import { migrate, openDb } from "../src/db.js";
 import { setRankJobEnabled } from "../src/hosted-job-outputs.js";
 
-test("Rank reads saved In Progress jobs and removes them from the stage after a pause", async (t) => {
+test("Rank saves job stages and adds only explicitly moved jobs to Pitch", async (t) => {
   const db = await openDb(true);
   await migrate(db);
   const server = createApp(db).listen(0, "127.0.0.1");
@@ -25,7 +25,10 @@ test("Rank reads saved In Progress jobs and removes them from the stage after a 
     ["rank-tester", "Rank Tester", "rank@example.test", hashPassword("rank-stage-test-password")],
   );
   await db.query("INSERT INTO records(id,kind,data) VALUES('rank-job','job',$1)", [
-    JSON.stringify({ vacancyConfirmed: true }),
+    JSON.stringify({ vacancyConfirmed: true, contactEmail: "recruiter@example.test" }),
+  ]);
+  await db.query("INSERT INTO records(id,kind,data) VALUES('legacy-pitch','job',$1)", [
+    JSON.stringify({ vacancyConfirmed: true, workflowStage: "pitch" }),
   ]);
   const login = await fetch(origin + "/login", {
     method: "POST",
@@ -44,6 +47,21 @@ test("Rank reads saved In Progress jobs and removes them from the stage after a 
   await setRankJobEnabled(db, "rank-job", true);
   assert.deepEqual(await readStages(), { inProgressJobIds: ["rank-job"] });
   assert.deepEqual(await readStages(), { inProgressJobIds: ["rank-job"] });
+  const pitchJobs = origin + "/pitch/jobs";
+  const readPitch = async () => {
+    const response = await fetch(pitchJobs, { headers: { cookie } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.deepEqual(await readPitch(), { jobIds: [] });
+  assert.equal((await fetch(pitchJobs)).status, 401);
+  const moveToPitch = (id: string) =>
+    fetch(pitchJobs + "/" + id, { method: "PUT", headers: { cookie } });
+  assert.equal((await moveToPitch("missing-job")).status, 404);
+  assert.equal((await moveToPitch("rank-job")).status, 200);
+  assert.equal((await moveToPitch("rank-job")).status, 200);
+  assert.deepEqual(await readPitch(), { jobIds: ["rank-job"] });
+  assert.deepEqual(await readStages(), { inProgressJobIds: ["rank-job"] });
   const paused = await fetch(origin + "/jobs/rank-job/agent-match/enabled", {
     method: "PUT",
     headers: { cookie, "content-type": "application/json" },
@@ -51,6 +69,7 @@ test("Rank reads saved In Progress jobs and removes them from the stage after a 
   });
   assert.equal(paused.status, 200);
   assert.deepEqual(await readStages(), { inProgressJobIds: [] });
+  assert.deepEqual(await readPitch(), { jobIds: ["rank-job"] });
 });
 
 test("admin can replace a login and all prior sessions are revoked", async (t) => {

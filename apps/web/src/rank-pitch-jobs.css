@@ -1,0 +1,42 @@
+.rank-pitch-jobs {
+  display: grid;
+  gap: 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rank-pitch-job,
+.rank-pitch-recruiter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.rank-pitch-job {
+  justify-content: space-between;
+  cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease;
+}
+
+.rank-pitch-job:hover,
+.rank-pitch-job:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(25, 32, 44, .10);
+  outline: none;
+}
+
+.rank-pitch-recruiter svg {
+  color: var(--muted, #606875);
+}
+
+.rank-pitch-job-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rank-pitch-job-copy h2,
+.rank-pitch-job-copy p {
+  margin: 0;
+}

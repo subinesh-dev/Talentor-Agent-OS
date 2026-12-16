@@ -296,8 +296,9 @@ export function pitchMailRoutes(app: Express, lookup: PitchLookup) {
           sentAt: Number(message.internalDate) || null,
         };
       }));
-      return res.json({ recipient, messages: messages.filter(Boolean), cursor: page.nextPageToken ?? null, canSend: directSendEnabled() });
-    } catch {
+      const canSend = directSendEnabled();
+      return res.json({ recipient, messages: messages.filter(Boolean), cursor: page.nextPageToken ?? null, canSend });
+    } catch (error) {
       return res.status(502).json({ error: "Couldn’t read mail from Gmail. Check the mailbox authorization and try again." });
     }
   });

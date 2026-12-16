@@ -1023,6 +1023,7 @@ export function AgentMatch({
   onSelectJob,
   onRefresh,
   onOpenJobDetails,
+  onMovedToPitch,
 }: {
   records: Array<{ id: string; kind: string; data: Record<string, any> }>;
   available: boolean;
@@ -1030,6 +1031,7 @@ export function AgentMatch({
   onSelectJob: (jobId?: string) => void;
   onRefresh?: () => Promise<void>;
   onOpenJobDetails?: (job: Job) => void;
+  onMovedToPitch: (jobId: string) => void;
 }) {
   const jobs = records.filter(
     (record): record is Job =>
@@ -1073,6 +1075,8 @@ export function AgentMatch({
   const [showReviewRequests, setShowReviewRequests] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [rerunning, setRerunning] = useState(false);
+  const [movingToPitch, setMovingToPitch] = useState(false);
+  const [pitchError, setPitchError] = useState("");
   const [stuck, setStuck] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1080,6 +1084,7 @@ export function AgentMatch({
     setShowRequirements(false);
     setScorecard(null);
     setParameters(null);
+    setPitchError("");
   }, [initialJobId]);
   const job = jobs.find(({ id }) => id === initialJobId);
   const [jobStatuses, setJobStatuses] = useState<Record<string, JobMatchStatus>>({});
@@ -1286,6 +1291,26 @@ export function AgentMatch({
                   <button
                     type="button"
                     className="secondary"
+                    disabled={movingToPitch}
+                    onClick={async () => {
+                      setPitchError("");
+                      setMovingToPitch(true);
+                      try {
+                        await api("/pitch/jobs/" + encodeURIComponent(job.id), "PUT");
+                        try { window.sessionStorage.setItem("talentor.pitch.openJob", job.id); } catch { /* URL fallback still opens the conversation. */ }
+                        onMovedToPitch(job.id);
+                      } catch (error) {
+                        setPitchError(error instanceof Error ? error.message : "Could not move job to Pitch.");
+                      } finally {
+                        setMovingToPitch(false);
+                      }
+                    }}
+                  >
+                    {movingToPitch ? "Moving…" : "Move to Pitch"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
                     disabled={!available || rerunning}
                     onClick={async () => {
                       if (rerunning) return;
@@ -1303,6 +1328,7 @@ export function AgentMatch({
                     <ArrowClockwise size={15} aria-hidden="true" /> {rerunning ? "Rerunning…" : "Rerun"}
                   </button>
                 </div>
+                {pitchError && <p className="error" role="alert">{pitchError}</p>}
                 {!onOpenJobDetails && details && (
                   <JobDetailsDrawer
                     job={job}

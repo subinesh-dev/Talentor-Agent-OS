@@ -58,6 +58,7 @@ import { MatchRecords } from "./MatchRecords";
 import { AgentMatch } from "./AgentMatch";
 import { DiscoveryMonitor } from "./DiscoveryMonitor";
 import { PitchContacts } from "./PitchContacts";
+import { RankPitchJobs } from "./RankPitchJobs";
 import GlassFolder, { type ArtPreset, type FolderFile } from "./components/ui/glass-folder-cards";
 import "./agent-match.css";
 import { pageLabel } from "./job-page-labels";
@@ -81,7 +82,7 @@ const workflowInfo = {
   jobs: { label: "Vacancies", summary: "Track discovered jobs, client confirmations, and sourcing activity." },
   match: { label: "Rank", summary: "Review confirmed vacancies, candidates, saved matches, and placements." },
   candidates: { label: "Candidate", summary: "Monitor candidate intake, résumés, and recruitment posts." },
-  pitch: { label: "Pitch", summary: "Manage vacancy and candidate pitches in one place." },
+  pitch: { label: "Pitch", summary: "Contact recruiters for jobs moved here from Rank." },
 } as const;
 type Workspace = {
   records: (Row & { id: string; kind: string; data: Row })[];
@@ -550,7 +551,7 @@ function App() {
     name === "Discovered jobs" || name === "In verification" || name === "Pending jobs" || name === "Confirmed jobs";
   const navLabel = (name: string) => name.startsWith("Talent ") ? name.slice(7) :
     workflow === "pitch"
-      ? name === "Vacancy Pitch"
+      ? name === "Vacancy Pitch" || name === "Candidate Pitch"
         ? "Pitch"
         : pageLabel(name)
       : workflow === "jobs" && isJobStageTab(name)
@@ -568,7 +569,7 @@ function App() {
     : workflow === "match"
     ? [["Dashboard",SquaresFour],["Agent’s Match",Robot],["Placements",Briefcase]]
     : workflow === "pitch"
-    ? [["Dashboard",SquaresFour],["Vacancy Pitch",ArrowUpRight]]
+    ? [["Vacancy Pitch",ArrowUpRight]]
     : [["Dashboard",SquaresFour],["Talent Intake",MagnifyingGlass],["Candidates",UsersThree],["Job posts",FileText]];
   const navActive = (name:string) => page === name || (page === "Recruitment" && ((queueView === "records" && (tab === name || (workflow === "jobs" && name === "Discovered jobs" && isJobStageTab(tab)) || (workflow === "pitch" && name === "Vacancy Pitch" && (tab === "Vacancy Pitch" || tab === "Candidate Pitch")))) || (queueView === "tasks" && name === "Tasks") || (queueView === "reviews" && name === "Approvals")));
   if (!loading && signInRequired) return <WorkspaceSignIn onSignedIn={connectWorkspace} />;
@@ -868,7 +869,7 @@ function App() {
                       "Work Queue":
                         "Track agent tasks and review proposed actions in one place.",
                     } as Row
-                  )[page]
+                  )[page] ?? (workflow === "pitch" && queueView === "records" ? currentWorkflow.summary : undefined)
                 }
               </p>
             </div>
@@ -1095,24 +1096,7 @@ function App() {
                 }
               />
             ) : workflow === "pitch" ? (
-              <div className="metric-grid">
-                <section className="panel">
-                  <div className="eyebrow">Vacancies</div>
-                  <h2>{data.records.filter((r) => r.kind === "job" && (r.data?.workflowStage === "pitch" || r.data?.inPitch === true || r.data?.stage === "pitch")).length}</h2>
-                  <p className="muted">Vacancy leads ready for pitch and verification.</p>
-                  <button type="button" className="primary" onClick={() => go("Vacancy Pitch")}>
-                    Open Vacancy Pitch
-                  </button>
-                </section>
-                <section className="panel">
-                  <div className="eyebrow">Candidate</div>
-                  <h2>{data.records.filter((r) => r.kind === "candidate" && (r.data?.workflowStage === "pitch" || r.data?.inPitch === true)).length}</h2>
-                  <p className="muted">Candidates staged for employer pitch.</p>
-                  <button type="button" className="primary" onClick={() => go("Candidate Pitch")}>
-                    Open Candidate Pitch
-                  </button>
-                </section>
-              </div>
+              <RankPitchJobs records={data.records} onBack={() => navigate(workspacePath("match", "Agent’s Match"))} onDetails={(record) => { setSelected(record); setModal("record"); }} />
             ) : (
               <WorkspaceDashboard
                 workflow={workflow}
@@ -1258,30 +1242,9 @@ function App() {
                 })}
               </div>
             ) : null;
-            const pitchStageTabs = workflow === "pitch" ? (
-              <div className="candidate-source-tabs" role="tablist" aria-label="Pitch view">
-                {(
-                  [
-                    ["Vacancy Pitch", "Vacancies"],
-                    ["Candidate Pitch", "Candidate"],
-                  ] as const
-                ).map(([pitchTab, pitchTitle]) => (
-                  <button
-                    key={pitchTab}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === pitchTab}
-                    className={tab === pitchTab ? "is-active" : ""}
-                    onClick={() => go(pitchTab)}
-                  >
-                    {pitchTitle}
-                  </button>
-                ))}
-              </div>
-            ) : null;
             return (
             <>
-              {(workflow === "pitch" && tab === "Candidate Pitch") ? <CandidateRecords key={tab} view="Candidates" records={data.records} library={data.connections.resumeLibraryAvailable} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={false} sourceTab="pitch" pitchOnly pitchHeaderLeft={pitchStageTabs} pitchOnBack={() => go("Dashboard")} /> : (workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} onOpenJobDetails={(job) => { setSelected(job); setModal("record"); }} /> : workflow === "match" && tab === "Placements" ? (
+              {workflow === "pitch" ? <RankPitchJobs records={data.records} onBack={() => navigate(workspacePath("match", "Agent’s Match"))} onDetails={(record) => { setSelected(record); setModal("record"); }} /> : (workflow === "candidates" || workflow === "match") && (tab === "Candidates" || (workflow === "candidates" && tab === "Resumes")) ? <CandidateRecords key={tab} view={tab} records={data.records} library={data.connections.resumeLibraryAvailable} indexStatus={tab === "Resumes" ? <ResumeIndexStatus api={api} /> : undefined} onOpen={(r) => {setSelected(r);setModal("record");}} onOpenMatch={() => chooseWorkflow("match")} onRefresh={refresh} showStageTabs={workflow === "candidates"} sourceTab={talentStage} onSourceTabChange={stage => navigate(talentStagePath(stage))} /> : workflow === "match" && tab === "Agent’s Match" ? <AgentMatch onMovedToPitch={(jobId) => navigate(`${workspacePath("pitch", "Vacancy Pitch")}?job=${encodeURIComponent(jobId)}`)} initialJobId={matchEntryJobId} onSelectJob={jobId => go("Agent’s Match", jobId)} records={data.records as (Parameters<typeof AgentMatch>[0]["records"])} available={!!data.connections.agentMatchAvailable} onRefresh={refresh} onOpenJobDetails={(job) => { setSelected(job); setModal("record"); }} /> : workflow === "match" && tab === "Placements" ? (
                 <section className="panel separate-app-notice">
                   <p>We are going to build this as a separate application, so please wait.</p>
                   <button type="button" className="primary" onClick={() => go("Dashboard")}>
@@ -1291,10 +1254,10 @@ function App() {
               ) : workflow === "match" && tab === "Suggested matches" ? <MatchRecords key={tab} view={tab} initialJobId={matchEntryJobId} records={data.records} accountId={user.id} onOpen={(r) => {setSelected(r);setModal("record");}} onCandidates={() => go("Candidates")} onMatchSaved={refresh} api={api} vectorSearchAvailable={!!data.connections.resumeVectorMatchAvailable} /> : <section className="panel list-records-panel">
                 {workflow === "jobs" && tab === "Discovered jobs" ? (
                   <DiscoveryMonitor key={tab} api={api} saved={refresh} refreshTrigger={data.records.filter(r => r.kind === "job").map(r => `${r.id}:${r.data?.contactEmail ?? ""}:${r.data?.contactProfileUrl ?? ""}:${r.data?.title ?? ""}:${r.data?.workflowStage ?? ""}:${r.data?.vacancyConfirmed ?? ""}`).join("|")} onRecord={r => {setSelected({...r,kind:"job"}); setModal("record");}} view="review" headerLeft={jobStageTabs} onJobCount={setJobsPageCount} />
-                ) : (workflow === "pitch" && tab === "Vacancy Pitch") || (workflow === "jobs" && (tab === "In verification" || tab === "Pending jobs")) ? (
+                ) : workflow === "jobs" && (tab === "In verification" || tab === "Pending jobs") ? (
                   <PitchContacts
                     records={data.records}
-                    headerLeft={workflow === "pitch" ? pitchStageTabs : jobStageTabs}
+                    headerLeft={jobStageTabs}
                     onBack={() => go("Dashboard")}
                     onDetails={(record) => {setSelected(record);setModal("record");}}
                   />
@@ -1425,10 +1388,6 @@ function App() {
             </>
             );
           })()}
-          <footer className="page-footer">
-            Talentor Agent OS{" "}
-            <span>Human recruiters make final selection decisions.</span>
-          </footer>
         </main>
       </div>
       {modal === "newtask" && (

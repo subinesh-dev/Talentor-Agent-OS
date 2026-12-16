@@ -475,7 +475,7 @@ export function createApp(
               [driveFolder],
             )
             : db.query(
-              `SELECT * FROM ${table} ${table === "activity" ? "ORDER BY id DESC LIMIT 100" : table === "usage" ? "ORDER BY created_at DESC LIMIT 1000" : ""}`,
+              `SELECT * FROM ${table} ${table === "records" ? "WHERE kind IN ('job','placement','client') LIMIT 300" : table === "activity" ? "ORDER BY id DESC LIMIT 100" : table === "usage" ? "ORDER BY created_at DESC LIMIT 1000" : ""}`,
             ),
         ),
       );
@@ -486,15 +486,10 @@ export function createApp(
     );
     const versions = (await db.query("SELECT id,version FROM record_versions"))
       .rows;
-    const sourcingProfiles = new Map<string, Record<string, unknown>>(
-      (
-        await db
-          .query<{ source_id: string; profile: Record<string, unknown> }>(
-            "SELECT DISTINCT ON (source_id) source_id, profile FROM candidate_sourcing_results ORDER BY source_id, updated_at DESC",
-          )
-          .catch(() => ({ rows: [] as Array<{ source_id: string; profile: Record<string, unknown> }> }))
-      ).rows.map((row) => [row.source_id, row.profile ?? {}]),
-    );
+    // Profile enrichment is intentionally deferred to candidate detail views.
+    // Scanning sourcing results here made the initial workspace request take
+    // tens of seconds on larger workspaces and left the app on its loading screen.
+    const sourcingProfiles = new Map<string, Record<string, unknown>>();
     for (const record of records.rows) {
       if (record.kind === "candidate" && record.data?.source === "linkedin") {
         const key = String(record.data?.sourceId || record.id || "");
@@ -1222,6 +1217,27 @@ export function createApp(
     await initializeHostedCandidateSourcing(db);
     res.setHeader("Cache-Control", "no-store");
     res.json({ jobs: await readRankJobStatuses(db) });
+  });
+  app.get("/api/pitch/jobs", async (_req, res) => {
+    await ensureRankStageStorage(db);
+    const { rows } = await db.query<{ id: string }>(
+      "SELECT r.id FROM records r JOIN hosted_job_outputs o ON o.job_id=r.id WHERE o.pitched_at IS NOT NULL AND " +
+      confirmedMatchJob + " ORDER BY o.pitched_at DESC, r.id",
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ jobIds: rows.map(({ id }) => id) });
+  });
+  app.put("/api/pitch/jobs/:id", async (req, res) => {
+    requireRole(res.locals.user.role, ["admin", "recruiter"]);
+    await ensureRankStageStorage(db);
+    const jobId = z.string().min(1).max(150).parse(req.params.id);
+    const { rows } = await db.query(
+      "INSERT INTO hosted_job_outputs(job_id,pitched_at) SELECT r.id,now() FROM records r WHERE r.id=$1 AND " +
+      confirmedMatchJob + " ON CONFLICT(job_id) DO UPDATE SET pitched_at=COALESCE(hosted_job_outputs.pitched_at,EXCLUDED.pitched_at) RETURNING job_id",
+      [jobId],
+    );
+    if (!rows.length) return res.status(404).json({ error: "Rank job not found." });
+    res.json({ jobId });
   });
   app.put("/api/jobs/:id/agent-match/enabled", async (req, res) => {
     await ensureRankStageStorage(db);

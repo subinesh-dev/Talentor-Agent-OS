@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowBendUpLeft, ArrowLeft, ArrowsClockwise, CaretDown, ChatCircle, Envelope, Info, PaperPlaneTilt, QrCode } from "@phosphor-icons/react";
+import { ArrowBendUpLeft, ArrowLeft, ArrowsClockwise, CaretDown, ChatCircle, Envelope, Info, PaperPlaneTilt, Plus, QrCode } from "@phosphor-icons/react";
 import { api, ApiError } from "./api";
 import { WhatsAppLinkModal, type WhatsAppLinkStatus } from "./WhatsAppLinkModal";
 import { hasJobContact } from "./job-page-labels";
@@ -79,7 +79,7 @@ function messageText(message: Message): string {
 type MailPage = { recipient: string; messages: Message[]; cursor: string | null; canSend: boolean };
 type ChatDraft = { data: { subject?: string; text: string; status: string } };
 
-export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDetails, onBack, kind = "job" }: {
+export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDetails, onBack, kind = "job", initialId, initialChannel }: {
   records: T[];
   kind?: "job" | "candidate";
   headerLeft?: ReactNode;
@@ -87,9 +87,11 @@ export function PitchContacts<T extends PitchRecord>({ records, headerLeft, onDe
   onBack?: () => void;
   onMove?: (record: T) => Promise<void>;
   moveLabel?: string;
+  initialId?: string;
+  initialChannel?: "mail" | "chat";
 }) {
-  const [selectedId, setSelectedId] = useState("");
-  const [channel, setChannel] = useState<"mail" | "chat">("mail");
+  const [selectedId, setSelectedId] = useState(initialId ?? "");
+  const [channel, setChannel] = useState<"mail" | "chat">(initialChannel ?? "mail");
   const options = records.filter(({ kind: recordKind, data }) =>
     recordKind === kind && !data.removedByRecruiter && !data.retiredDiscoveryProvider &&
     (kind === "candidate" || (hasJobContact(data) && data.agencyRestrictionStatus !== "agency_restricted")),
@@ -185,7 +187,6 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
     else setDraftBody(value);
   };
   const [draftLoading, setDraftLoading] = useState(!candidate);
-  const [instruction, setInstruction] = useState("");
   const [revising, setRevising] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
@@ -258,7 +259,6 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
     if (revising || sending) return;
     const subject = message.subject === "(No subject)" ? "Re:" : /^re\s*:/i.test(message.subject) ? message.subject : `Re: ${message.subject}`;
     setReply({ id: message.id, subject, body: "" });
-    setInstruction("");
     setSendError("");
     composer.current?.scrollIntoView({ block: "nearest" });
     if (!original.trim()) {
@@ -282,25 +282,6 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
       setReply((current) => current?.id === message.id ? { ...current, body: result.text } : current);
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "Could not generate a reply. You can write it here.");
-    } finally {
-      setRevising(false);
-    }
-  }
-
-  async function reviseDraft() {
-    if (revising || !body.trim() || !instruction.trim()) return;
-    setRevising(true);
-    setSendError("");
-    try {
-      const result = await api(rewritePath, "POST", {
-        medium: "email",
-        text: body,
-        instruction,
-      });
-      if (result?.text) setBody(result.text);
-      setInstruction("");
-    } catch (err) {
-      setSendError(err instanceof Error ? err.message : "Could not revise draft.");
     } finally {
       setRevising(false);
     }
@@ -358,6 +339,9 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
         {!loading && !orderedMessages.length && !cursor && (
           <p className="muted pitch-mail-empty" role="status">There is no history</p>
         )}
+        {error && error !== "Gmail history is available to the linked Talentor account." && (
+          <p className="pitch-mail-error" role="alert">{error}</p>
+        )}
         {!error && cursor && <button type="button" className="secondary" disabled={loading} onClick={() => setPage({ cursor, request: 0 })}>Load more</button>}
         {orderedMessages.length > 0 && <ul className="pitch-history-list">
           {orderedMessages.map((message) => {
@@ -383,7 +367,7 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
       <form className="pitch-mail-compose" aria-label="Mail draft" onSubmit={send}>
         {reply && <div className="pitch-mail-reply-status">
           <span role="status">{revising ? "Gemini is drafting a reply…" : "Replying in the original Gmail thread"}</span>
-          <button type="button" className="secondary" disabled={revising || sending} onClick={() => { setReply(null); setInstruction(""); setSendError(""); }}>Cancel reply</button>
+          <button type="button" className="secondary" disabled={revising || sending} onClick={() => { setReply(null); setSendError(""); }}>Cancel reply</button>
         </div>}
         <textarea
           ref={composer}
@@ -395,36 +379,21 @@ function PitchMail({ id, email, title, candidate }: { id: string; email: string;
           placeholder={reply ? "Write your reply…" : draftLoading ? "Preparing email draft…" : "Write your email…"}
           value={body}
           onChange={(event) => setBody(event.target.value)}
+          onInput={(event) => {
+            const target = event.currentTarget;
+            target.style.height = "auto";
+            target.style.height = `${Math.min(target.scrollHeight, 220)}px`;
+          }}
         />
         <div className="pitch-mail-footer">
-          <div className="pitch-mail-ai-bar">
-            <input
-              type="text"
-              aria-label="Ask Gemini to revise the email draft"
-              maxLength={800}
-              placeholder="Ask Gemini to shorten it, change the tone, or rewrite…"
-              value={instruction}
-              onChange={(event) => setInstruction(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void reviseDraft();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="secondary"
-              disabled={draftLoading || revising || !body.trim() || !instruction.trim()}
-              onClick={() => void reviseDraft()}
-            >
-              {revising ? "Revising…" : "Ask Gemini"}
-            </button>
-          </div>
+          <button type="button" className="pitch-compose-icon-btn" aria-label="Add attachment" title="Add attachment">
+            <Plus size={20} aria-hidden="true" />
+          </button>
+          <span className="pitch-compose-approval">Draft message</span>
           <div className="pitch-mail-send-actions">
             {!canSend && !loading && !error && <small className="muted">Sending is unavailable in this environment.</small>}
-            <button type="submit" className="primary" disabled={!canSend || !draftReady || sending || revising}>
-              <PaperPlaneTilt aria-hidden="true" />{sending ? "Sending…" : reply ? "Send reply" : "Send mail"}
+            <button type="submit" className="pitch-compose-send" disabled={!canSend || !draftReady || sending || revising} aria-label={sending ? "Sending mail" : reply ? "Send reply" : "Send mail"} title={sending ? "Sending…" : reply ? "Send reply" : "Send mail"}>
+              <PaperPlaneTilt aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -447,14 +416,10 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
   const [draftLoading, setDraftLoading] = useState(!candidate);
   const [sending, setSending] = useState(false);
   const [body, setBody] = useState(candidate ? candidateChat : "");
-  const [instruction, setInstruction] = useState("");
-  const [revising, setRevising] = useState(false);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
   const messagesRef = useRef<HTMLDivElement>(null);
   const jobPath = `/discovery/jobs/${encodeURIComponent(id)}`;
-
-  const rewritePath = candidate ? `/pitch/contacts/${encodeURIComponent(id)}/mail/draft` : `${jobPath}/outreach-rewrite`;
 
   useEffect(() => {
     if (!phone) return;
@@ -529,29 +494,10 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
     if (el && chatBubbles.length) el.scrollTop = el.scrollHeight;
   }, [chatBubbles.length]);
 
-  async function reviseDraft() {
-    if (revising || !body.trim() || !instruction.trim()) return;
-    setRevising(true);
-    setError("");
-    try {
-      const result = await api(rewritePath, "POST", {
-        medium: "chat",
-        text: body,
-        instruction,
-      });
-      if (result?.text) setBody(result.text);
-      setInstruction("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not revise draft.");
-    } finally {
-      setRevising(false);
-    }
-  }
-
   async function sendChat(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = body.trim();
-    if (!text || revising || sending) return;
+    if (!text || sending) return;
     if (!phone) {
       setError("Recipient phone number is required.");
       return;
@@ -653,39 +599,24 @@ function PitchChat({ id, profileUrl, phone, candidate }: { id: string; profileUr
           required
           rows={3}
           maxLength={8000}
-          disabled={draftLoading}
+          disabled={draftLoading || sending}
           placeholder={draftLoading ? "Preparing chat draft…" : "Write your message…"}
           value={body}
           onChange={(event) => setBody(event.target.value)}
+          onInput={(event) => {
+            const target = event.currentTarget;
+            target.style.height = "auto";
+            target.style.height = `${Math.min(target.scrollHeight, 220)}px`;
+          }}
         />
         <div className="pitch-mail-footer">
-          <div className="pitch-mail-ai-bar">
-            <input
-              type="text"
-              aria-label="Ask Gemini to revise the chat draft"
-              maxLength={800}
-              placeholder="Ask Gemini to shorten it, change the tone, or rewrite…"
-              value={instruction}
-              onChange={(event) => setInstruction(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void reviseDraft();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="secondary"
-              disabled={draftLoading || revising || !body.trim() || !instruction.trim()}
-              onClick={() => void reviseDraft()}
-            >
-              {revising ? "Revising…" : "Ask Gemini"}
-            </button>
-          </div>
+          <button type="button" className="pitch-compose-icon-btn" aria-label="Add attachment" title="Add attachment">
+            <Plus size={20} aria-hidden="true" />
+          </button>
+          <span className="pitch-compose-approval">Draft message</span>
           <div className="pitch-mail-send-actions">
-            <button type="submit" className="primary" disabled={draftLoading || revising || !body.trim()}>
-              <PaperPlaneTilt aria-hidden="true" />Send chat
+            <button type="submit" className="pitch-compose-send" disabled={draftLoading || sending || !body.trim()} aria-label={sending ? "Sending chat" : "Send chat"} title={sending ? "Sending…" : "Send chat"}>
+              <PaperPlaneTilt aria-hidden="true" />
             </button>
           </div>
         </div>
