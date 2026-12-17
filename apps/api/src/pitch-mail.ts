@@ -145,7 +145,7 @@ function headerIncludesContact(headers: NonNullable<GmailPart["headers"]>, names
 
 const directSendEnabled = () => process.env.TALENTOR_GMAIL_SEND_ENABLED === "true" &&
   process.env.TALENTOR_AGENT_SERVER !== "true" && process.env.VERCEL !== "1" &&
-  process.env.NODE_ENV !== "production";
+  (process.env.NODE_ENV !== "production" || process.env.TALENTOR_PERSISTENT_BACKEND === "true");
 
 export function pitchMailRoutes(app: Express, lookup: PitchLookup) {
   const route = "/api/pitch/contacts/:id/mail";
