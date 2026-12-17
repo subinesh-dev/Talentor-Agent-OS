@@ -67,7 +67,7 @@ function readMessageBody(part: GmailPart | undefined): MailBody | undefined {
   return html;
 }
 
-type PitchRecord = { kind: string; data: Record<string, unknown> };
+type PitchRecord = { kind: string; data: Record<string, unknown>; pitched?: boolean };
 type PitchLookup = (id: string, res: Response) => Promise<PitchRecord | undefined>;
 
 export function pitchRecordLookup(db: Database): PitchLookup {
@@ -84,6 +84,10 @@ export function pitchRecordLookup(db: Database): PitchLookup {
           [id, folder],
         )
       : await db.query("SELECT kind, data FROM records WHERE id=$1 AND kind IN ('job', 'candidate')", [id]);
+    if (record?.kind === "job" && (record.data.workflowStage !== "verification" || record.data.vacancyConfirmed)) {
+      const { rows } = await db.query("SELECT 1 FROM hosted_job_outputs WHERE job_id=$1 AND pitched_at IS NOT NULL", [id]);
+      return { ...record, pitched: rows.length > 0 };
+    }
     return record;
   };
 }
@@ -103,7 +107,7 @@ async function pitchContact(lookup: PitchLookup, res: Response, recordId: unknow
     const id = z.string().min(1).max(150).parse(recordId);
     const record = await lookup(id, res);
     if (!record || !["job", "candidate"].includes(record.kind) || record.data.removedByRecruiter || record.data.retiredDiscoveryProvider ||
-        (record.kind === "job" && (record.data.workflowStage !== "verification" || record.data.vacancyConfirmed ||
+        (record.kind === "job" && ((!record.pitched && (record.data.workflowStage !== "verification" || record.data.vacancyConfirmed)) ||
           record.data.agencyRestrictionStatus === "agency_restricted"))) {
       throw Object.assign(new Error("Pitch contact is unavailable."), { status: 404 });
     }
@@ -356,6 +360,7 @@ export function pitchMailRoutes(app: Express, lookup: PitchLookup) {
       const encodedSubject = Buffer.from(mailSubject).toString("base64");
       const encodedBody = Buffer.from(body).toString("base64").match(/.{1,76}/g)?.join("\r\n");
       const message = [
+        ...(process.env.TALENTOR_GMAIL_FROM_EMAIL ? [`From: ${emailSchema.parse(process.env.TALENTOR_GMAIL_FROM_EMAIL)}`] : []),
         `To: ${recipient}`,
         `Subject: =?UTF-8?B?${encodedSubject}?=`,
         ...(messageId ? [`In-Reply-To: ${messageId}`, `References: ${references.join("\r\n ")}`] : []),
